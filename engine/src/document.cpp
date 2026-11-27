@@ -819,6 +819,24 @@ void DocumentStore::resetVoicing(int id) {
     commit(std::move(next));
 }
 
+bool DocumentStore::replaceChord(int id, const Chord& chord) {
+    const int index = findIndex(id);
+    if (index < 0) {
+        return false;
+    }
+    assertValidChord(chord);
+    if (doc_.events[static_cast<std::size_t>(index)].chord == chord) {
+        return false;
+    }
+    Document next = doc_;
+    ChordEvent& event = next.events[static_cast<std::size_t>(index)];
+    event.chord = chord;
+    event.inversion = 0;
+    event.octave = 0;
+    event.manualVoicing = false;
+    return commit(std::move(next));
+}
+
 bool DocumentStore::removeChord(int id, std::string* refusal) {
     clearRefusal(refusal);
     const int index = findIndex(id);

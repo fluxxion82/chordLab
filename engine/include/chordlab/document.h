@@ -448,6 +448,14 @@ public:
     /// auto voice-leading decides for it again. Unknown id, or an event already so: no-op.
     void resetVoicing(int id);
 
+    /// Replaces the chord of event `id` in place (fit design F7): the event takes `chord` and its voicing returns to
+    /// automatic (inversion 0, octave 0, not manual, as `resetVoicing`), because an inversion chosen for another
+    /// chord means nothing. Its id, length and velocity, the sections, every track note and both selections stay as
+    /// they are: no boundary moves, so no note moves or changes its activity. One undoable step; returns true when
+    /// the chord changed. Unknown id: a no-op (false). The chord the event already has: a no-op (false) whatever its
+    /// voicing, so a manual voicing survives. `chord` must be valid (asserted, as `appendChord`).
+    bool replaceChord(int id, const Chord& chord);
+
     /// Removes event `id`; the events after it move up so the sequence stays contiguous, and so do the
     /// sections starting after it. A section starting on the removed chord is removed with it (its other
     /// chords join the section before it), except the first section, which is pinned to the start: it

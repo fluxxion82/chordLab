@@ -3093,3 +3093,25 @@ TEST_CASE("generateLead: a role never limits the track it writes to") {
     CHECK(notesOf(store, 0).size() == 8);
     CHECK(notesOf(store, 1).size() == 2);
 }
+
+TEST_CASE("replaceChord: the chord's notes, the sections and both selections stay") {
+    DocumentStore store = threeChordsAndLead();
+    REQUIRE(store.addSection(1, "B") != kNoSectionId);
+    REQUIRE(store.doc().sections.size() == 2);
+    REQUIRE(store.insertNotes(1, {ns(65, kBar, 960), ns(69, kBar + 960, 960)}).size() == 2);
+    store.setSelectedEvents({1, 2});
+    const std::vector<Track> tracksBefore = store.doc().tracks;
+    const auto sectionsBefore = store.doc().sections;
+    const auto noteSelectionBefore = store.noteSelection();
+    const auto eventSelectionBefore = store.selectedEventIds();
+    checkOneStep(store, [](DocumentStore& s) { REQUIRE(s.replaceChord(2, chord(2, "min"))); });
+    CHECK(store.doc().tracks == tracksBefore);
+    CHECK(store.noteSelection() == noteSelectionBefore);
+    CHECK(store.selectedEventIds() == eventSelectionBefore);
+    CHECK(store.doc().sections == sectionsBefore);
+    for (const Track& t : store.doc().tracks) {
+        for (const TrackNote& n : t.notes) {
+            CHECK(noteActive(store.doc(), n));
+        }
+    }
+}
