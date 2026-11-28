@@ -62,12 +62,15 @@ class ChordLabState: NSObject, ObservableObject {
   @Published var keyTarget: KeyTarget = .chords
   /// The lane the editor shows (tracks design D13): Chords (suggestions, palette, home row) or one track's roll.
   /// UI state, never saved; every applied snapshot resolves it (`Lane.resolved`: a removed track falls back to
-  /// Chords). Changing it resets the key target, so a key never acts on a lane that has just been hidden.
+  /// Chords). Changing it resets the key target, so a key never acts on a lane that has just been hidden, and closes
+  /// Fit (`closeFit`, fit design F10: a change of track tab, or the roll closing, closes the list).
   @Published var openLane: Lane = .chords {
     didSet {
       guard openLane != oldValue else { return }
-      // The roll being left drops its gesture now (its held preview stops), not at its next event. Lane changes
-      // come from the main thread (the editor's views and the snapshot's fallback).
+      // Fit belongs to the roll being left. Lane changes come from the main thread (the editor's views and the
+      // snapshot's fallback; inside a snapshot `closeFit` sends nothing, and the handler queues the clear).
+      MainActor.assumeIsolated { closeFit() }
+      // The roll being left drops its gesture now (its held preview stops), not at its next event.
       if case .track(let left) = oldValue { MainActor.assumeIsolated { cancelRollGesture(trackId: left) } }
       let target = keyTarget.afterOpenLaneChange(from: oldValue, to: openLane)
       if target != keyTarget { keyTarget = target }
@@ -298,11 +301,14 @@ class ChordLabState: NSObject, ObservableObject {
     syncHold()
   }
 
-  /// After any change to the book: publishes the held cell, and runs the keep-alive for the held id (a new hold
+  /// After any change to the book: publishes the held cell, forgets a held fit row whose hold (its token, fit design
+  /// F11) is no longer the one held (another press, the same row pressed again, the keep-alive's lost release, the
+  /// editor closing, panic ended it, so its release does nothing), and runs the keep-alive for the held id (a new hold
   /// samples the mouse button now) or stops it when nothing is held.
   @MainActor private func syncHold() {
     let cell = previews.heldCellId
     if cell != heldCellId { heldCellId = cell }
+    if let press = fitPress, press.token != previews.held?.id { fitPress = nil }
     guard let held = previews.held else {
       stopKeepAlive()
       return
@@ -814,21 +820,29 @@ class ChordLabState: NSObject, ObservableObject {
   /// The roll's context menu for a right-click or ⌃-click at content `point` of track `trackId` (`RollContextMenu`):
   /// targets that track's notes (like the roll's mouse-down), sends the right-clicked note's selection when it was
   /// not selected (clearing the insert marker, as a note press does: `RollContextMenu.editState(afterOpening:)`), and
-  /// returns the model the view turns into an `NSMenu`; nil for a track the snapshot lacks.
+  /// returns the model the view turns into an `NSMenu`; nil for a track the snapshot lacks. Fit chords… is enabled
+  /// when Fit can open on that track, the open one (`FitModel.isAvailable`, fit design F1).
   @MainActor func rollContextMenu(trackId: Int, at point: CGPoint) -> RollContextMenu? {
     guard let snapshot, let timing = rollTiming else { return nil }
     let view = rolls.states[trackId]
     guard let menu = RollContextMenu.make(at: point, trackId: trackId, snapshot: snapshot, timing: timing,
                                           geometry: view.geometry(ticksPerBeat: timing.ticksPerBeat), grid: view.grid,
-                                          notesOnPasteboard: canPasteNotes) else { return nil }
+                                          notesOnPasteboard: canPasteNotes,
+                                          fitAvailable: FitModel.isAvailable(track: snapshot.track(id: trackId)))
+    else { return nil }
     if keyTarget != .notes(trackId: trackId) { keyTarget = .notes(trackId: trackId) }
     editRoll(trackId: trackId) { state, _, _ in state.editState = menu.editState(afterOpening: state.editState) }
     if let select = menu.select { send(command: select.json) }
     return menu
   }
 
-  /// A roll context-menu item chosen: what it sends against the snapshot current now (`RollContextMenu.commands`).
+  /// A roll context-menu item chosen: what it sends against the snapshot current now (`RollContextMenu.commands`);
+  /// Fit chords… opens Fit on the menu's track, exactly as the toolbar's Fit button does (`openFit`, fit design F1).
   @MainActor func performRollMenu(_ item: RollContextMenu.Item, _ menu: RollContextMenu) {
+    if item == .fitChords {
+      openFit(trackId: menu.trackId)
+      return
+    }
     guard let snapshot, let timing = rollTiming else { return }
     action {
       for command in menu.commands(for: item, snapshot: snapshot, timing: timing, pasteboard: pasteboard) {
@@ -858,6 +872,153 @@ class ChordLabState: NSObject, ObservableObject {
     states.snapshotApplied(tracks: snapshot.tracks ?? [], timing: rollTiming ?? RollTiming(snapshot: snapshot),
                            openTrackId: openTrackId)
     publishRolls(states)
+  }
+
+  // MARK: - Fit chords (fit design F1, F10, F11, F12)
+
+  /// Whether this editor wants a fit list (fit design F10, F12): set before `openFit` asks the engine, cleared by
+  /// `closeFit` and whenever a snapshot arrives without a list. The popover shows while it is true and the snapshot
+  /// carries a list.
+  @Published private(set) var fitWanted = false
+  /// The press on a fit row that is held (fit design F11), nil when none: kept by `pressFitRow`, taken by
+  /// `releaseFitRow` for its own token only, and forgotten when the list goes away (`endFitPress`) or its preview
+  /// stops for another reason (`syncHold`), so its release then does nothing. Its token is its hold's id in the
+  /// preview book; the row's mouse view keeps the same token on its side.
+  private var fitPress: FitPress?
+  /// Whether the clear of a list nobody asked for is queued for the next main-queue turn (F12), so a burst of
+  /// snapshots queues one.
+  private var fitClearQueued = false
+  /// Whether `applySnapshot` is running: nothing is sent from inside the snapshot handler (the plug-in would answer
+  /// inline, re-entering it), so `closeFit` leaves the clear to the stale check at the handler's end (F12).
+  private var applyingSnapshot = false
+
+  /// Asks the engine to open the fit list of `trackId` (F1) and scrolls the roll to the target chord.
+  ///
+  /// The plug-in answers inside the send, so `fitWanted` is set first: the snapshot handler must see the answering
+  /// list as wanted, not as stale (the critique's finding 1). A current snapshot without a list afterwards (no chord
+  /// has notes, or the command was refused) makes it unwanted again. Nothing while this instance follows another
+  /// ChordLab (a follower has no roll; `LinkGate` would drop the command).
+  @MainActor func openFit(trackId: Int) {
+    guard !LinkKeys.isFollowing(linkState) else { return }
+    action {
+      fitWanted = true
+      send(command: FitCommands.setFitTarget(trackId: trackId))
+      guard let fit = snapshot?.fit else {
+        fitWanted = false
+        return
+      }
+      revealFitTarget(fit)
+    }
+  }
+
+  /// Moves the target `delta` chords along `targets` (F1) and scrolls the roll to it. Nothing while no list is wanted
+  /// or shown, or past either end (`FitModel.step`).
+  @MainActor func stepFit(by delta: Int) {
+    guard fitWanted, let fit = snapshot?.fit, let eventId = FitModel.step(fit, by: delta) else { return }
+    action {
+      send(command: FitCommands.setFitTarget(trackId: fit.trackId, eventId: eventId))
+      if let moved = snapshot?.fit { revealFitTarget(moved) }
+    }
+  }
+
+  /// Hides the popover, ends a held row and clears the engine's target (F10, F12): the clearing form goes out when
+  /// the snapshot carries a list (it passes `LinkGate` while following). Called when the open lane changes (a change
+  /// of track tab, or the roll closing when its track goes) and when this editor becomes a follower
+  /// (`applyLinkState`). Inside the snapshot handler it sends nothing: the handler's stale check queues the clear.
+  @MainActor func closeFit() {
+    if fitWanted { fitWanted = false }
+    endFitPress()
+    guard snapshot?.fit != nil, !applyingSnapshot else { return }
+    send(command: FitCommands.setFitTarget(trackId: nil))
+  }
+
+  /// Starts a press on the row `drawn`, drawn for the list `rendered` (F11): sounds its voicing on the chords lane,
+  /// remembers the press and returns its token; nil when it started nothing.
+  ///
+  /// A press starts only on the list it was drawn for (`FitModel.pressStarts`, fit design F11): the list is wanted,
+  /// the snapshot's list has `rendered`'s track and target, the lineage is unchanged and the list still holds the row.
+  /// An AppKit row view can hold an earlier render's callback for a moment after a step changed the list inline;
+  /// its press starts nothing, so it can never stamp an old row with the new target. The row sounded and recorded is
+  /// the current list's row with that id. The press (`FitModel.press`) carries the list it was made on (track, target,
+  /// row, lineage), so a release that arrives after the list moved on replaces nothing (the critique's finding 7),
+  /// and its token: the id of the preview hold it started, unique per press, which the row's mouse view hands back
+  /// with its release so a late release of an earlier press never ends or commits this one. Its preview is a `.cell`
+  /// hold under the press's preview id, as a palette cell's (one held preview, keep-alive, ended by any other press
+  /// or by panic), with `pressCell`'s guard: nothing while this instance follows another ChordLab. Never through
+  /// `pressCell` or `releaseCell`: a release there records a chord when Record is on.
+  @MainActor @discardableResult func pressFitRow(_ drawn: FitRowJSON, rendered: FitRenderedList) -> Int? {
+    guard LinkGate.allowsHold(following: LinkKeys.isFollowing(linkState)),
+          FitModel.pressStarts(rowId: drawn.id, rendered: rendered, on: snapshot?.fit, lineage: clipboardToken,
+                               wanted: fitWanted),
+          let fit = snapshot?.fit, let row = fit.rows.first(where: { $0.id == drawn.id }) else { return nil }
+    let pitches = Array(row.voicing.filter { (0...127).contains($0) }.prefix(8))
+    let held = previews.hold(.cell(FitModel.previewId(row: row, in: fit)), pitches: pitches, velocity: 100)
+    route(held.outputs)
+    fitPress = FitModel.press(row: row, in: fit, lineage: clipboardToken, token: held.id)
+    return held.id
+  }
+
+  /// Ends the press whose token is `token`, exactly once; a click (`FitModel.outcome`) replaces the target's chord.
+  ///
+  /// Nothing unless `token` is the held press's (fit design F11): a release or cancel reported for an earlier press
+  /// (its button-up missed, another row pressed since) ends nothing and commits nothing. Nothing either when no press
+  /// is held (never pressed, already released, or ended by the list going away or another hold). Otherwise the press
+  /// is taken, so a second release does nothing; its preview stops as `releaseCell` stops a hold, without Record;
+  /// and only `.replace` (a button-up sooner than `FitModel.clickSeconds`, on the list the press was made on, for a
+  /// row that is not the current chord) sends `replaceChord` of the press's target with the root and type of the row
+  /// the press names, looked up in the current list.
+  @MainActor func releaseFitRow(_ release: PressRelease, token: Int) {
+    guard let press = fitPress, press.token == token else { return }
+    fitPress = nil
+    action {
+      route(previews.endHold(id: press.token))
+      guard FitModel.outcome(of: release, press: press, fit: snapshot?.fit, lineage: clipboardToken) == .replace,
+            let row = snapshot?.fit?.rows.first(where: { $0.id == press.rowId }) else { return }
+      send(command: FitCommands.replaceChord(id: press.eventId, root: row.root, type: row.type))
+    }
+  }
+
+  /// Ends the held fit row, if any, with its preview's stop (the list went away: F10, F11): the hold of its token only.
+  @MainActor private func endFitPress() {
+    guard let press = fitPress else { return }
+    fitPress = nil
+    route(previews.endHold(id: press.token))
+  }
+
+  /// Scrolls the roll of `fit`'s track sideways to its target chord's start tick (F10), keeping the rows: the tick
+  /// `FitModel.title` reads (`FitModel.startTick`: the chord's playback boundary, else its start beat), revealed
+  /// through `editRoll` like Generate's reveal (`RollViewState.revealTick`; a target may hold no note of its own, so
+  /// Generate's note reveal does not fit: the critique's finding 10). Nothing for a target the strip lacks.
+  @MainActor private func revealFitTarget(_ fit: FitJSON) {
+    guard let snapshot, let event = snapshot.events.first(where: { $0.id == fit.eventId }) else { return }
+    let tick = FitModel.startTick(of: event, ticksPerBeat: snapshot.ticksPerBeatOrDefault)
+    editRoll(trackId: fit.trackId) { $0.revealTick(tick, viewport: $1, timing: $2) }
+  }
+
+  /// After a snapshot is applied, last in the handler (F12): a snapshot without a list makes it unwanted and ends a
+  /// held row; a list nobody wants (`FitModel.isStale`: a reopened window, a lane change inside this snapshot) queues
+  /// one clear for the next main-queue turn. Sends nothing itself.
+  @MainActor private func updateFit(for snapshot: Snapshot) {
+    if snapshot.fit == nil {
+      if fitWanted { fitWanted = false }
+      endFitPress()
+    }
+    if FitModel.isStale(snapshotHasFit: snapshot.fit != nil, wanted: fitWanted) { queueFitClear() }
+  }
+
+  /// Queues the clear of a stale list for the next main-queue turn, once. When it runs it asks `FitModel.isStale`
+  /// again against the state then: a Fit opened in between (wanted again), a close that already cleared, or a
+  /// snapshot without a list sends nothing, so it never undoes a Fit the user opened meanwhile. It goes out under
+  /// the lineage current then: it is about the document showing then.
+  @MainActor private func queueFitClear() {
+    guard !fitClearQueued else { return }
+    fitClearQueued = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.fitClearQueued = false
+      guard FitModel.isStale(snapshotHasFit: self.snapshot?.fit != nil, wanted: self.fitWanted) else { return }
+      self.send(command: FitCommands.setFitTarget(trackId: nil))
+    }
   }
 
   // MARK: - Project key (the Key pickers) and the transpose row
@@ -1104,8 +1265,12 @@ class ChordLabState: NSObject, ObservableObject {
   /// Counts the snapshots applied, so an action can tell whether its command was answered with one (`generate`).
   private var snapshotSerial = 0
 
-  /// `kMsgTagSnapshot` payload.
+  /// `kMsgTagSnapshot` payload. Nothing here sends a command (`applyingSnapshot`): the plug-in would answer it inline,
+  /// inside this handler.
   func applySnapshot(json: Data) {
+    let wasApplying = applyingSnapshot
+    applyingSnapshot = true
+    defer { applyingSnapshot = wasApplying }
     do {
       let decoded = try JSONDecoder().decode(Snapshot.self, from: json)
       snapshotSerial += 1
@@ -1118,6 +1283,7 @@ class ChordLabState: NSObject, ObservableObject {
       updateOpenLane(for: decoded)
       updateRolls(for: decoded)
       updateKeyRow(for: decoded)
+      MainActor.assumeIsolated { updateFit(for: decoded) }   // last: after a lane change has closed Fit
     } catch {
       reportError("snapshot decode failed: \(error)")
     }
@@ -1151,9 +1317,10 @@ class ChordLabState: NSObject, ObservableObject {
   /// `kMsgTagLinkState` payload. Independent of `snapshot` (the first push can come before the first snapshot). Inside
   /// a follow's send it is that request's answer (`FollowAttempt.received`; `ownDocumentChanged` when the shell pushed
   /// another document's token in the same send, its answer to a stale own lineage); outside one it only clears a
-  /// notice that no longer applies. The first state that follows releases what the editor held (`releaseHeld`). Only
-  /// a changed value is published (the shell pushes on every registry change, often
-  /// the same state). A payload that does not decode is reported and leaves the last one shown.
+  /// notice that no longer applies. The first state that follows closes Fit before the panel replaces the editor and
+  /// its roll (`closeFit`, fit design F12: the clearing command is the one fit command a follower may send), then
+  /// releases what the editor held (`releaseHeld`). Only a changed value is published (the shell pushes on every
+  /// registry change, often the same state). A payload that does not decode is reported and leaves the last one shown.
   func applyLinkState(json: Data) {
     do {
       let decoded = try JSONDecoder().decode(LinkStateJSON.self, from: json)
@@ -1161,6 +1328,7 @@ class ChordLabState: NSObject, ObservableObject {
       followAttempt.received(decoded, ownDocumentChanged: ownDocumentChanged)
       syncFollowNotice()
       let startsFollowing = decoded.isFollowing && !LinkKeys.isFollowing(linkState)
+      if startsFollowing { MainActor.assumeIsolated { closeFit() } }
       if decoded != linkState { linkState = decoded }
       // The panel replaces the editor: whatever the editor held (a cell, a key, a roll press) stops now, not when its
       // release would have come.

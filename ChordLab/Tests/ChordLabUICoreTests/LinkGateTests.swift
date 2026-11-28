@@ -28,6 +28,22 @@ final class LinkGateTests: XCTestCase {
     XCTAssertFalse(LinkGate.allowsCommand(["cmd": 7], following: true))
   }
 
+  func testOnlyTheClearingFormOfSetFitTargetPassesWhileFollowing() {
+    let clear: [String: Any] = ["cmd": "setFitTarget", "trackId": NSNull(), "lineage": "t"]
+    XCTAssertTrue(LinkGate.allowsCommand(clear, following: true), "a follower can still clear a list left open")
+    XCTAssertTrue(LinkGate.allowsCommand(FitCommands.setFitTarget(trackId: nil), following: true))
+    XCTAssertFalse(LinkGate.allowsCommand(FitCommands.setFitTarget(trackId: 1), following: true), "open")
+    XCTAssertFalse(LinkGate.allowsCommand(FitCommands.setFitTarget(trackId: 1, eventId: 2), following: true), "step")
+    XCTAssertFalse(LinkGate.allowsCommand(["cmd": "setFitTarget"], following: true), "no trackId")
+    XCTAssertFalse(LinkGate.allowsCommand(["cmd": "setFitTarget", "trackId": -1], following: true), "-1 is not null")
+    XCTAssertFalse(LinkGate.allowsCommand(["cmd": "removeTrack", "trackId": NSNull()], following: true),
+                   "a null trackId on another command")
+    XCTAssertFalse(LinkGate.allowsCommand(FitCommands.replaceChord(id: 1, root: 0, type: "maj"), following: true))
+    for command in [clear, FitCommands.setFitTarget(trackId: 1), FitCommands.setFitTarget(trackId: 1, eventId: 2)] {
+      XCTAssertTrue(LinkGate.allowsCommand(command, following: false), "\(command)")
+    }
+  }
+
   func testNoPreviewStartsWhileFollowingButStopsAndExtendsPass() {
     let start = PreviewMessage.start(id: 1, pitches: [60], velocity: 100, lane: .chords).json
     let trackStart = PreviewMessage.start(id: 2, pitches: [40], velocity: 100, lane: .track(2)).json

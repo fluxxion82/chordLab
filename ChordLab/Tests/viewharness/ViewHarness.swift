@@ -611,6 +611,12 @@ struct Scenario {
       h.checkPanel(r, rows: ["status", "actions", "controls", "statusLines", "notes"], absent: ["notice"])
       h.check(r.state.followNotice == nil, "no refusal sentence")
     }),
+    // The editor's fit state (fit chords plan Task 11; fit design F10, F11, F12): no render, one size.
+    .custom(name: "fit-lifecycle", sizes: [ViewHarness.sizes[0]]) { h, _ in h.checkFitLifecycle() },
+    // The fit popover rendered alone (fit chords plan Task 15; fit design F10): one render per list, no window size.
+    .custom(name: "fit-popover", sizes: [ViewHarness.sizes[0]]) { h, _ in h.checkFitPopover() },
+    // The roll toolbar with Fit at both sizes, default and widest titles, and an open list across a row switch.
+    .custom(name: "roll-toolbar") { h, size in h.checkRollToolbar(size: size) },
   ]
 }
 
@@ -629,6 +635,9 @@ final class ShellStub {
   var onLink: ((Message) -> Void)?
   /// Answers the editor's snapshot request inside the send, as the shell does (`OnMessage`, kMsgTagRequestSnapshot).
   var onRequestSnapshot: (() -> Void)?
+  /// Answers an editor command inside the send, as the shell does (`OnMessage`, kMsgTagCommand: the new snapshot
+  /// before the send returns); nil in the modes that need no answer (fit chords plan Task 11).
+  var onCommand: ((Message) -> Void)?
 
   @MainActor func receive(tag: Int, data: Data?) {
     let object = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
@@ -636,6 +645,7 @@ final class ShellStub {
     sent.append(message)
     if tag == kMsgTagLink { onLink?(message) }
     if tag == kMsgTagRequestSnapshot { onRequestSnapshot?() }
+    if tag == kMsgTagCommand { onCommand?(message) }
   }
 
   func clear() { sent = [] }
@@ -831,6 +841,12 @@ struct Render {
     window.isRestorable = false
     window.appearance = NSAppearance(named: .darkAqua)
     window.contentView = host
+    settle(host, probe: probe)
+    return (host, window)
+  }
+
+  /// Lets layout settle until the reported frames stop changing (at most 60 turns of the run loop).
+  func settle(_ host: NSView, probe: FrameProbe) {
     var last: [String: CGRect] = [:]
     var stable = 0
     for _ in 0..<60 {
@@ -840,7 +856,6 @@ struct Render {
       last = probe.frames
       if stable >= 4 { break }
     }
-    return (host, window)
   }
 
   /// The view's pixels as a PNG; a render with a single colour (the display asleep: run under `caffeinate -d -u`)
@@ -909,17 +924,17 @@ struct Render {
     }
   }
 
-  private func inside(_ inner: CGRect, _ outer: CGRect, tolerance: CGFloat = 0.5) -> Bool {
+  func inside(_ inner: CGRect, _ outer: CGRect, tolerance: CGFloat = 0.5) -> Bool {
     inner.minX >= outer.minX - tolerance && inner.minY >= outer.minY - tolerance
       && inner.maxX <= outer.maxX + tolerance && inner.maxY <= outer.maxY + tolerance
   }
 
-  private func overlap(_ a: CGRect, _ b: CGRect) -> Bool {
+  func overlap(_ a: CGRect, _ b: CGRect) -> Bool {
     let i = a.intersection(b)
     return !i.isNull && i.width > 0.5 && i.height > 0.5
   }
 
-  private func describe(_ r: CGRect?) -> String {
+  func describe(_ r: CGRect?) -> String {
     guard let r else { return "absent" }
     return String(format: "(%.1f, %.1f, %.1f x %.1f)", r.minX, r.minY, r.width, r.height)
   }
@@ -1124,5 +1139,658 @@ struct Render {
     for lane in unmarked {
       check(r.frames[LaneTabsView.probeName(lane) + ".mark"] == nil, "\(LaneTabsView.probeName(lane)) has no mark")
     }
+  }
+}
+
+// MARK: - The editor's fit state (fit chords plan Task 11)
+
+extension Harness {
+  /// What a fit command the stub received was: "open", "step", "clear" (`setFitTarget`), "replaceChord", or nil.
+  static func fitKind(_ message: ShellStub.Message) -> String? {
+    guard message.tag == kMsgTagCommand, let json = message.json, let cmd = json["cmd"] as? String else { return nil }
+    if cmd == "replaceChord" { return cmd }
+    guard cmd == "setFitTarget" else { return nil }
+    if json["trackId"] is NSNull { return "clear" }
+    return json["eventId"] is Int ? "step" : "open"
+  }
+
+  /// How many fit commands of `kind` the stub received.
+  func fitCount(_ shell: ShellStub, _ kind: String) -> Int {
+    shell.sent.filter { Self.fitKind($0) == kind }.count
+  }
+
+  /// The fit fixture as the shell answers `setFitTarget`: with a list on target `eventId` (strip chords 1, 2 and 3
+  /// all hold notes, so the list steps), or with `fit` null for nil (a clear).
+  func fitAnswer(eventId: Int?) -> Data {
+    json("snapshot-fit.json") { object in
+      guard let eventId else {
+        object["fit"] = NSNull()
+        return
+      }
+      var fit = object["fit"] as! [String: Any]
+      fit["targets"] = [1, 2, 3]
+      fit["eventId"] = eventId
+      object["fit"] = fit
+    }
+  }
+
+  /// A state whose stub shell answers `setFitTarget` inline, inside the send, as the plug-in does: an open with the
+  /// list on chord 2, a step with the list on the chord asked for, a clear with `fit` null. Its first snapshot carries
+  /// a list when `firstHasFit` (a window reopened over a target the engine still holds), else none; Lead (track 1) is
+  /// open, set before that snapshot (a lane change closes Fit, which would clear the list itself).
+  func fitState(firstHasFit: Bool = false) -> (ChordLabState, ShellStub) {
+    let shell = ShellStub()
+    let state = ChordLabState(sendCommand: { tag, data in shell.receive(tag: tag, data: data) },
+                              mouseButtonsDown: { false }, clipboardToken: "doc-1", defaults: MemoryDefaults(),
+                              followDismissals: FollowDismissals())
+    shell.onCommand = { [weak state, unowned self] message in
+      guard let state else { return }
+      switch Self.fitKind(message) {
+      case "open": state.applySnapshot(json: fitAnswer(eventId: 2))
+      case "step": state.applySnapshot(json: fitAnswer(eventId: message.json?["eventId"] as? Int))
+      case "clear": state.applySnapshot(json: fitAnswer(eventId: nil))
+      default: break
+      }
+    }
+    state.openLane = .track(1)
+    state.applySnapshot(json: fitAnswer(eventId: firstHasFit ? 2 : nil))
+    return (state, shell)
+  }
+
+  /// A flag the drain's sentinel block sets on the main queue.
+  final class Sentinel { var ran = false }
+
+  /// Lets the main queue run what was queued on it before this call (the deferred clear of a stale list): enqueues a
+  /// sentinel block behind that work and runs the main run loop until the sentinel has run. The main queue runs its
+  /// blocks in order, so everything queued before the sentinel has run by then; no fixed wait is involved. A sentinel
+  /// still pending after `timeout` seconds fails a check loudly, naming `what`.
+  func drainMainQueue(_ what: String = "the main queue", timeout: TimeInterval = 10) {
+    let sentinel = Sentinel()
+    DispatchQueue.main.async { MainActor.assumeIsolated { sentinel.ran = true } }
+    let deadline = Date().addingTimeInterval(timeout)
+    while !sentinel.ran && Date() < deadline {
+      RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+    }
+    if !sentinel.ran {
+      check(false, "drain (\(what)): the main-queue sentinel had not run after \(Int(timeout)) s; the queue is stuck")
+    }
+  }
+
+  /// The list the snapshot carries now as a row drawn for it carries it (fit design F11): track, target, lineage.
+  func renderedList(_ state: ChordLabState) -> FitRenderedList? {
+    state.snapshot?.fit.map { FitRenderedList(trackId: $0.trackId, eventId: $0.eventId, lineage: state.clipboardToken) }
+  }
+
+  /// The preview starts and stops `shell` received: the ids of each.
+  func previewIds(_ shell: ShellStub) -> (starts: [Int], stops: [Int]) {
+    let previews = shell.sent.filter { $0.tag == kMsgTagPreview }.compactMap(\.json)
+    return (previews.filter { $0["on"] as? Bool == true }.compactMap { $0["id"] as? Int },
+            previews.filter { $0["on"] as? Bool == false }.compactMap { $0["id"] as? Int })
+  }
+
+  /// The `replaceChord` commands `shell` received while `body` ran.
+  func replaces(_ shell: ShellStub, _ body: () -> Void) -> [[String: Any]] {
+    let before = shell.sent.count
+    body()
+    return shell.sent.dropFirst(before).filter { Self.fitKind($0) == "replaceChord" }.compactMap(\.json)
+  }
+
+  /// The fit list's life in the editor (fit design F12 and the critique's findings 1, 7 and 8): the list is wanted
+  /// before it is asked for, a list nobody asked for is cleared once on the next main-queue turn unless Fit opened
+  /// in between, a follower closes it, and a row press replaces only on a click on the list it was made on.
+  func checkFitLifecycle() {
+    // 1. Open: the engine's answer arrives inside the send, and must not look stale.
+    do {
+      let (state, shell) = fitState()
+      state.openFit(trackId: 1)
+      check(state.fitWanted && state.snapshot?.fit != nil,
+            "1: after openFit the list is wanted and the snapshot carries it (wanted \(state.fitWanted))")
+      check(fitCount(shell, "open") == 1 && fitCount(shell, "clear") == 0,
+            "1: openFit sent one open and no clear (\(fitCount(shell, "open")) open, \(fitCount(shell, "clear")) clear)")
+      drainMainQueue()
+      check(fitCount(shell, "clear") == 0 && state.fitWanted && state.snapshot?.fit != nil,
+            "1: still no clear and still wanted after the main queue drained (\(fitCount(shell, "clear")) clear)")
+
+      // 2. Close.
+      state.closeFit()
+      check(fitCount(shell, "clear") == 1, "2: closeFit sent exactly one clear (\(fitCount(shell, "clear")))")
+      check(!state.fitWanted && state.snapshot?.fit == nil, "2: after closeFit the list is neither wanted nor carried")
+      drainMainQueue()
+      check(fitCount(shell, "clear") == 1, "2: no further clear after the queue drained (\(fitCount(shell, "clear")))")
+    }
+
+    // 3. A reopened window whose first snapshot carries a list it never asked for.
+    do {
+      let (state, shell) = fitState(firstHasFit: true)
+      check(!state.fitWanted, "3: a list nobody asked for is not wanted")
+      check(fitCount(shell, "clear") == 0, "3: nothing was sent from inside the snapshot handler")
+      drainMainQueue()
+      check(fitCount(shell, "clear") == 1, "3: exactly one clear after the queue drained (\(fitCount(shell, "clear")))")
+      check(!state.fitWanted && state.snapshot?.fit == nil, "3: afterwards nothing is wanted or carried")
+    }
+
+    // 4. The same, but Fit is opened before the queued clear runs: the clear must not undo it.
+    do {
+      let (state, shell) = fitState(firstHasFit: true)
+      state.openFit(trackId: 1)
+      drainMainQueue()
+      check(fitCount(shell, "clear") == 0, "4: a Fit opened before the queue drained sends no clear (\(fitCount(shell, "clear")))")
+      check(state.fitWanted && state.snapshot?.fit != nil, "4: the list stays wanted and carried")
+    }
+
+    // 5. The engine drops the target (its chord removed, an undo): a snapshot without `fit`.
+    do {
+      let (state, shell) = fitState()
+      state.openFit(trackId: 1)
+      shell.clear()
+      state.applySnapshot(json: fitAnswer(eventId: nil))
+      check(!state.fitWanted, "5: a snapshot without fit makes the list unwanted")
+      drainMainQueue()
+      check(shell.sent.filter { $0.tag == kMsgTagCommand }.isEmpty,
+            "5: nothing was sent (\(shell.sent.filter { $0.tag == kMsgTagCommand }.count) commands)")
+    }
+
+    // 6. The editor becomes a follower with the list open.
+    do {
+      let (state, shell) = fitState()
+      state.openFit(trackId: 1)
+      state.applyLinkState(json: Scenario.follower(self, status: "playing"))
+      check(LinkKeys.isFollowing(state.linkState), "6: the link state made this editor a follower")
+      check(!state.fitWanted, "6: entering follower mode makes the list unwanted")
+      drainMainQueue()
+      check(fitCount(shell, "clear") == 1, "6: entering follower mode sent exactly one clear (\(fitCount(shell, "clear")))")
+      check(state.snapshot?.fit == nil, "6: the engine's answer carries no list")
+    }
+
+    // 7. Row presses: only a short click on a row that is not the current chord, on the list it was made on, replaces.
+    do {
+      let (state, shell) = fitState()
+      state.openFit(trackId: 1)
+      shell.clear()
+      guard let fit = state.snapshot?.fit, let row = fit.rows.first(where: { !$0.now }),
+            let drawn = renderedList(state) else {
+        check(false, "7: the open list has a row that is not the current chord")
+        return
+      }
+      var token: Int?
+      let click = replaces(shell) {
+        token = state.pressFitRow(row, rendered: drawn)
+        state.releaseFitRow(PressRelease(reason: .buttonUp, heldSeconds: 0.1), token: token ?? 0)
+      }
+      check(click.count == 1 && click.first?["id"] as? Int == fit.eventId && click.first?["root"] as? Int == row.root
+              && click.first?["type"] as? String == row.type,
+            "7: a short click sends exactly one replaceChord with the target's id and the row's root and type (\(click))")
+      let second = replaces(shell) {
+        state.releaseFitRow(PressRelease(reason: .buttonUp, heldSeconds: 0.1), token: token ?? 0)
+      }
+      check(second.isEmpty, "7: a second release sends no replaceChord (\(second.count))")
+      let dragged = replaces(shell) {
+        let token = state.pressFitRow(row, rendered: drawn)
+        state.releaseFitRow(PressRelease(reason: .dragged, heldSeconds: 0.1), token: token ?? 0)
+      }
+      check(dragged.isEmpty, "7: a release reported as a drag-off sends no replaceChord (\(dragged.count))")
+      let long = replaces(shell) {
+        let token = state.pressFitRow(row, rendered: drawn)
+        state.releaseFitRow(PressRelease(reason: .buttonUp, heldSeconds: 2.0), token: token ?? 0)
+      }
+      check(long.isEmpty, "7: a long hold sends no replaceChord (\(long.count))")
+      var stepped: Int?
+      let moved = replaces(shell) {
+        let token = state.pressFitRow(row, rendered: drawn)
+        state.stepFit(by: 1)
+        stepped = state.snapshot?.fit?.eventId
+        state.releaseFitRow(PressRelease(reason: .buttonUp, heldSeconds: 0.1), token: token ?? 0)
+      }
+      check(stepped == 3 && moved.isEmpty,
+            "7: a release after the list moved to another target (\(stepped.map(String.init) ?? "none")) sends no replaceChord (\(moved.count))")
+      let previews = shell.sent.filter { $0.tag == kMsgTagPreview }.compactMap(\.json)
+      let (starts, stops) = previewIds(shell)
+      check(starts.count == 4 && stops.count == starts.count
+              && starts.allSatisfy { id in stops.filter { $0 == id }.count == 1 },
+            "7: each of the four presses started a preview that ended exactly once (starts \(starts), stops \(stops))")
+      check(previews.filter { $0["on"] as? Bool == true }.allSatisfy { $0["track"] == nil },
+            "7: a row's preview sounds on the chords lane (no track)")
+      check(state.heldCellId == nil, "7: nothing is held at the end")
+    }
+
+    // 8. The roll follows the target sideways (fit design F10) and leaves its rows alone.
+    do {
+      let (state, _) = fitState()
+      let viewport = CGSize(width: 300, height: 300)
+      state.setRollViewport(trackId: 1, viewport)
+      state.openFit(trackId: 1)
+      let before = state.rollState(trackId: 1).scroll
+      state.stepFit(by: 1)
+      let after = state.rollState(trackId: 1).scroll
+      // Chord 3 starts at beat 8: x = 8 * pxPerBeat in content coordinates.
+      let x = 8 * state.rollState(trackId: 1).pxPerBeat
+      check(after.x <= x && x < after.x + viewport.width && after.y == before.y,
+            String(format: "8: a step scrolls sideways to chord 3's start (x %.0f in %.0f..<%.0f), rows kept (y %.0f -> %.0f)",
+                   x, after.x, after.x + viewport.width, before.y, after.y))
+    }
+
+    // 9. The roll's context menu: Fit chords... is enabled on a track with notes and opens Fit as the button does.
+    do {
+      let (state, shell) = fitState()
+      let menu = state.rollContextMenu(trackId: 1, at: CGPoint(x: 10, y: 10))   // empty space in the top row
+      check(menu?.isEnabled(.fitChords) == true, "9: the menu of a track with notes enables Fit chords")
+      if let menu { state.performRollMenu(.fitChords, menu) }
+      check(fitCount(shell, "open") == 1 && state.fitWanted && state.snapshot?.fit != nil,
+            "9: choosing Fit chords sends one open and the list is wanted and carried (\(fitCount(shell, "open")) open)")
+    }
+
+    checkFitPressTokens()
+    checkFitDeferredClears()
+  }
+
+  /// Fit design F11 (the review's findings 1 and 2): a release answers only for the press whose token it carries,
+  /// and a press starts only on the list its row was drawn for.
+  func checkFitPressTokens() {
+    // 10. Press A, its up is missed, press B; A's late short button-up then commits nothing and leaves B sounding,
+    // and B's own short button-up commits B's row on the target.
+    do {
+      let (state, shell) = fitState()
+      state.openFit(trackId: 1)
+      shell.clear()
+      let others = state.snapshot?.fit?.rows.filter { !$0.now } ?? []
+      guard let fit = state.snapshot?.fit, others.count >= 2, let drawn = renderedList(state) else {
+        check(false, "10: the open list has two rows that are not the current chord")
+        return
+      }
+      let (rowA, rowB) = (others[0], others[1])
+      let a = state.pressFitRow(rowA, rendered: drawn)
+      let b = state.pressFitRow(rowB, rendered: drawn)
+      check(a != nil && b != nil && a != b, "10: presses A and B each got their own token (A \(a ?? -1), B \(b ?? -1))")
+      let lateA = replaces(shell) {
+        state.releaseFitRow(PressRelease(reason: .buttonUp, heldSeconds: 0.1), token: a ?? 0)
+      }
+      let bId = FitModel.previewId(row: rowB, in: fit)
+      check(lateA.isEmpty && state.heldCellId == bId && !previewIds(shell).stops.contains(b ?? 0),
+            "10: A's late short button-up sends no replaceChord (\(lateA.count)) and B's preview still holds "
+              + "(held \(state.heldCellId ?? "nothing"))")
+      let upB = replaces(shell) {
+        state.releaseFitRow(PressRelease(reason: .buttonUp, heldSeconds: 0.1), token: b ?? 0)
+      }
+      check(upB.count == 1 && upB.first?["id"] as? Int == fit.eventId && upB.first?["root"] as? Int == rowB.root
+              && upB.first?["type"] as? String == rowB.type,
+            "10: B's short button-up sends exactly one replaceChord, for B's row on the target (\(upB))")
+      let (starts, stops) = previewIds(shell)
+      check(starts.count == 2 && stops.count == 2 && starts.allSatisfy { id in stops.filter { $0 == id }.count == 1 },
+            "10: the two presses started two previews that each ended exactly once (starts \(starts), stops \(stops))")
+      check(state.heldCellId == nil, "10: nothing is held at the end")
+    }
+
+    // 11. A cancel ("disappeared") reported with A's stale token while B is held stops nothing: B another row, then
+    // B the same row pressed again (a token is per press, not per row).
+    for sameRow in [false, true] {
+      let label = sameRow ? "11 (same row)" : "11"
+      let (state, shell) = fitState()
+      state.openFit(trackId: 1)
+      shell.clear()
+      let others = state.snapshot?.fit?.rows.filter { !$0.now } ?? []
+      guard others.count >= 2, let drawn = renderedList(state) else {
+        check(false, "\(label): the open list has two rows that are not the current chord")
+        return
+      }
+      let a = state.pressFitRow(others[0], rendered: drawn)
+      let b = state.pressFitRow(sameRow ? others[0] : others[1], rendered: drawn)
+      let held = state.heldCellId
+      state.releaseFitRow(PressRelease(reason: .disappeared), token: a ?? 0)
+      check(a != nil && b != nil && a != b && held != nil && state.heldCellId == held
+              && !previewIds(shell).stops.contains(b ?? 0),
+            "\(label): A's stale cancel leaves B's preview held (tokens A \(a ?? -1), B \(b ?? -1); "
+              + "stops \(previewIds(shell).stops))")
+      state.releaseFitRow(PressRelease(reason: .disappeared), token: b ?? 0)
+      let (starts, stops) = previewIds(shell)
+      check(state.heldCellId == nil && starts.count == 2 && stops.count == 2
+              && starts.allSatisfy { id in stops.filter { $0 == id }.count == 1 },
+            "\(label): B's own cancel ends it; previews in pairs (starts \(starts), stops \(stops))")
+    }
+
+    // 12. A press drawn for the target before a step (its row view still holds the old render's callback) starts
+    // nothing, though the row is in both lists; a press drawn for the new list starts.
+    do {
+      let (state, shell) = fitState()
+      state.openFit(trackId: 1)
+      let old = renderedList(state)
+      state.stepFit(by: 1)
+      shell.clear()
+      guard let old, let row = state.snapshot?.fit?.rows.first(where: { !$0.now }), let now = renderedList(state) else {
+        check(false, "12: the stepped list has a row that is not the current chord")
+        return
+      }
+      let stale = state.pressFitRow(row, rendered: old)
+      check(old.eventId != now.eventId && stale == nil && previewIds(shell).starts.isEmpty && state.heldCellId == nil,
+            "12: a press drawn for target \(old.eventId) after the step to \(now.eventId) returns nil and starts no "
+              + "preview (token \(stale.map(String.init) ?? "nil"), starts \(previewIds(shell).starts))")
+      let fresh = state.pressFitRow(row, rendered: now)
+      check(fresh != nil && previewIds(shell).starts.count == 1,
+            "12: a press drawn for the new list starts one preview")
+      state.releaseFitRow(PressRelease(reason: .disappeared), token: fresh ?? 0)
+      check(state.heldCellId == nil && fitCount(shell, "replaceChord") == 0,
+            "12: its cancel ends it, replacing nothing")
+    }
+  }
+
+  /// The deferred clear (fit design F12, the review's finding 3) in the two cases checks 3 and 6 do not reach: Fit
+  /// closed by the lane observer inside a snapshot that still carries a list, and a stale list reaching a follower.
+  func checkFitDeferredClears() {
+    // 13. The open track is gone from a snapshot that still carries a list: the editor falls back to Chords inside
+    // the handler, whose observer closes Fit there; the clear goes out once, after the handler.
+    do {
+      let (state, shell) = fitState()
+      state.openFit(trackId: 1)
+      shell.clear()
+      state.applySnapshot(json: json("snapshot-fit.json") { object in
+        object["tracks"] = [] as [Any]
+        var fit = object["fit"] as! [String: Any]
+        fit["targets"] = [1, 2, 3]
+        object["fit"] = fit
+      })
+      check(state.openLane == .chords, "13: the open track left, so the editor fell back to Chords (\(state.openLane))")
+      let inside = fitCount(shell, "clear")
+      check(inside == 0 && state.snapshot?.fit != nil && !state.fitWanted,
+            "13: no clear inside the handler (\(inside)) though the snapshot carries a list, and it is not wanted")
+      drainMainQueue("13")
+      check(fitCount(shell, "clear") == 1 && !state.fitWanted,
+            "13: exactly one clear after the queue drained (\(fitCount(shell, "clear"))), nothing wanted")
+    }
+
+    // 14. An editor that already follows another ChordLab receives a list: no clear inside the handler, one after
+    // (the clearing form passes the follower gate), nothing wanted.
+    do {
+      let (state, shell) = fitState()
+      state.applyLinkState(json: Scenario.follower(self, status: "playing"))
+      check(LinkKeys.isFollowing(state.linkState), "14: the link state made this editor a follower")
+      shell.clear()
+      state.applySnapshot(json: fitAnswer(eventId: 2))
+      let inside = fitCount(shell, "clear")
+      check(inside == 0 && state.snapshot?.fit != nil && !state.fitWanted,
+            "14: no clear inside the handler (\(inside)) for the follower's stale list, and it is not wanted")
+      drainMainQueue("14")
+      check(fitCount(shell, "clear") == 1 && !state.fitWanted,
+            "14: exactly one clear after the queue drained (\(fitCount(shell, "clear"))), nothing wanted")
+    }
+  }
+}
+
+// MARK: - The fit popover and the roll toolbar (fit chords plan Task 15)
+
+extension Harness {
+  /// The fit popover's render size: wider than its 400-pt content, tall enough for ten rows.
+  static let fitPopoverCanvas = CGSize(width: 460, height: 720)
+
+  /// A row of the fit list as JSON (the fixture's shape).
+  func fitRow(root: Int, type: String, symbol: String, roman: String, function: String, fit: Int, now: Bool = false,
+              fromNotes: Bool = false, reasons: [String], voicing: [Int]) -> [String: Any] {
+    ["root": root, "type": type, "symbol": symbol, "roman": roman, "function": function, "fit": fit, "now": now,
+     "fromNotes": fromNotes, "reasonTexts": reasons, "voicing": voicing]
+  }
+
+  /// The fit fixture with its list changed by `edit`.
+  func fitSnapshot(_ edit: (inout [String: Any]) -> Void) -> Data {
+    json("snapshot-fit.json") { object in
+      var fit = object["fit"] as! [String: Any]
+      edit(&fit)
+      object["fit"] = fit
+    }
+  }
+
+  /// `FitPopoverView` alone (the `checkTransportLayouts` pattern): the view over a window background in a canvas
+  /// larger than it, from a state fed `snapshot`, written to `<mode>-<name>-<w>x<h>.png`. `before` runs on the state
+  /// before the render, `after` once it is written. Returns the frames.
+  func renderFitPopover(_ name: String, snapshot: Data, before: (ChordLabState) -> Void = { _ in },
+                        after: (ChordLabState) -> Void = { _ in }) -> [String: CGRect] {
+    print("  -- \(name)")
+    let defaults = MemoryDefaults()
+    let shell = ShellStub()
+    let state = ChordLabState(sendCommand: { tag, data in shell.receive(tag: tag, data: data) },
+                              mouseButtonsDown: { false }, clipboardToken: "doc-1", defaults: defaults,
+                              followDismissals: FollowDismissals())
+    state.applySnapshot(json: snapshot)
+    before(state)
+    let probe = FrameProbe()
+    let size = Self.fitPopoverCanvas
+    let root = FitPopoverView()
+      .probeFrame("fit.container")
+      .environmentObject(state)
+      .environment(\.frameProbe, probe)
+      .defaultAppStorage(defaults)
+      .frame(width: size.width, height: size.height, alignment: .topLeading)
+      .background(Color(nsColor: .windowBackgroundColor))
+    let (host, window) = render(root, size: size, probe: probe)
+    printFrames(probe.frames)
+    writePNG(host, to: out.appendingPathComponent("\(currentMode)-\(name)-\(Int(size.width))x\(Int(size.height)).png"))
+    check(window.isVisible == false, "\(name): the window was never on screen")
+    let frames = probe.frames   // before the window closes: a view that leaves the layout drops its frame
+    after(state)
+    window.contentView = nil
+    window.close()
+    return frames
+  }
+
+  /// The list's layout: the content exactly `FitPopoverView.width` wide; the header, and the count line when
+  /// `counted`, inside it; `rows` row probes, in order top to bottom, none overlapping, each inside the width; none
+  /// past them and no empty text. Returns the rows' frames.
+  @discardableResult
+  func checkFitList(_ frames: [String: CGRect], name: String, rows: Int, counted: Bool = true) -> [CGRect] {
+    guard let container = frames["fit.container"] else {
+      check(false, "\(name): the popover was laid out")
+      return []
+    }
+    check(abs(container.width - FitPopoverView.width) < 0.5,
+          String(format: "%@: the content is %.0f pt wide (%.1f)", name, FitPopoverView.width, container.width))
+    for part in ["fit.header"] + (counted ? ["fit.count"] : []) {
+      check(frames[part].map { inside($0, container) } == true,
+            "\(name): \(part) \(describe(frames[part])) is present and inside the content")
+    }
+    let rowFrames = (0..<rows).compactMap { frames["fit.row.\($0)"] }
+    check(rowFrames.count == rows, "\(name): one probe per row (\(rowFrames.count) of \(rows))")
+    check(frames["fit.row.\(rows)"] == nil && frames["fit.empty"] == nil, "\(name): no further row and no empty text")
+    let outside = rowFrames.indices.filter { !inside(rowFrames[$0], container) }
+    check(outside.isEmpty, "\(name): every row lies inside the content (outside: \(outside))")
+    let unordered = rowFrames.indices.dropFirst().filter { rowFrames[$0].minY < rowFrames[$0 - 1].maxY - 0.5 }
+    check(unordered.isEmpty, "\(name): the rows run top to bottom in order without overlapping (not: \(unordered))")
+    var overlapping: [String] = []
+    for i in rowFrames.indices {
+      for j in rowFrames.indices where j > i && overlap(rowFrames[i], rowFrames[j]) { overlapping.append("\(i)/\(j)") }
+    }
+    check(overlapping.isEmpty, "\(name): no two rows overlap (\(overlapping))")
+    if let header = frames["fit.header"], let first = rowFrames.first {
+      check(first.minY >= header.maxY, "\(name): the rows start under the header")
+    }
+    return rowFrames
+  }
+
+  /// The fit popover alone (fit design F10): the fixture's list with a row held; ten rows with a pinned "from these
+  /// notes" row first, the current chord last and one row whose reasons are two long sentences; the empty list.
+  func checkFitPopover() {
+    // (a) The fixture's nine rows, Dm7 held (the PNG shows it pressed).
+    var heldToken: Int?
+    let full = renderFitPopover("full", snapshot: data("snapshot-fit.json"), before: { state in
+      state.openFit(trackId: 1)   // a press starts only on a wanted list (fit design F11); this stub never answers
+      if let row = state.snapshot?.fit?.rows[2], let drawn = renderedList(state) {
+        heldToken = state.pressFitRow(row, rendered: drawn)
+      }
+      check(state.heldCellId != nil, "full: a row is held for the render")
+    }, after: { state in
+      state.releaseFitRow(PressRelease(reason: .disappeared), token: heldToken ?? 0)
+    })
+    checkFitList(full, name: "full", rows: 9)
+
+    // (b) Ten rows: a pinned chord from the notes first, Am (now) last, Bb's reasons two long sentences.
+    let long = ["G# is outside the scale, and so is the D# that answers it on the next beat of the bar",
+                "F is an avoid note (b6) over this chord, and it falls on the strongest beat of the bar"]
+    let ten = renderFitPopover("ten", snapshot: fitSnapshot { fit in
+      var rows = fit["rows"] as! [[String: Any]]
+      rows[4]["reasonTexts"] = long
+      rows.insert(fitRow(root: 5, type: "maj7", symbol: "Fmaj7", roman: "IVmaj7", function: "PD", fit: 100,
+                         fromNotes: true, reasons: ["all 3 notes are chord tones"], voicing: [65, 69, 72, 76]), at: 0)
+      fit["rows"] = rows
+    })
+    let tenRows = checkFitList(ten, name: "ten", rows: 10)
+    if tenRows.count == 10 {
+      let oneLine = tenRows.map(\.height).min() ?? 0
+      let longRow = tenRows[5].height
+      print(String(format: "  row heights: one line %.1f, the two-sentence row %.1f", oneLine, longRow))
+      // Two lines of the 11-pt reasons are one line plus about 13 pt; a third would add 13 more.
+      check(longRow >= oneLine + 8 && longRow <= oneLine + 18,
+            String(format: "ten: the two-sentence row wraps to two lines and no more (%.1f pt against one line's %.1f)",
+                   longRow, oneLine))
+    }
+
+    // (c) No notes over the target: the empty text, no rows, no count line.
+    let empty = renderFitPopover("empty", snapshot: fitSnapshot { fit in
+      fit["rows"] = [[String: Any]]()
+      fit["noteCount"] = 0
+    })
+    if let container = empty["fit.container"] {
+      check(abs(container.width - FitPopoverView.width) < 0.5, "empty: the content is 400 pt wide")
+      check(empty["fit.header"].map { inside($0, container) } == true, "empty: the header is inside the content")
+      check(empty["fit.empty"].map { inside($0, container) } == true, "empty: the empty text shows inside the content")
+    } else {
+      check(false, "empty: the popover was laid out")
+    }
+    check(!empty.keys.contains { $0.hasPrefix("fit.row.") }, "empty: no row")
+    check(empty["fit.count"] == nil, "empty: no count line")
+  }
+
+  /// The editor fed to `state`, at `size`.
+  func editorRoot(_ state: ChordLabState, defaults: MemoryDefaults, probe: FrameProbe, size: CGSize) -> some View {
+    ContentView()
+      .environmentObject(state)
+      .environment(\.frameProbe, probe)
+      .defaultAppStorage(defaults)
+      .frame(width: size.width, height: size.height)
+  }
+
+  /// Which toolbar row shows: "wide", "compact", or a description of what is wrong.
+  func toolbarRow(_ frames: [String: CGRect]) -> String {
+    switch (frames["roll.toolbar.wide"] != nil, frames["roll.toolbar.compact"] != nil) {
+    case (true, false): return "wide"
+    case (false, true): return "compact"
+    case (true, true): return "both"
+    case (false, false): return "none"
+    }
+  }
+
+  /// The toolbar's layout in one render: Fit inside the toolbar and right of Generate's end, the row's last control
+  /// (the nudges) ending inside the toolbar, the toolbar spanning the roll, and the popover's anchor on the visible
+  /// Fit button.
+  func checkToolbarLayout(_ frames: [String: CGRect], _ name: String) {
+    guard let toolbar = frames["roll.toolbar"], let generate = frames["roll.generate"], let fit = frames["roll.fit"],
+          let nudges = frames["roll.nudges"], let roll = frames["roll"] else {
+      check(false, "\(name): the roll, its toolbar, Generate, Fit and the nudges were laid out")
+      return
+    }
+    print(String(format: "  %@: toolbar x %.1f w %.1f; generate x %.1f-%.1f; fit x %.1f-%.1f; nudges end %.1f; roll x %.1f-%.1f",
+                 name, toolbar.minX, toolbar.width, generate.minX, generate.maxX, fit.minX, fit.maxX, nudges.maxX,
+                 roll.minX, roll.maxX))
+    check(inside(fit, toolbar), "\(name): Fit \(describe(fit)) lies inside the toolbar \(describe(toolbar))")
+    check(fit.minX >= generate.maxX, String(format: "%@: Fit starts right of Generate's end (%.1f >= %.1f)", name,
+                                            fit.minX, generate.maxX))
+    check(abs(toolbar.minX - roll.minX) < 0.5 && abs(toolbar.maxX - roll.maxX) < 0.5,
+          "\(name): the toolbar spans the roll's width")
+    check(nudges.maxX <= toolbar.maxX + 0.5,
+          String(format: "%@: the row's last control ends inside the roll (%.1f <= %.1f)", name, nudges.maxX,
+                 toolbar.maxX))
+    if let anchor = frames["roll.fit.anchor"] {
+      check(abs(anchor.minX - fit.minX) < 1 && abs(anchor.maxX - fit.maxX) < 1 && abs(anchor.midY - fit.midY) < 1,
+            "\(name): the popover hangs from the visible Fit button (anchor \(describe(anchor)))")
+    } else {
+      check(false, "\(name): the popover's anchor was laid out")
+    }
+  }
+
+  /// Which row shows for each case (measured; see the README): at 900 x 800 the text row with any titles, at
+  /// 700 x 632 the compact row with the widest titles and the text row with the default ones.
+  static func expectedToolbarRow(width: CGFloat, widest: Bool) -> String {
+    width >= 900 || !widest ? "wide" : "compact"
+  }
+
+  /// The roll toolbar (fit design F1, F10; the critique's finding 9) with Bass open in `snapshot-tracks.json` at
+  /// `size`, with the default Grid and Snap and with the widest titles the toolbar's comment names (1/16T, Chord +
+  /// tensions); then, once, an open fit list across a switch from the text row to the compact row and back.
+  func checkRollToolbar(size: CGSize) {
+    for widest in [false, true] {
+      let name = widest ? "widest" : "default"
+      print("  -- \(name)")
+      let defaults = MemoryDefaults()
+      let shell = ShellStub()
+      let state = ChordLabState(sendCommand: { tag, data in shell.receive(tag: tag, data: data) },
+                                mouseButtonsDown: { false }, clipboardToken: "doc-1", defaults: defaults,
+                                followDismissals: FollowDismissals())
+      state.applySnapshot(json: data("snapshot-tracks.json"))
+      state.openLane = .track(1)
+      if widest {
+        state.setRollGrid(trackId: 1, .sixteenthTriplet)
+        state.setRollSnap(trackId: 1, .chordAndTensions)
+      }
+      let probe = FrameProbe()
+      let (host, window) = render(editorRoot(state, defaults: defaults, probe: probe, size: size), size: size,
+                                  probe: probe)
+      let frames = probe.frames
+      printFrames(frames.filter { $0.key.hasPrefix("roll") })
+      writePNG(host, to: out.appendingPathComponent("\(currentMode)-\(name)-\(Int(size.width))x\(Int(size.height)).png"))
+      check(window.isVisible == false, "\(name): the window was never on screen")
+      let row = toolbarRow(frames)
+      let expected = Self.expectedToolbarRow(width: size.width, widest: widest)
+      print("  \(name): the \(row) row shows")
+      check(row == expected, "\(name): the \(expected) row shows (\(row))")
+      checkToolbarLayout(frames, name)
+      window.contentView = nil
+      window.close()
+    }
+    if size == ViewHarness.sizes[0] { checkFitAcrossRowSwitch() }
+  }
+
+  /// An open fit list while the toolbar switches rows (the critique's finding 9): the editor with the list open at
+  /// 900 x 800 (the text row), then with the widest titles at 700 x 632 (the compact row), then back. After each, the
+  /// list is still wanted, still carried, and no clear was sent; the presenter's anchor follows the visible button.
+  func checkFitAcrossRowSwitch() {
+    print("  -- fit list across a row switch")
+    let (state, shell) = fitState()
+    state.openFit(trackId: 1)
+    let defaults = MemoryDefaults()
+    let probe = FrameProbe()
+    let wide = ViewHarness.sizes[1]
+    let narrow = ViewHarness.sizes[0]
+    let host = NSHostingView(rootView: editorRoot(state, defaults: defaults, probe: probe, size: wide))
+    host.frame = CGRect(origin: .zero, size: wide)
+    let window = NSWindow(contentRect: CGRect(x: -30000, y: -30000, width: wide.width, height: wide.height),
+                          styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.isRestorable = false
+    window.appearance = NSAppearance(named: .darkAqua)
+    window.contentView = host
+    let steps: [(String, CGSize, Bool, String)] = [("open", wide, false, "wide"), ("narrowed", narrow, true, "compact"),
+                                                   ("widened", wide, false, "wide")]
+    for (name, size, widest, expected) in steps {
+      state.setRollGrid(trackId: 1, widest ? .sixteenthTriplet : RollGrid.default)
+      state.setRollSnap(trackId: 1, widest ? .chordAndTensions : PitchSnap.default)
+      window.setContentSize(size)
+      host.frame = CGRect(origin: .zero, size: size)
+      host.rootView = editorRoot(state, defaults: defaults, probe: probe, size: size)
+      settle(host, probe: probe)
+      drainMainQueue()
+      let frames = probe.frames
+      let row = toolbarRow(frames)
+      print("  \(name) (\(Int(size.width))x\(Int(size.height))): the \(row) row shows; popover content laid out: "
+            + "\(frames["fit.header"] != nil)")
+      check(row == expected, "switch \(name): the \(expected) row shows (\(row))")
+      check(state.fitWanted && state.snapshot?.fit != nil,
+            "switch \(name): the list is still wanted and carried (wanted \(state.fitWanted))")
+      check(fitCount(shell, "clear") == 0, "switch \(name): no clear was sent (\(fitCount(shell, "clear")))")
+      if let anchor = frames["roll.fit.anchor"], let fit = frames["roll.fit"] {
+        check(abs(anchor.minX - fit.minX) < 1 && abs(anchor.maxX - fit.maxX) < 1,
+              "switch \(name): the popover hangs from the visible Fit button")
+      } else {
+        check(false, "switch \(name): Fit and the popover's anchor were laid out")
+      }
+      writePNG(host, to: out.appendingPathComponent("\(currentMode)-fit-\(name)-\(Int(size.width))x\(Int(size.height)).png"))
+    }
+    check(window.isVisible == false, "switch: the window was never on screen")
+    window.contentView = nil
+    window.close()
   }
 }

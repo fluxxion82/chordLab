@@ -9,7 +9,7 @@ import Foundation
 /// `applied` with its cells' `label` / `target`, and the spelled note names `voicingNames` /
 /// `outOfKeyNames`, and the strip editing's `selectedEventIds` and `newChordBeats`, and the tracks' `ticksPerBeat`,
 /// `revision`, `tracks`, `chordsMuted`, `chordsSolo`, `chordsAudible`, `noteSelection` and `trackLimits` with the
-/// events' `playStart`, `playEnd` and `guide`) are optional so that a UI built against this file still decodes a
+/// events' `playStart`, `playEnd` and `guide`, and the fit list `fit`) are optional so that a UI built against this file still decodes a
 /// snapshot from an older plug-in build.
 
 /// `{"letter":"C","alter":0}`: a spelled tonic, `alter` -1 flat, 0 natural, 1 sharp.
@@ -342,6 +342,32 @@ struct TrackJSON: Codable, Equatable, Identifiable {
   let notes: TrackNotesJSON
 }
 
+/// One row of the fit list (fit design F6, F9): a chord that could replace the target's, with how well the notes
+/// sit over it (`fit`, -100...100), the engine's reasons (ASCII accidentals) and the voicing a press auditions.
+struct FitRowJSON: Codable, Equatable, Identifiable {
+  let root: Int
+  let type: String
+  let symbol: String
+  let roman: String
+  let function: String
+  let fit: Int
+  let now: Bool
+  let fromNotes: Bool
+  let reasonTexts: [String]
+  let voicing: [Int]
+  var id: String { "\(root)/\(type)" }
+}
+
+/// The fit list of the snapshot (F9): present while the plug-in holds a fit target, absent from older builds.
+struct FitJSON: Codable, Equatable {
+  let trackId: Int
+  let eventId: Int
+  let targets: [Int]
+  let noteCount: Int
+  let selectedOnly: Bool
+  let rows: [FitRowJSON]
+}
+
 /// The snapshot's `noteSelection` (tracks design D5): the selected notes of one track, in the track's note order.
 struct NoteSelectionJSON: Codable, Equatable {
   let trackId: Int
@@ -443,6 +469,9 @@ struct Snapshot: Codable, Equatable {
   var noteSelection: NoteSelectionJSON? = nil
   /// The engine's track and note caps.
   var trackLimits: TrackLimitsJSON? = nil
+  /// The fit list while the plug-in holds a fit target (fit design F9); nil (JSON null, or absent from an older
+  /// plug-in build) for none.
+  var fit: FitJSON? = nil
 
   /// `relationMode` as a case; nil when absent or unknown.
   var relationModeValue: RelationMode? { relationMode.flatMap(RelationMode.init(rawValue:)) }

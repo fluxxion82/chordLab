@@ -21,7 +21,7 @@ import Foundation
 /// user (or the input view, or a reveal) set before that counts as the first open.
 ///
 /// **Reveal** (`reveal`, after Generate): brings a set of notes into view by the least surprising scroll, clamped like
-/// every other (see `revealedScroll`).
+/// every other (see `revealedScroll`). `revealTick` (the fit target, fit design F10) scrolls sideways only.
 ///
 /// Depends on nothing but CoreGraphics and Foundation; unit-tested by the `ChordLabUICore` package
 /// (Tests/ChordLabUICoreTests/RollViewStateTests.swift).
@@ -105,6 +105,29 @@ struct RollViewState: Equatable {
     let startVisible = start >= scroll.x && start < scroll.x + viewport.width
     let x = startVisible ? scroll.x : start - geometry.pxPerBeat / 2
     return geometry.clampedScroll(CGPoint(x: x, y: y), viewport: viewport, contentSize: contentSize)
+  }
+
+  /// Scrolls sideways so that content tick `tick` is visible (`revealedScroll(tick:)`), clamped; the rows stay where
+  /// they are (fit design F10: the roll follows the fit target, a chord that may hold no note of its own, so there is
+  /// no pitch range to aim at). Nothing without a real viewport (both sides positive). Unlike `reveal` it is not the
+  /// first open: it places no rows, so a track not opened yet still gets its first open's scroll (bar 1 and its
+  /// notes' or its register's rows) when it is first measured.
+  mutating func revealTick(_ tick: Int, viewport: CGSize, timing: RollTiming) {
+    guard viewport.width > 0, viewport.height > 0 else { return }
+    let geometry = geometry(ticksPerBeat: timing.ticksPerBeat)
+    let content = Self.contentSize(geometry: geometry, timing: timing, viewport: viewport)
+    scroll = Self.revealedScroll(tick: tick, from: scroll, geometry: geometry, viewport: viewport, contentSize: content)
+  }
+
+  /// The scroll from `scroll` that brings content tick `tick` into view sideways, clamped to `contentSize`: nothing
+  /// moves when its x is visible (`scroll.x <= x < scroll.x + width`, the reveal's horizontal rule); otherwise it sits
+  /// half a beat in from the left edge. `scroll.y` is kept (fit design F10).
+  static func revealedScroll(tick: Int, from scroll: CGPoint, geometry: RollGeometry, viewport: CGSize,
+                             contentSize: CGSize) -> CGPoint {
+    let start = geometry.x(tick: tick)
+    let visible = start >= scroll.x && start < scroll.x + viewport.width
+    let x = visible ? scroll.x : start - geometry.pxPerBeat / 2
+    return geometry.clampedScroll(CGPoint(x: x, y: scroll.y), viewport: viewport, contentSize: contentSize)
   }
 
   /// Where the reveal (and the first open of a track with notes) puts the rows of `pitches`, unclamped: centred in
