@@ -207,6 +207,25 @@ std::vector<int> chordsWithNotes(const Document& doc, int trackId) {
     return chordIdsWithNotes(*track, chordTimeline(doc));
 }
 
+int fitOpening(const Document& doc, int trackId, const NoteSelection& selection, int anchorEventId) {
+    const Track* track = findTrack(doc, trackId);
+    if (track == nullptr) return kNoEventId;
+    const ChordTimeline timeline = chordTimeline(doc);
+    if (selection.trackId == trackId) {
+        // The track's notes are in note order, so the first selected active one is the earliest.
+        for (const TrackNote& note : track->notes) {
+            if (!noteActive(timeline, note)) continue;
+            if (std::find(selection.ids.begin(), selection.ids.end(), note.id) != selection.ids.end()) {
+                return note.anchorEventId;
+            }
+        }
+    }
+    const std::vector<int> withNotes = chordIdsWithNotes(*track, timeline);
+    if (withNotes.empty()) return kNoEventId;
+    if (std::find(withNotes.begin(), withNotes.end(), anchorEventId) != withNotes.end()) return anchorEventId;
+    return withNotes.front();
+}
+
 int fitHundredths(const std::vector<FitNote>& notes, const Guide& guide, TrackRole role) {
     std::int64_t sum = 0;
     std::int64_t total = 0;

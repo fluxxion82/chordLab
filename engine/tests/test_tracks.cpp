@@ -3115,3 +3115,88 @@ TEST_CASE("replaceChord: the chord's notes, the sections and both selections sta
         }
     }
 }
+
+// --- fit target (fit design F8, live state) -------------------------------------------------
+
+/// `threeChordsAndLead` with the worked check's shape: two notes of the Lead track (id 1) over chord 2, the note
+/// selection cleared (`insertNotes` selects what it inserts).
+DocumentStore leadOverChord2() {
+    DocumentStore store = threeChordsAndLead();
+    REQUIRE(store.insertNotes(1, {ns(65, kBar, 960), ns(69, kBar + 1920, 960)}).size() == 2);
+    store.setNoteSelection(kNoTrackId, {});
+    return store;
+}
+
+TEST_CASE("fit target: opened, set and cleared, never the history or the revision") {
+    DocumentStore store = leadOverChord2();
+    const std::uint64_t revision = store.revision();
+    const DocumentStore reference = store;
+    CHECK(store.fitTarget() == FitTarget{});  // unset: kNoTrackId and -1
+    store.openFitTarget(1);
+    CHECK(store.fitTarget() == FitTarget{1, 2});  // the first chord with notes
+    store.setFitTarget(1, 3);
+    CHECK(store.fitTarget() == FitTarget{1, 3});
+    store.setFitTarget(1, 99);  // no such chord
+    store.setFitTarget(1, -1);
+    store.setFitTarget(9, 2);   // no such track
+    CHECK(store.fitTarget() == FitTarget{1, 3});
+    store.openFitTarget(9);
+    store.openFitTarget(-1);
+    CHECK(store.fitTarget() == FitTarget{1, 3});
+    REQUIRE(store.addTrack(TrackRole::Other) == 2);  // a real edit, below
+    store.openFitTarget(2);                          // a track without notes: nothing to open on, clears
+    CHECK(store.fitTarget() == FitTarget{});
+    store.setFitTarget(1, 2);
+    store.clearFitTarget();
+    CHECK(store.fitTarget() == FitTarget{});
+    CHECK(store.revision() == revision + 1);  // the addTrack alone
+    REQUIRE(store.undo());                    // pops the addTrack, not anything the fit target did
+    CHECK(store.doc() == reference.doc());
+    CHECK(store.revision() == revision + 2);
+}
+
+TEST_CASE("fit target: dropped when its chord or its track goes, kept otherwise") {
+    SUBCASE("removeChord of the target clears it; removing another chord keeps it") {
+        DocumentStore store = leadOverChord2();
+        store.setFitTarget(1, 3);
+        REQUIRE(store.removeChord(1));
+        CHECK(store.fitTarget() == FitTarget{1, 3});
+        REQUIRE(store.removeChord(3));
+        CHECK(store.fitTarget() == FitTarget{});
+    }
+    SUBCASE("replaceChord, setLength and a note edit keep it") {
+        DocumentStore store = leadOverChord2();
+        store.setFitTarget(1, 2);
+        REQUIRE(store.replaceChord(2, kG));
+        CHECK(store.fitTarget() == FitTarget{1, 2});
+        REQUIRE(store.setLength(2, 6.0));
+        CHECK(store.fitTarget() == FitTarget{1, 2});
+        REQUIRE(store.updateNotes(1, {NoteEdit{store.doc().tracks[0].notes[0].id, 67, std::nullopt, std::nullopt,
+                                               std::nullopt}}));
+        CHECK(store.fitTarget() == FitTarget{1, 2});
+        REQUIRE(store.undo());
+        CHECK(store.fitTarget() == FitTarget{1, 2});
+    }
+    SUBCASE("removeTrack clears it") {
+        DocumentStore store = leadOverChord2();
+        store.setFitTarget(1, 2);
+        REQUIRE(store.removeTrack(1));
+        CHECK(store.fitTarget() == FitTarget{});
+    }
+    SUBCASE("undo of the edit that made the target's chord clears it; redo does not bring it back") {
+        DocumentStore store = leadOverChord2();
+        REQUIRE(store.appendChord(kC, 4.0, 100) == 4);
+        store.setFitTarget(1, 4);
+        REQUIRE(store.undo());
+        CHECK(store.fitTarget() == FitTarget{});
+        REQUIRE(store.redo());
+        CHECK(store.fitTarget() == FitTarget{});
+    }
+    SUBCASE("replace clears it") {
+        DocumentStore store = leadOverChord2();
+        store.setFitTarget(1, 2);
+        const Document doc = store.doc();
+        store.replace(doc, store.nextId(), store.nextSectionId(), store.nextTrackId(), store.nextNoteId());
+        CHECK(store.fitTarget() == FitTarget{});
+    }
+}

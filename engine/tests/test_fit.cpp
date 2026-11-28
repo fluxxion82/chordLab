@@ -17,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace chordlab;
@@ -407,6 +408,76 @@ TEST_CASE("chordsWithNotes") {
     SUBCASE("an empty track gives nothing") {
         const DocumentStore store = cAmG();
         CHECK(chordsWithNotes(store.doc(), 1).empty());
+    }
+}
+
+/// A selection of `ids` on track `trackId`, exactly as given (no sorting into note order).
+NoteSelection selectionOf(int trackId, std::vector<int> ids) {
+    NoteSelection selection;
+    selection.trackId = trackId;
+    selection.ids = std::move(ids);
+    return selection;
+}
+
+TEST_CASE("fitOpening: the selection's chord, else the strip's, else the first with notes") {
+    DocumentStore store = cAmG();
+    const int inChord2 = addNote(store, 60, 3840, 960);  // chord 2 spans 3840..7680
+    const int inChord3 = addNote(store, 67, 7680, 960);  // chord 3 spans 7680..11520
+    REQUIRE(store.addTrack(TrackRole::Bass) == 2);
+    const int otherTrack = addNote(store, 36, 0, 960, 2);  // chord 1 on track 2
+    const Document& doc = store.doc();
+    SUBCASE("a selected note gives its chord, the earliest by note order whatever the order of the ids") {
+        CHECK(fitOpening(doc, 1, selectionOf(1, {inChord3}), kNoEventId) == 3);
+        CHECK(fitOpening(doc, 1, selectionOf(1, {inChord3, inChord2}), kNoEventId) == 2);
+        CHECK(fitOpening(doc, 1, selectionOf(1, {inChord2, inChord3}), 3) == 2);
+        CHECK(fitOpening(doc, 1, selectionOf(1, {inChord3}), 1) == 3);  // the selection beats the anchor
+    }
+    SUBCASE("no selection: the anchor when it has notes, else the first chord with notes") {
+        CHECK(fitOpening(doc, 1, kNoSelection, 3) == 3);
+        CHECK(fitOpening(doc, 1, kNoSelection, 1) == 2);  // chord 1 has no notes on track 1
+        CHECK(fitOpening(doc, 1, kNoSelection, kNoEventId) == 2);
+        CHECK(fitOpening(doc, 1, kNoSelection, 99) == 2);  // an unknown anchor
+    }
+    SUBCASE("a track without notes, an unknown track") {
+        REQUIRE(store.addTrack(TrackRole::Other) == 3);
+        CHECK(fitOpening(store.doc(), 3, kNoSelection, 2) == kNoEventId);
+        CHECK(fitOpening(doc, 99, kNoSelection, 2) == kNoEventId);
+        CHECK(fitOpening(doc, 99, selectionOf(1, {inChord3}), 2) == kNoEventId);
+    }
+    SUBCASE("a selection on another track is ignored") {
+        CHECK(fitOpening(doc, 1, selectionOf(2, {otherTrack}), 3) == 3);
+        CHECK(fitOpening(doc, 1, selectionOf(2, {otherTrack}), kNoEventId) == 2);
+        CHECK(fitOpening(doc, 2, selectionOf(2, {otherTrack}), 3) == 1);
+    }
+}
+
+TEST_CASE("fitOpening: inactive selected notes are passed over") {
+    SUBCASE("a selection of one inactive note falls through to the strip's anchor, then the first chord") {
+        DocumentStore store = cAmG();
+        addNote(store, 60, 0, 960);                                    // chord 1, active
+        const int inactive = addNote(store, 62, 3840 + 2000, 240);     // chord 2, offset 2000
+        addNote(store, 67, 7680, 960);                                 // chord 3, active
+        REQUIRE(store.setLength(2, 1.0));  // chord 2 is 960 ticks long now: the note at offset 2000 is inactive
+        for (const TrackNote& n : store.doc().tracks[0].notes) {
+            REQUIRE(noteActive(store.doc(), n) == (n.id != inactive));
+        }
+        CHECK(fitOpening(store.doc(), 1, selectionOf(1, {inactive}), 3) == 3);
+        CHECK(fitOpening(store.doc(), 1, selectionOf(1, {inactive}), kNoEventId) == 1);
+    }
+    SUBCASE("an inactive and an active note in a later chord give the active note's chord") {
+        DocumentStore store = cAmG();
+        addNote(store, 60, 0, 960);
+        const int inactive = addNote(store, 62, 3840 + 2000, 240);     // chord 2, offset 2000
+        const int active = addNote(store, 67, 7680, 960);              // chord 3
+        REQUIRE(store.setLength(2, 1.0));
+        CHECK(fitOpening(store.doc(), 1, selectionOf(1, {active, inactive}), 1) == 3);
+        CHECK(fitOpening(store.doc(), 1, selectionOf(1, {inactive, active}), 1) == 3);
+    }
+    SUBCASE("a selected note anchored in chord 1 and held into chord 2 gives 1") {
+        DocumentStore store = cAmG();
+        const int held = addNote(store, 60, 1920, 3840);  // 1920..5760: starts in chord 1
+        addNote(store, 67, 7680, 960);
+        CHECK(fitOpening(store.doc(), 1, selectionOf(1, {held}), 3) == 1);
     }
 }
 

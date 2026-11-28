@@ -37,6 +37,13 @@ FitNotes fitNotes(const Document& doc, int trackId, int eventId, const NoteSelec
 /// Empty for a track `doc` does not have.
 std::vector<int> chordsWithNotes(const Document& doc, int trackId);
 
+/// The chord a fit list opens on (fit design F1): when `selection` is on track `trackId` and holds an active note,
+/// the chord the earliest such note starts in (its anchor; "earliest" is the track's note order, derived start, then
+/// pitch, then id, whatever the order of the selection's ids; inactive selected notes are passed over); else
+/// `anchorEventId` when it is a chord with counting notes (in `chordsWithNotes`); else the first of
+/// `chordsWithNotes`; `kNoEventId` when there is none or `doc` has no such track.
+int fitOpening(const Document& doc, int trackId, const NoteSelection& selection, int anchorEventId);
+
 /// How well `notes` sit over the chord `guide` describes (fit design F4), -100..100: the weighted average of each
 /// note's role value (Root and ChordTone 100, on a Bass track ChordTone 50; Tension 40; Avoid -60; Outside -100),
 /// rounded half away from zero. 0 for no notes. Every pitch must be 0..127 and every weight positive (asserted).

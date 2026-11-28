@@ -285,7 +285,9 @@ enum class ProgressionRefusal { None, Empty, NonFiniteLength, DocumentFull, Even
 /// next one in strip order, else the one before), never restored by undo and never persisted (`stateJson`
 /// leaves it out). The lane flags (tracks design D8: `chordsMuted`, `chordsSolo` and each track's `mute` and
 /// `solo`, kept by track id) are live state too, and so is the note selection (D5, `noteSelection`), kept as the
-/// chord selection is.
+/// chord selection is, and so is the fit target (fit design F8, `fitTarget`): the track and the chord a fit list is
+/// open on, kept across edits, undo and redo while both exist, cleared when a commit, undo or redo removes either,
+/// never persisted.
 /// The history holds at most `kMaxUndoDepth` snapshots; beyond that the oldest is dropped.
 /// Event ids are handed out from a counter that starts at `firstId` (1 by default), only ever increases
 /// and is not part of the undoable state, so an id is never reused even after undo or redo. Section ids,
@@ -295,7 +297,7 @@ enum class ProgressionRefusal { None, Empty, NonFiniteLength, DocumentFull, Even
 /// The content revision (`revision`, tracks design D4) counts changes of the undoable state: it starts at 1 and
 /// moves by one after every commit that changed the document (chord, section, key, feel and track edits alike),
 /// after every successful `undo` and `redo` and after every `replace`; a refused or no-op call, an undo or redo
-/// with nothing to do, a live-state setter and a selection change leave it as it is. It is never reused within
+/// with nothing to do, a live-state setter, a selection change and a fit target change leave it as it is. It is never reused within
 /// a store, so a revision names one document state.
 ///
 /// Track and note edits report a refusal through a trailing `std::string* refusal` (may be null). The string is
@@ -760,6 +762,22 @@ public:
     /// `setSelectedEvent` with an unknown id). Never recorded in the history.
     void setNoteSelection(int trackId, const std::vector<int>& ids);
 
+    /// The fit target (fit design F8): live state, kept across edits, undo and redo while its track and its chord
+    /// exist, cleared after a commit, undo or redo that removes either, and by `replace`. Never recorded in the
+    /// history, never moves the revision, never persisted.
+    const FitTarget& fitTarget() const noexcept;
+
+    /// Opens the fit list of track `trackId` on the chord `fitOpening` names (for the note selection and the chord
+    /// selection's anchor), or clears the target when it names none. A track id no track has: a no-op.
+    void openFitTarget(int trackId);
+
+    /// Sets the target to chord `eventId` of track `trackId` when both exist; else a no-op (the UI may name a chord
+    /// an edit just removed).
+    void setFitTarget(int trackId, int eventId);
+
+    /// Clears the target.
+    void clearFitTarget() noexcept;
+
     /// Restores the undoable state from before the most recent change, keeping the live state (a browsed
     /// key that is the project key stays so: it follows the restored key). Returns false, changing nothing,
     /// when there is nothing to undo.
@@ -770,8 +788,8 @@ public:
     bool redo();
 
     /// Replaces the whole document, live state included, and restarts the id counters: what a load does.
-    /// Clears the undo and redo history and both selections, chords and notes (a loaded document starts
-    /// unselected, even when it holds an event with the selected id) and changes nothing else.
+    /// Clears the undo and redo history, both selections, chords and notes (a loaded document starts
+    /// unselected, even when it holds an event with the selected id), and the fit target, and changes nothing else.
     /// `doc` must satisfy the store's invariants (valid chords and keys, finite lengths within
     /// [kMinLengthBeats, kMaxLengthBeats], velocities within [kMinVelocity, kMaxVelocity], inversions
     /// within 0..`inversionCount(chord) - 1`, octaves within [kMinVoicingOctave, kMaxVoicingOctave],
@@ -866,8 +884,9 @@ private:
 
     /// Drops the selected ids no event of the current document has, moving a dropped anchor as
     /// `selectedEventIds` says, and re-sorts the rest into the document's strip order; does the same for the note
-    /// selection against its track's notes (clearing it when the track is gone or nothing is left). Called after
-    /// every change of `doc_` (a commit, an undo, a redo); `replace` clears both unconditionally.
+    /// selection against its track's notes (clearing it when the track is gone or nothing is left), and clears the
+    /// fit target when its track or its chord is gone. Called after every change of `doc_` (a commit, an undo, a
+    /// redo); `replace` clears all three unconditionally.
     void dropStaleSelection() noexcept;
 
     Document doc_;
@@ -881,6 +900,7 @@ private:
     std::vector<int> selectedEventIds_;  // strip order; empty: nothing selected
     int anchorEventId_ = kNoEventId;     // one of selectedEventIds_, or kNoEventId when it is empty
     NoteSelection noteSelection_;        // the track's note order; empty ids exactly when trackId is kNoTrackId
+    FitTarget fitTarget_;                // unset, or a track and a chord of doc_
 };
 
 }  // namespace chordlab
