@@ -414,7 +414,8 @@ Either way, loading is one undo step (⌘Z takes the whole preset back out), and
 preset starts at its first chord, so it can be renamed, recoloured or dragged out on its own. Adding to
 the end of a progression that has no sections yet also puts the chords before it in a section of their
 own. The list closes once the preset is in; if ChordLab refuses it (the progression would grow past its
-chord limit), the list stays open and the status line says why. Escape closes the list.
+chord limit), the list stays open and the status line says why. A click outside the list closes it; in Live,
+Escape closes the whole ChordLab window.
 
 ## Feel
 
@@ -854,8 +855,9 @@ one candidate after another and hear each under the notes on the next pass. Each
 ⌘Z brings the old chord back. A longer hold, or a press dragged off the row, only plays the chord; a click on the
 "now" row changes nothing; **Record** never adds these chords to the strip.
 
-**Closing it.** A click outside the list, Escape, or another lane's tab closes it. Because a click in the roll
-closes it, notes cannot be edited while it is open: close it, change the notes, and open it again.
+**Closing it.** A click outside the list, a second click on **Fit**, or another lane's tab closes it. In Live,
+Escape closes the whole ChordLab window, and the list with it. Because a click in the roll closes it, notes
+cannot be edited while it is open: close it, change the notes, and open it again.
 
 **An example.** C – Am – G in C major, and a Lead track with F for two beats, then A and C for a beat each, all
 over Am. Fit opens on Am ("3 notes") and lists F, F6, Dm7 and Dm9 with a full gauge, each "all 3 notes are chord
