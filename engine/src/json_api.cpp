@@ -951,6 +951,8 @@ struct Command {
         GenerateBass,
         GenerateLead,
         SelectNotes,
+        ReplaceChord,
+        SetFitTarget,
         Undo,
         Redo
     };
@@ -989,6 +991,13 @@ struct Command {
     BassPattern bassPattern = BassPattern::Roots;     // GenerateBass (its scope travels in `CommandLists::ids`)
     LeadPattern leadPattern = LeadPattern::Motif;     // GenerateLead (its scope travels in `CommandLists::ids`)
     int variation = 0;                                // GenerateLead: 0..INT_MAX, 0 when absent
+    // SetFitTarget (fit design F8): JSON null for `trackId` is `fitClear`, never the integer -1 (`kNoTrackId`), which
+    // names a track that does not exist and changes nothing; `id` is the track and `eventId` the chord (`hasEventId`:
+    // an `eventId` was given, an integer; absent opens the track, and -1 is a chord that does not exist). ReplaceChord
+    // carries its chord in `chord` and the event in `id`.
+    bool fitClear = false;
+    bool hasEventId = false;
+    int eventId = 0;
 };
 static_assert(std::is_trivially_destructible_v<Command>, "Command must be plain data: destroying one must not allocate");
 
@@ -1641,6 +1650,47 @@ bool parseSelectNotes(Fields& fields, Command& out, std::vector<int>& ids, std::
     return parseIds(fields, true, ids, error, static_cast<std::size_t>(kMaxNotesPerTrack));
 }
 
+/// `replaceChord {id, root, type}`: `id` an integer, `root` and `type` as `appendChord` reads them (fit design F7).
+bool parseReplaceChord(Fields& fields, Command& out) {
+    out.kind = Command::Kind::ReplaceChord;
+    int root = 0;
+    std::string typeId;
+    if (!fields.getInt("id", out.id) || !fields.getIntIn("root", 0, 11, root) || !fields.getString("type", typeId)) {
+        return false;
+    }
+    const ChordType* type = findChordType(typeId);
+    if (type == nullptr) {
+        return fields.fail("type", "\"" + typeId + "\" is not a chord type");
+    }
+    out.chord = Chord{root, type};
+    return true;
+}
+
+/// `setFitTarget {trackId, eventId?}` (fit design F8): `trackId` an integer, or null to clear the target (an `eventId`
+/// beside null is not read). With an integer, `eventId` absent opens the track, an integer steps to that chord. Null
+/// and the integer -1 stay apart (`fitClear` against `id` = -1), as an absent `eventId` and an `eventId` of -1.
+bool parseSetFitTarget(Fields& fields, Command& out) {
+    out.kind = Command::Kind::SetFitTarget;
+    const json* track = fields.require("trackId");
+    if (track == nullptr) {
+        return false;
+    }
+    if (track->is_null()) {
+        out.fitClear = true;
+        return true;
+    }
+    if (!toInt(*track, out.id)) {
+        return fields.fail("trackId", "must be an integer or null");
+    }
+    if (fields.has("eventId")) {
+        if (!fields.getInt("eventId", out.eventId)) {
+            return false;
+        }
+        out.hasEventId = true;
+    }
+    return true;
+}
+
 /// `setNewChordLength {lengthBeats}`: a finite number, or null for one bar of the meter; the field is required.
 bool parseSetNewChordLength(Fields& fields, Command& out) {
     out.kind = Command::Kind::SetNewChordLength;
@@ -1834,6 +1884,12 @@ bool parseCommand(std::string_view text, Command& out, std::string& name, Comman
     }
     if (cmd == "selectNotes") {
         return parseSelectNotes(fields, out, lists.ids, error);
+    }
+    if (cmd == "replaceChord") {
+        return parseReplaceChord(fields, out);
+    }
+    if (cmd == "setFitTarget") {
+        return parseSetFitTarget(fields, out);
     }
     if (cmd == "undo") {
         out.kind = Command::Kind::Undo;
@@ -2164,6 +2220,18 @@ Refusal applyCommand(DocumentStore& store, const Command& command, std::string& 
                 store.generateLead(command.id, command.leadPattern, lists.ids, command.variation, &reason), reason);
         case Command::Kind::SelectNotes:
             store.setNoteSelection(command.id, lists.ids);  // live state; an unknown track is a no-op, as selectEvent
+            return Refusal::None;
+        case Command::Kind::ReplaceChord:
+            store.replaceChord(command.id, command.chord);  // unknown id or the same chord: a no-op, not an error
+            return Refusal::None;
+        case Command::Kind::SetFitTarget:
+            if (command.fitClear) {
+                store.clearFitTarget();
+            } else if (command.hasEventId) {
+                store.setFitTarget(command.id, command.eventId);  // live state; unknown ids are no-ops
+            } else {
+                store.openFitTarget(command.id);
+            }
             return Refusal::None;
         case Command::Kind::Undo:
             store.undo();  // nothing to undo is a no-op, not an error

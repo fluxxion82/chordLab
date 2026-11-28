@@ -347,14 +347,15 @@ struct Observable {
     int nextNoteId;
     std::uint64_t revision;
     NoteSelection noteSelection;
+    FitTarget fitTarget;
     explicit Observable(const DocumentStore& s)
         : doc(s.doc()), nextId(s.nextId()), nextSectionId(s.nextSectionId()), selected(s.selectedEventId()),
           selection(s.selectedEventIds()), nextTrackId(s.nextTrackId()), nextNoteId(s.nextNoteId()),
-          revision(s.revision()), noteSelection(s.noteSelection()) {}
+          revision(s.revision()), noteSelection(s.noteSelection()), fitTarget(s.fitTarget()) {}
     bool operator==(const Observable& o) const {
         return doc == o.doc && nextId == o.nextId && nextSectionId == o.nextSectionId && selected == o.selected &&
                selection == o.selection && nextTrackId == o.nextTrackId && nextNoteId == o.nextNoteId &&
-               revision == o.revision && noteSelection == o.noteSelection;
+               revision == o.revision && noteSelection == o.noteSelection && fitTarget == o.fitTarget;
     }
 };
 
@@ -418,6 +419,7 @@ std::vector<std::string> commandCorpus() {
         {{"cmd", "setFollowHost"}, {"on", false}},
         {{"cmd", "setInversion"}, {"id", 1}, {"inversion", 2}},
         {{"cmd", "setOctave"}, {"id", 3}, {"octave", -1}},
+        {{"cmd", "replaceChord"}, {"id", 2}, {"root", 2}, {"type", "min"}},
         {{"cmd", "resetVoicing"}, {"id", 2}},
         {{"cmd", "setAutoVoiceLead"}, {"on", true}},
         {{"cmd", "setTransposeWithKey"}, {"on", true}},
@@ -518,6 +520,9 @@ std::vector<std::string> trackCommandCorpus(std::uint64_t revision) {
         {{"cmd", "generateLead"}, {"trackId", 2}, {"pattern", "guideTones"}, {"scope", json::array({4})}},
         {{"cmd", "selectNotes"}, {"trackId", 1}, {"ids", json::array({3, 1, 77})}},
         {{"cmd", "selectNotes"}, {"trackId", nullptr}, {"ids", json::array()}},
+        {{"cmd", "setFitTarget"}, {"trackId", 1}},
+        {{"cmd", "setFitTarget"}, {"trackId", 1}, {"eventId", 3}},
+        {{"cmd", "setFitTarget"}, {"trackId", nullptr}, {"eventId", "x"}},
         {{"cmd", "insertChords"}, {"index", 1},
          {"chords", json::array({json({{"root", 0}, {"type", "maj"}, {"lengthBeats", 2.0},
                                        {"notes", json::array({json({{"lane", bassLane}, {"offset", 480}, {"length", 480}, {"pitch", 33}, {"velocity", 70}}),

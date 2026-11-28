@@ -4431,6 +4431,7 @@ void checkTrackRefusal(DocumentStore& store, json cmd, const std::string& wire,
     CHECK(store.selectedEventIds() == reference.selectedEventIds());
     CHECK(store.selectedEventId() == reference.selectedEventId());
     CHECK(store.noteSelection() == reference.noteSelection());
+    CHECK(store.fitTarget() == reference.fitTarget());
     DocumentStore a = store;
     DocumentStore b = reference;
     CHECK(a.undo() == b.undo());
@@ -6883,4 +6884,119 @@ TEST_CASE("linkStateJson: invalid UTF-8 in names and labels is replaced, never t
           std::string::npos);
     CHECK(j.at("following").at("switchTo").at("label") == "\xEF\xBF\xBD");
     CHECK(j.at("self").at("copyOf").at("label").get<std::string>().find("\xEF\xBF\xBD") != std::string::npos);
+}
+
+// --- replaceChord and setFitTarget (fit design F7, F8) -------------------------------------------
+
+namespace {
+
+/// `threeChords` (C id 1, F id 2, G7 id 3) with a Lead track (id 1) holding two notes over chord 2 (the worked
+/// check's shape), the note selection cleared.
+DocumentStore leadOverChord2() {
+    DocumentStore store = threeChords();
+    REQUIRE(store.addTrack(TrackRole::Lead) == 1);
+    REQUIRE(store.insertNotes(1, {NoteSpec{65, kBarTicks, 960}, NoteSpec{69, kBarTicks + 1920, 960}}).size() == 2);
+    store.setNoteSelection(kNoTrackId, {});
+    return store;
+}
+
+/// Sends `cmd`, requires it to be accepted, and requires `documentChanged`, the revision and the history to be
+/// untouched.
+void applyLiveOnly(DocumentStore& store, json cmd) {
+    const std::uint64_t revision = store.revision();
+    const std::pair<int, int> depth = historyDepth(store);
+    CHECK_FALSE(changes(store, std::move(cmd)));
+    CHECK(store.revision() == revision);
+    CHECK(historyDepth(store) == depth);
+}
+
+}  // namespace
+
+TEST_CASE("replaceChord: replaces in place") {
+    DocumentStore store = threeChords();
+    const Document before = store.doc();
+    CHECK(changes(store, {{"cmd", "replaceChord"}, {"id", 2}, {"root", 2}, {"type", "min"}}));
+    REQUIRE(store.doc().events.size() == 3);
+    const ChordEvent& e = store.doc().events[1];
+    CHECK(e.id == 2);
+    CHECK(e.chord.root == 2);
+    CHECK(e.chord.type == &chordType("min"));
+    CHECK(e.lengthBeats == before.events[1].lengthBeats);
+    CHECK(store.undo());
+    CHECK(store.doc() == before);
+}
+
+TEST_CASE("replaceChord: validation and no-ops") {
+    DocumentStore store = threeChords();
+    checkError(store, {{"cmd", "replaceChord"}, {"root", 2}, {"type", "min"}}, "missing \"id\"");
+    checkError(store, {{"cmd", "replaceChord"}, {"id", 2}, {"type", "min"}}, "missing \"root\"");
+    checkError(store, {{"cmd", "replaceChord"}, {"id", 2}, {"root", 2}}, "missing \"type\"");
+    checkError(store, {{"cmd", "replaceChord"}, {"id", "2"}, {"root", 2}, {"type", "min"}},
+               "\"id\" must be an integer");
+    checkError(store, {{"cmd", "replaceChord"}, {"id", 2}, {"root", 12}, {"type", "min"}},
+               "\"root\" must be an integer in 0..11");
+    checkError(store, {{"cmd", "replaceChord"}, {"id", 2}, {"root", -1}, {"type", "min"}},
+               "\"root\" must be an integer in 0..11");
+    checkError(store, {{"cmd", "replaceChord"}, {"id", 2}, {"root", 2}, {"type", "nope"}},
+               "\"type\" \"nope\" is not a chord type");
+    // The same chord, and an id no chord has: accepted, nothing changes, no history.
+    const Chord have = store.doc().events[1].chord;
+    const std::pair<int, int> depth = historyDepth(store);
+    const Document before = store.doc();
+    CHECK_FALSE(changes(store, {{"cmd", "replaceChord"}, {"id", 2}, {"root", have.root}, {"type", have.type->id}}));
+    CHECK_FALSE(changes(store, {{"cmd", "replaceChord"}, {"id", 99}, {"root", 2}, {"type", "min"}}));
+    CHECK_FALSE(changes(store, {{"cmd", "replaceChord"}, {"id", -1}, {"root", 2}, {"type", "min"}}));
+    CHECK(store.doc() == before);
+    CHECK(historyDepth(store) == depth);
+}
+
+TEST_CASE("setFitTarget: opens, steps and clears") {
+    DocumentStore store = leadOverChord2();
+    CHECK(store.fitTarget() == FitTarget{});
+    applyLiveOnly(store, {{"cmd", "setFitTarget"}, {"trackId", 1}});
+    CHECK(store.fitTarget() == FitTarget{1, 2});
+    applyLiveOnly(store, {{"cmd", "setFitTarget"}, {"trackId", 1}, {"eventId", 3}});
+    CHECK(store.fitTarget() == FitTarget{1, 3});
+    applyLiveOnly(store, {{"cmd", "setFitTarget"}, {"trackId", nullptr}});
+    CHECK(store.fitTarget() == FitTarget{});
+    applyLiveOnly(store, {{"cmd", "setFitTarget"}, {"trackId", 1}});
+    CHECK(store.fitTarget() == FitTarget{1, 2});
+    applyLiveOnly(store, {{"cmd", "setFitTarget"}, {"trackId", nullptr}, {"eventId", "x"}});  // not read beside null
+    CHECK(store.fitTarget() == FitTarget{});
+}
+
+TEST_CASE("setFitTarget: null, -1 and a missing id are three things") {
+    const auto live = [] {
+        DocumentStore store = leadOverChord2();
+        store.setFitTarget(1, 3);
+        REQUIRE(store.fitTarget() == FitTarget{1, 3});
+        return store;
+    };
+    for (const json& cmd : {json{{"cmd", "setFitTarget"}, {"trackId", -1}},
+                            json{{"cmd", "setFitTarget"}, {"trackId", 9}},
+                            json{{"cmd", "setFitTarget"}, {"trackId", 1}, {"eventId", -1}},
+                            json{{"cmd", "setFitTarget"}, {"trackId", 1}, {"eventId", 99}}}) {
+        CAPTURE(cmd.dump());
+        DocumentStore store = live();
+        applyLiveOnly(store, cmd);
+        CHECK(store.fitTarget() == FitTarget{1, 3});  // an id nothing has changes nothing
+    }
+    DocumentStore reopen = live();
+    applyLiveOnly(reopen, {{"cmd", "setFitTarget"}, {"trackId", 1}});
+    CHECK(reopen.fitTarget() == FitTarget{1, 2});
+    DocumentStore clear = live();
+    applyLiveOnly(clear, {{"cmd", "setFitTarget"}, {"trackId", nullptr}});
+    CHECK(clear.fitTarget() == FitTarget{});
+}
+
+TEST_CASE("setFitTarget: validation") {
+    DocumentStore store = leadOverChord2();
+    store.setFitTarget(1, 3);
+    checkError(store, {{"cmd", "setFitTarget"}}, "missing \"trackId\"");
+    checkError(store, {{"cmd", "setFitTarget"}, {"eventId", 2}}, "missing \"trackId\"");
+    checkError(store, {{"cmd", "setFitTarget"}, {"trackId", "x"}}, "\"trackId\" must be an integer or null");
+    checkError(store, {{"cmd", "setFitTarget"}, {"trackId", 1.5}}, "\"trackId\" must be an integer or null");
+    checkError(store, {{"cmd", "setFitTarget"}, {"trackId", 1}, {"eventId", nullptr}}, "\"eventId\" must be an integer");
+    checkError(store, {{"cmd", "setFitTarget"}, {"trackId", 1}, {"eventId", "x"}}, "\"eventId\" must be an integer");
+    CHECK(store.fitTarget() == FitTarget{1, 3});
 }

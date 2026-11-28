@@ -515,6 +515,16 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 ///     in the track's note order; an empty result clears. `trackId` is an integer or null: null clears the selection
 ///     whatever `ids` holds (the documented form; the integer -1, `kNoTrackId`, is the same value and clears too),
 ///     and a track no track has is a no-op, as `selectEvent` with an unknown id.
+///   - `replaceChord {id, root, type}`: `replaceChord` (fit design F7): the event `id` (an integer) takes the chord, its
+///     voicing returns to automatic, its id, length, velocity, sections and every track note stay; one undo step.
+///     `root` an integer in 0..11 and `type` a chord type id, validated as for `appendChord`. An id no chord has,
+///     or the chord the event already has, is accepted and changes nothing (`documentChanged` false).
+///   - `setFitTarget {trackId, eventId?}` (fit design F8): live state (never history, never the revision, never
+///     `documentChanged`). `trackId` is an integer or null. Null calls `clearFitTarget` and an `eventId` beside it is
+///     not read, whatever it holds. An integer without `eventId` calls `openFitTarget(trackId)`; an integer with an
+///     `eventId`, which must be an integer (null or any other type is an error naming `eventId`), calls
+///     `setFitTarget(trackId, eventId)`. The integer -1 is not null: a track or chord no document has is a no-op that
+///     leaves the target as it was, while null clears; an absent `eventId` (open) is not -1 either.
 ///   - `insertChords` entries (above) take an optional `notes` array of objects `{lane, offset, length, pitch,
 ///     velocity?}` (D21, the chord clipboard): `lane` is `{trackId?, name, role}` (`trackId` an integer, null or absent;
 ///     `name` at most `kMaxTrackNameBytes` bytes; `role` as for `addTrack`), `offset` the ticks after the chord's
