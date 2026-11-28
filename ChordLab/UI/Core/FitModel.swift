@@ -1,7 +1,7 @@
 import Foundation
 
-/// A press on a fit row, as it was when the button went down (fit design F11): which list it was made on and what
-/// it sounds. Compared with the list showing at the release.
+/// A press on a fit row, as it was when the button went down (fit design F11): which list it was made on, what it
+/// sounds and which press it is. Compared with the list showing at the release.
 struct FitPress: Equatable {
   /// The preview owner's id: "fit-<eventId>-<root>/<type>", so the same chord on another target is another press.
   let previewId: String
@@ -9,6 +9,20 @@ struct FitPress: Equatable {
   let eventId: Int
   let rowId: String
   /// The document lineage (`clipboardToken`) the list belonged to.
+  let lineage: String
+  /// The press's token (fit design F11): the preview book's id of the hold this press started, unique per press and
+  /// never reused (pressing the same row twice gives two tokens). The row's mouse view keeps it and hands it back
+  /// with the release or cancel it reports, so a late release from one press never ends or commits another.
+  let token: Int
+}
+
+/// The list a fit row was drawn for (fit design F11): its track, its target and the document lineage at the render.
+/// A row's mouse view carries it into the press call, because an AppKit view can still hold the callback of an
+/// earlier render after a step has changed the list inline; `FitModel.pressStarts` refuses such a press.
+struct FitRenderedList: Equatable {
+  let trackId: Int
+  let eventId: Int
+  /// The document lineage (`clipboardToken`) when the row was drawn.
   let lineage: String
 }
 
@@ -48,13 +62,19 @@ enum FitModel {
   static func title(_ fit: FitJSON, in snapshot: Snapshot) -> String {
     var parts = ["Fit chords", snapshot.track(id: fit.trackId)?.name ?? "Track"]
     if let event = snapshot.events.first(where: { $0.id == fit.eventId }) {
-      let rate = snapshot.ticksPerBeatOrDefault
-      let start = event.playTicks(ticksPerBeat: rate)?.lowerBound
-        ?? Int((event.startBeat * Double(max(1, rate))).rounded())
+      let start = startTick(of: event, ticksPerBeat: snapshot.ticksPerBeatOrDefault)
       let bar = max(0, start) / max(1, snapshot.barTicksOrDefault) + 1
       parts.append("\(ChordSymbol.glyphs(event.symbol)) in bar \(bar)")
     }
     return parts.joined(separator: " · ")
+  }
+
+  /// The tick a fit target starts at (fit design F10), the one source the title's bar and the roll's sideways reveal
+  /// both read: the chord's playback boundary (`EventJSON.playTicks`' lower bound, as the roll's ribbon draws it),
+  /// else its start beat in ticks, rounded.
+  static func startTick(of event: EventJSON, ticksPerBeat: Int) -> Int {
+    event.playTicks(ticksPerBeat: ticksPerBeat)?.lowerBound
+      ?? Int((event.startBeat * Double(max(1, ticksPerBeat))).rounded())
   }
 
   /// "2 of 4": the target's place among `targets`, the chords that have notes. Empty when it is not among them.
@@ -78,10 +98,28 @@ enum FitModel {
     return fit.targets[next]
   }
 
-  /// The press for `row` of `fit` under `lineage`.
-  static func press(row: FitRowJSON, in fit: FitJSON, lineage: String) -> FitPress {
-    FitPress(previewId: "fit-\(fit.eventId)-\(row.id)", trackId: fit.trackId, eventId: fit.eventId, rowId: row.id,
-             lineage: lineage)
+  /// The preview owner's id of `row` on `fit`'s target: "fit-<eventId>-<rowId>" (the row draws pressed while it holds).
+  static func previewId(row: FitRowJSON, in fit: FitJSON) -> String {
+    "fit-\(fit.eventId)-\(row.id)"
+  }
+
+  /// The press for `row` of `fit` under `lineage`, whose preview is the hold `token` (fit design F11: the token is
+  /// that hold's id, unique per press).
+  static func press(row: FitRowJSON, in fit: FitJSON, lineage: String, token: Int) -> FitPress {
+    FitPress(previewId: previewId(row: row, in: fit), trackId: fit.trackId, eventId: fit.eventId, rowId: row.id,
+             lineage: lineage, token: token)
+  }
+
+  /// Whether a press on row `rowId`, drawn for the list `rendered`, may start on the list showing now (fit design
+  /// F11): only when the list is wanted, `fit` is the list the row was drawn for (same track and target), the
+  /// document lineage is unchanged, and `fit` still holds a row with that id. A row view still holding an earlier
+  /// render's callback after a step (or a document switch) therefore starts nothing, so a candidate present in both
+  /// lists can never replace the new target's chord.
+  static func pressStarts(rowId: String, rendered: FitRenderedList, on fit: FitJSON?, lineage: String,
+                          wanted: Bool) -> Bool {
+    guard wanted, let fit, lineage == rendered.lineage, fit.trackId == rendered.trackId,
+          fit.eventId == rendered.eventId else { return false }
+    return fit.rows.contains { $0.id == rowId }
   }
 
   /// `.replace` only for a button-up sooner than `clickSeconds`, on a press whose list is still the one showing

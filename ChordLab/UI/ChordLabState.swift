@@ -301,14 +301,14 @@ class ChordLabState: NSObject, ObservableObject {
     syncHold()
   }
 
-  /// After any change to the book: publishes the held cell, forgets a held fit row whose preview no longer holds (fit
-  /// design F11: another press, the keep-alive's lost release, the editor closing, panic ended it, so its release does
-  /// nothing), and runs the keep-alive for the held id (a new hold samples the mouse button now) or stops it when
-  /// nothing is held.
+  /// After any change to the book: publishes the held cell, forgets a held fit row whose hold (its token, fit design
+  /// F11) is no longer the one held (another press, the same row pressed again, the keep-alive's lost release, the
+  /// editor closing, panic ended it, so its release does nothing), and runs the keep-alive for the held id (a new hold
+  /// samples the mouse button now) or stops it when nothing is held.
   @MainActor private func syncHold() {
     let cell = previews.heldCellId
     if cell != heldCellId { heldCellId = cell }
-    if let press = fitPress, press.previewId != cell { fitPress = nil }
+    if let press = fitPress, press.token != previews.held?.id { fitPress = nil }
     guard let held = previews.held else {
       stopKeepAlive()
       return
@@ -881,8 +881,9 @@ class ChordLabState: NSObject, ObservableObject {
   /// carries a list.
   @Published private(set) var fitWanted = false
   /// The press on a fit row that is held (fit design F11), nil when none: kept by `pressFitRow`, taken by
-  /// `releaseFitRow`, and forgotten when the list goes away (`endFitPress`) or its preview stops for another reason
-  /// (`syncHold`), so its release then does nothing.
+  /// `releaseFitRow` for its own token only, and forgotten when the list goes away (`endFitPress`) or its preview
+  /// stops for another reason (`syncHold`), so its release then does nothing. Its token is its hold's id in the
+  /// preview book; the row's mouse view keeps the same token on its side.
   private var fitPress: FitPress?
   /// Whether the clear of a list nobody asked for is queued for the next main-queue turn (F12), so a burst of
   /// snapshots queues one.
@@ -931,54 +932,66 @@ class ChordLabState: NSObject, ObservableObject {
     send(command: FitCommands.setFitTarget(trackId: nil))
   }
 
-  /// Starts a press on `row` (F11): sounds its voicing on the chords lane and remembers the press.
+  /// Starts a press on the row `drawn`, drawn for the list `rendered` (F11): sounds its voicing on the chords lane,
+  /// remembers the press and returns its token; nil when it started nothing.
   ///
-  /// The press (`FitModel.press`) carries the list it was made on (track, target, row, lineage), so a release that
-  /// arrives after the list moved on replaces nothing (the critique's finding 7). Its preview is a `.cell` hold under
-  /// the press's own id, as a palette cell's (one held preview, keep-alive, ended by any other press or by panic),
-  /// with `pressCell`'s guard: nothing while this instance follows another ChordLab. Never through `pressCell` or
-  /// `releaseCell`: a release there records a chord when Record is on. Nothing when the snapshot carries no list.
-  @MainActor func pressFitRow(_ row: FitRowJSON) {
-    guard LinkGate.allowsHold(following: LinkKeys.isFollowing(linkState)), let fit = snapshot?.fit else { return }
-    let press = FitModel.press(row: row, in: fit, lineage: clipboardToken)
-    route(previews.hold(.cell(press.previewId), pitches: Array(row.voicing.filter { (0...127).contains($0) }.prefix(8)),
-                        velocity: 100).outputs)
-    fitPress = press
+  /// A press starts only on the list it was drawn for (`FitModel.pressStarts`, fit design F11): the list is wanted,
+  /// the snapshot's list has `rendered`'s track and target, the lineage is unchanged and the list still holds the row.
+  /// An AppKit row view can hold an earlier render's callback for a moment after a step changed the list inline;
+  /// its press starts nothing, so it can never stamp an old row with the new target. The row sounded and recorded is
+  /// the current list's row with that id. The press (`FitModel.press`) carries the list it was made on (track, target,
+  /// row, lineage), so a release that arrives after the list moved on replaces nothing (the critique's finding 7),
+  /// and its token: the id of the preview hold it started, unique per press, which the row's mouse view hands back
+  /// with its release so a late release of an earlier press never ends or commits this one. Its preview is a `.cell`
+  /// hold under the press's preview id, as a palette cell's (one held preview, keep-alive, ended by any other press
+  /// or by panic), with `pressCell`'s guard: nothing while this instance follows another ChordLab. Never through
+  /// `pressCell` or `releaseCell`: a release there records a chord when Record is on.
+  @MainActor @discardableResult func pressFitRow(_ drawn: FitRowJSON, rendered: FitRenderedList) -> Int? {
+    guard LinkGate.allowsHold(following: LinkKeys.isFollowing(linkState)),
+          FitModel.pressStarts(rowId: drawn.id, rendered: rendered, on: snapshot?.fit, lineage: clipboardToken,
+                               wanted: fitWanted),
+          let fit = snapshot?.fit, let row = fit.rows.first(where: { $0.id == drawn.id }) else { return nil }
+    let pitches = Array(row.voicing.filter { (0...127).contains($0) }.prefix(8))
+    let held = previews.hold(.cell(FitModel.previewId(row: row, in: fit)), pitches: pitches, velocity: 100)
+    route(held.outputs)
+    fitPress = FitModel.press(row: row, in: fit, lineage: clipboardToken, token: held.id)
+    return held.id
   }
 
-  /// Ends the press that is held, exactly once; a click (`FitModel.outcome`) replaces the target's chord.
+  /// Ends the press whose token is `token`, exactly once; a click (`FitModel.outcome`) replaces the target's chord.
   ///
-  /// No held press (never pressed, already released, or ended by the list going away or another hold): nothing.
-  /// Otherwise the press is taken, so a second release does nothing; its preview stops as `releaseCell` stops a hold,
-  /// without Record; and only `.replace` (a button-up sooner than `FitModel.clickSeconds`, on the list the press was
-  /// made on, for a row that is not the current chord) sends `replaceChord` of the press's target with the root and
-  /// type of the row the press names, looked up in the current list.
-  @MainActor func releaseFitRow(_ release: PressRelease) {
-    guard let press = fitPress else { return }
+  /// Nothing unless `token` is the held press's (fit design F11): a release or cancel reported for an earlier press
+  /// (its button-up missed, another row pressed since) ends nothing and commits nothing. Nothing either when no press
+  /// is held (never pressed, already released, or ended by the list going away or another hold). Otherwise the press
+  /// is taken, so a second release does nothing; its preview stops as `releaseCell` stops a hold, without Record;
+  /// and only `.replace` (a button-up sooner than `FitModel.clickSeconds`, on the list the press was made on, for a
+  /// row that is not the current chord) sends `replaceChord` of the press's target with the root and type of the row
+  /// the press names, looked up in the current list.
+  @MainActor func releaseFitRow(_ release: PressRelease, token: Int) {
+    guard let press = fitPress, press.token == token else { return }
     fitPress = nil
     action {
-      if previews.heldCellId == press.previewId { releaseHeld() }
+      route(previews.endHold(id: press.token))
       guard FitModel.outcome(of: release, press: press, fit: snapshot?.fit, lineage: clipboardToken) == .replace,
             let row = snapshot?.fit?.rows.first(where: { $0.id == press.rowId }) else { return }
       send(command: FitCommands.replaceChord(id: press.eventId, root: row.root, type: row.type))
     }
   }
 
-  /// Ends the held fit row, if any, with its preview's stop (the list went away: F10, F11).
+  /// Ends the held fit row, if any, with its preview's stop (the list went away: F10, F11): the hold of its token only.
   @MainActor private func endFitPress() {
     guard let press = fitPress else { return }
     fitPress = nil
-    if previews.heldCellId == press.previewId { releaseHeld() }
+    route(previews.endHold(id: press.token))
   }
 
   /// Scrolls the roll of `fit`'s track sideways to its target chord's start tick (F10), keeping the rows: the tick
-  /// `FitModel.title` reads (the chord's playback boundary, else its start beat in ticks), revealed through
-  /// `editRoll` like Generate's reveal (`RollViewState.revealTick`; a target may hold no note of its own, so
+  /// `FitModel.title` reads (`FitModel.startTick`: the chord's playback boundary, else its start beat), revealed
+  /// through `editRoll` like Generate's reveal (`RollViewState.revealTick`; a target may hold no note of its own, so
   /// Generate's note reveal does not fit: the critique's finding 10). Nothing for a target the strip lacks.
   @MainActor private func revealFitTarget(_ fit: FitJSON) {
     guard let snapshot, let event = snapshot.events.first(where: { $0.id == fit.eventId }) else { return }
-    let rate = snapshot.ticksPerBeatOrDefault
-    let tick = event.playTicks(ticksPerBeat: rate)?.lowerBound ?? Int((event.startBeat * Double(max(1, rate))).rounded())
+    let tick = FitModel.startTick(of: event, ticksPerBeat: snapshot.ticksPerBeatOrDefault)
     editRoll(trackId: fit.trackId) { $0.revealTick(tick, viewport: $1, timing: $2) }
   }
 

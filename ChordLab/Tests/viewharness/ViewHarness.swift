@@ -1197,9 +1197,42 @@ extension Harness {
     return (state, shell)
   }
 
-  /// Lets the main queue run what was queued on it (the deferred clear of a stale list).
-  func drainMainQueue() {
-    for _ in 0..<5 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+  /// A flag the drain's sentinel block sets on the main queue.
+  final class Sentinel { var ran = false }
+
+  /// Lets the main queue run what was queued on it before this call (the deferred clear of a stale list): enqueues a
+  /// sentinel block behind that work and runs the main run loop until the sentinel has run. The main queue runs its
+  /// blocks in order, so everything queued before the sentinel has run by then; no fixed wait is involved. A sentinel
+  /// still pending after `timeout` seconds fails a check loudly, naming `what`.
+  func drainMainQueue(_ what: String = "the main queue", timeout: TimeInterval = 10) {
+    let sentinel = Sentinel()
+    DispatchQueue.main.async { MainActor.assumeIsolated { sentinel.ran = true } }
+    let deadline = Date().addingTimeInterval(timeout)
+    while !sentinel.ran && Date() < deadline {
+      RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+    }
+    if !sentinel.ran {
+      check(false, "drain (\(what)): the main-queue sentinel had not run after \(Int(timeout)) s; the queue is stuck")
+    }
+  }
+
+  /// The list the snapshot carries now as a row drawn for it carries it (fit design F11): track, target, lineage.
+  func renderedList(_ state: ChordLabState) -> FitRenderedList? {
+    state.snapshot?.fit.map { FitRenderedList(trackId: $0.trackId, eventId: $0.eventId, lineage: state.clipboardToken) }
+  }
+
+  /// The preview starts and stops `shell` received: the ids of each.
+  func previewIds(_ shell: ShellStub) -> (starts: [Int], stops: [Int]) {
+    let previews = shell.sent.filter { $0.tag == kMsgTagPreview }.compactMap(\.json)
+    return (previews.filter { $0["on"] as? Bool == true }.compactMap { $0["id"] as? Int },
+            previews.filter { $0["on"] as? Bool == false }.compactMap { $0["id"] as? Int })
+  }
+
+  /// The `replaceChord` commands `shell` received while `body` ran.
+  func replaces(_ shell: ShellStub, _ body: () -> Void) -> [[String: Any]] {
+    let before = shell.sent.count
+    body()
+    return shell.sent.dropFirst(before).filter { Self.fitKind($0) == "replaceChord" }.compactMap(\.json)
   }
 
   /// The fit list's life in the editor (fit design F12 and the critique's findings 1, 7 and 8): the list is wanted
@@ -1274,46 +1307,44 @@ extension Harness {
       let (state, shell) = fitState()
       state.openFit(trackId: 1)
       shell.clear()
-      guard let fit = state.snapshot?.fit, let row = fit.rows.first(where: { !$0.now }) else {
+      guard let fit = state.snapshot?.fit, let row = fit.rows.first(where: { !$0.now }),
+            let drawn = renderedList(state) else {
         check(false, "7: the open list has a row that is not the current chord")
         return
       }
-      func replaces(_ body: () -> Void) -> [[String: Any]] {
-        let before = shell.sent.count
-        body()
-        return shell.sent.dropFirst(before).filter { Self.fitKind($0) == "replaceChord" }.compactMap(\.json)
-      }
-      let click = replaces {
-        state.pressFitRow(row)
-        state.releaseFitRow(PressRelease(reason: .buttonUp, heldSeconds: 0.1))
+      var token: Int?
+      let click = replaces(shell) {
+        token = state.pressFitRow(row, rendered: drawn)
+        state.releaseFitRow(PressRelease(reason: .buttonUp, heldSeconds: 0.1), token: token ?? 0)
       }
       check(click.count == 1 && click.first?["id"] as? Int == fit.eventId && click.first?["root"] as? Int == row.root
               && click.first?["type"] as? String == row.type,
             "7: a short click sends exactly one replaceChord with the target's id and the row's root and type (\(click))")
-      let second = replaces { state.releaseFitRow(PressRelease(reason: .buttonUp, heldSeconds: 0.1)) }
+      let second = replaces(shell) {
+        state.releaseFitRow(PressRelease(reason: .buttonUp, heldSeconds: 0.1), token: token ?? 0)
+      }
       check(second.isEmpty, "7: a second release sends no replaceChord (\(second.count))")
-      let dragged = replaces {
-        state.pressFitRow(row)
-        state.releaseFitRow(PressRelease(reason: .dragged, heldSeconds: 0.1))
+      let dragged = replaces(shell) {
+        let token = state.pressFitRow(row, rendered: drawn)
+        state.releaseFitRow(PressRelease(reason: .dragged, heldSeconds: 0.1), token: token ?? 0)
       }
       check(dragged.isEmpty, "7: a release reported as a drag-off sends no replaceChord (\(dragged.count))")
-      let long = replaces {
-        state.pressFitRow(row)
-        state.releaseFitRow(PressRelease(reason: .buttonUp, heldSeconds: 2.0))
+      let long = replaces(shell) {
+        let token = state.pressFitRow(row, rendered: drawn)
+        state.releaseFitRow(PressRelease(reason: .buttonUp, heldSeconds: 2.0), token: token ?? 0)
       }
       check(long.isEmpty, "7: a long hold sends no replaceChord (\(long.count))")
       var stepped: Int?
-      let moved = replaces {
-        state.pressFitRow(row)
+      let moved = replaces(shell) {
+        let token = state.pressFitRow(row, rendered: drawn)
         state.stepFit(by: 1)
         stepped = state.snapshot?.fit?.eventId
-        state.releaseFitRow(PressRelease(reason: .buttonUp, heldSeconds: 0.1))
+        state.releaseFitRow(PressRelease(reason: .buttonUp, heldSeconds: 0.1), token: token ?? 0)
       }
       check(stepped == 3 && moved.isEmpty,
             "7: a release after the list moved to another target (\(stepped.map(String.init) ?? "none")) sends no replaceChord (\(moved.count))")
       let previews = shell.sent.filter { $0.tag == kMsgTagPreview }.compactMap(\.json)
-      let starts = previews.filter { $0["on"] as? Bool == true }.compactMap { $0["id"] as? Int }
-      let stops = previews.filter { $0["on"] as? Bool == false }.compactMap { $0["id"] as? Int }
+      let (starts, stops) = previewIds(shell)
       check(starts.count == 4 && stops.count == starts.count
               && starts.allSatisfy { id in stops.filter { $0 == id }.count == 1 },
             "7: each of the four presses started a preview that ended exactly once (starts \(starts), stops \(stops))")
@@ -1346,6 +1377,139 @@ extension Harness {
       if let menu { state.performRollMenu(.fitChords, menu) }
       check(fitCount(shell, "open") == 1 && state.fitWanted && state.snapshot?.fit != nil,
             "9: choosing Fit chords sends one open and the list is wanted and carried (\(fitCount(shell, "open")) open)")
+    }
+
+    checkFitPressTokens()
+    checkFitDeferredClears()
+  }
+
+  /// Fit design F11 (the review's findings 1 and 2): a release answers only for the press whose token it carries,
+  /// and a press starts only on the list its row was drawn for.
+  func checkFitPressTokens() {
+    // 10. Press A, its up is missed, press B; A's late short button-up then commits nothing and leaves B sounding,
+    // and B's own short button-up commits B's row on the target.
+    do {
+      let (state, shell) = fitState()
+      state.openFit(trackId: 1)
+      shell.clear()
+      let others = state.snapshot?.fit?.rows.filter { !$0.now } ?? []
+      guard let fit = state.snapshot?.fit, others.count >= 2, let drawn = renderedList(state) else {
+        check(false, "10: the open list has two rows that are not the current chord")
+        return
+      }
+      let (rowA, rowB) = (others[0], others[1])
+      let a = state.pressFitRow(rowA, rendered: drawn)
+      let b = state.pressFitRow(rowB, rendered: drawn)
+      check(a != nil && b != nil && a != b, "10: presses A and B each got their own token (A \(a ?? -1), B \(b ?? -1))")
+      let lateA = replaces(shell) {
+        state.releaseFitRow(PressRelease(reason: .buttonUp, heldSeconds: 0.1), token: a ?? 0)
+      }
+      let bId = FitModel.previewId(row: rowB, in: fit)
+      check(lateA.isEmpty && state.heldCellId == bId && !previewIds(shell).stops.contains(b ?? 0),
+            "10: A's late short button-up sends no replaceChord (\(lateA.count)) and B's preview still holds "
+              + "(held \(state.heldCellId ?? "nothing"))")
+      let upB = replaces(shell) {
+        state.releaseFitRow(PressRelease(reason: .buttonUp, heldSeconds: 0.1), token: b ?? 0)
+      }
+      check(upB.count == 1 && upB.first?["id"] as? Int == fit.eventId && upB.first?["root"] as? Int == rowB.root
+              && upB.first?["type"] as? String == rowB.type,
+            "10: B's short button-up sends exactly one replaceChord, for B's row on the target (\(upB))")
+      let (starts, stops) = previewIds(shell)
+      check(starts.count == 2 && stops.count == 2 && starts.allSatisfy { id in stops.filter { $0 == id }.count == 1 },
+            "10: the two presses started two previews that each ended exactly once (starts \(starts), stops \(stops))")
+      check(state.heldCellId == nil, "10: nothing is held at the end")
+    }
+
+    // 11. A cancel ("disappeared") reported with A's stale token while B is held stops nothing: B another row, then
+    // B the same row pressed again (a token is per press, not per row).
+    for sameRow in [false, true] {
+      let label = sameRow ? "11 (same row)" : "11"
+      let (state, shell) = fitState()
+      state.openFit(trackId: 1)
+      shell.clear()
+      let others = state.snapshot?.fit?.rows.filter { !$0.now } ?? []
+      guard others.count >= 2, let drawn = renderedList(state) else {
+        check(false, "\(label): the open list has two rows that are not the current chord")
+        return
+      }
+      let a = state.pressFitRow(others[0], rendered: drawn)
+      let b = state.pressFitRow(sameRow ? others[0] : others[1], rendered: drawn)
+      let held = state.heldCellId
+      state.releaseFitRow(PressRelease(reason: .disappeared), token: a ?? 0)
+      check(a != nil && b != nil && a != b && held != nil && state.heldCellId == held
+              && !previewIds(shell).stops.contains(b ?? 0),
+            "\(label): A's stale cancel leaves B's preview held (tokens A \(a ?? -1), B \(b ?? -1); "
+              + "stops \(previewIds(shell).stops))")
+      state.releaseFitRow(PressRelease(reason: .disappeared), token: b ?? 0)
+      let (starts, stops) = previewIds(shell)
+      check(state.heldCellId == nil && starts.count == 2 && stops.count == 2
+              && starts.allSatisfy { id in stops.filter { $0 == id }.count == 1 },
+            "\(label): B's own cancel ends it; previews in pairs (starts \(starts), stops \(stops))")
+    }
+
+    // 12. A press drawn for the target before a step (its row view still holds the old render's callback) starts
+    // nothing, though the row is in both lists; a press drawn for the new list starts.
+    do {
+      let (state, shell) = fitState()
+      state.openFit(trackId: 1)
+      let old = renderedList(state)
+      state.stepFit(by: 1)
+      shell.clear()
+      guard let old, let row = state.snapshot?.fit?.rows.first(where: { !$0.now }), let now = renderedList(state) else {
+        check(false, "12: the stepped list has a row that is not the current chord")
+        return
+      }
+      let stale = state.pressFitRow(row, rendered: old)
+      check(old.eventId != now.eventId && stale == nil && previewIds(shell).starts.isEmpty && state.heldCellId == nil,
+            "12: a press drawn for target \(old.eventId) after the step to \(now.eventId) returns nil and starts no "
+              + "preview (token \(stale.map(String.init) ?? "nil"), starts \(previewIds(shell).starts))")
+      let fresh = state.pressFitRow(row, rendered: now)
+      check(fresh != nil && previewIds(shell).starts.count == 1,
+            "12: a press drawn for the new list starts one preview")
+      state.releaseFitRow(PressRelease(reason: .disappeared), token: fresh ?? 0)
+      check(state.heldCellId == nil && fitCount(shell, "replaceChord") == 0,
+            "12: its cancel ends it, replacing nothing")
+    }
+  }
+
+  /// The deferred clear (fit design F12, the review's finding 3) in the two cases checks 3 and 6 do not reach: Fit
+  /// closed by the lane observer inside a snapshot that still carries a list, and a stale list reaching a follower.
+  func checkFitDeferredClears() {
+    // 13. The open track is gone from a snapshot that still carries a list: the editor falls back to Chords inside
+    // the handler, whose observer closes Fit there; the clear goes out once, after the handler.
+    do {
+      let (state, shell) = fitState()
+      state.openFit(trackId: 1)
+      shell.clear()
+      state.applySnapshot(json: json("snapshot-fit.json") { object in
+        object["tracks"] = [] as [Any]
+        var fit = object["fit"] as! [String: Any]
+        fit["targets"] = [1, 2, 3]
+        object["fit"] = fit
+      })
+      check(state.openLane == .chords, "13: the open track left, so the editor fell back to Chords (\(state.openLane))")
+      let inside = fitCount(shell, "clear")
+      check(inside == 0 && state.snapshot?.fit != nil && !state.fitWanted,
+            "13: no clear inside the handler (\(inside)) though the snapshot carries a list, and it is not wanted")
+      drainMainQueue("13")
+      check(fitCount(shell, "clear") == 1 && !state.fitWanted,
+            "13: exactly one clear after the queue drained (\(fitCount(shell, "clear"))), nothing wanted")
+    }
+
+    // 14. An editor that already follows another ChordLab receives a list: no clear inside the handler, one after
+    // (the clearing form passes the follower gate), nothing wanted.
+    do {
+      let (state, shell) = fitState()
+      state.applyLinkState(json: Scenario.follower(self, status: "playing"))
+      check(LinkKeys.isFollowing(state.linkState), "14: the link state made this editor a follower")
+      shell.clear()
+      state.applySnapshot(json: fitAnswer(eventId: 2))
+      let inside = fitCount(shell, "clear")
+      check(inside == 0 && state.snapshot?.fit != nil && !state.fitWanted,
+            "14: no clear inside the handler (\(inside)) for the follower's stale list, and it is not wanted")
+      drainMainQueue("14")
+      check(fitCount(shell, "clear") == 1 && !state.fitWanted,
+            "14: exactly one clear after the queue drained (\(fitCount(shell, "clear"))), nothing wanted")
     }
   }
 }
@@ -1442,11 +1606,15 @@ extension Harness {
   /// notes" row first, the current chord last and one row whose reasons are two long sentences; the empty list.
   func checkFitPopover() {
     // (a) The fixture's nine rows, Dm7 held (the PNG shows it pressed).
+    var heldToken: Int?
     let full = renderFitPopover("full", snapshot: data("snapshot-fit.json"), before: { state in
-      if let row = state.snapshot?.fit?.rows[2] { state.pressFitRow(row) }
+      state.openFit(trackId: 1)   // a press starts only on a wanted list (fit design F11); this stub never answers
+      if let row = state.snapshot?.fit?.rows[2], let drawn = renderedList(state) {
+        heldToken = state.pressFitRow(row, rendered: drawn)
+      }
       check(state.heldCellId != nil, "full: a row is held for the render")
     }, after: { state in
-      state.releaseFitRow(PressRelease(reason: .disappeared))
+      state.releaseFitRow(PressRelease(reason: .disappeared), token: heldToken ?? 0)
     })
     checkFitList(full, name: "full", rows: 9)
 

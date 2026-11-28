@@ -110,6 +110,37 @@ final class FitModelTests: XCTestCase {
     XCTAssertEqual(FitModel.title(try XCTUnwrap(snap.fit), in: snap), "Fit chords · Lead · Am in bar 2")
   }
 
+  func testTheBarFollowsThePlaybackStartWhenTheTwoSourcesDisagree() throws {
+    // Synthetic: start beat 3.0 = tick round(3.0 * 960) = 2880, 2880 / 3840 + 1 = bar 1; playback start 4.5 = tick
+    // round(4.5 * 960) = 4320, 4320 / 3840 + 1 = bar 2. The title reads the playback start (the roll's ribbon's tick).
+    let snap = try snapshot(moveEvent(2, startBeat: 3.0, playStart: 4.5))
+    XCTAssertEqual(FitModel.title(try XCTUnwrap(snap.fit), in: snap), "Fit chords · Lead · Am in bar 2")
+    // And the other way round: start beat 4.5 (tick 4320, bar 2), playback start 3.0 (tick 2880, bar 1).
+    let back = try snapshot(moveEvent(2, startBeat: 4.5, playStart: 3.0))
+    XCTAssertEqual(FitModel.title(try XCTUnwrap(back.fit), in: back), "Fit chords · Lead · Am in bar 1")
+  }
+
+  // MARK: - startTick (the title's bar and the roll's reveal)
+
+  func testStartTickIsThePlaybackStartElseTheStartBeat() throws {
+    // Synthetic: start beat 3.0 = tick 2880, playback start 4.5 = tick 4320 (4.5 * 960). The reveal and the title
+    // both read this function, so a viewport whose edge lies between 2880 and 4320 reveals 4320, not 2880.
+    let snap = try snapshot(moveEvent(2, startBeat: 3.0, playStart: 4.5))
+    let event = try XCTUnwrap(snap.events.first { $0.id == 2 })
+    XCTAssertEqual(FitModel.startTick(of: event, ticksPerBeat: 960), 4320)
+    // Without a span: round(3.0004 * 960) = round(2880.384) = 2880.
+    let bare = try snapshot { object in
+      var events = object["events"] as? [[String: Any]] ?? []
+      for i in events.indices where events[i]["id"] as? Int == 2 {
+        events[i]["startBeat"] = 3.0004
+        events[i].removeValue(forKey: "playStart")
+        events[i].removeValue(forKey: "playEnd")
+      }
+      object["events"] = events
+    }
+    XCTAssertEqual(FitModel.startTick(of: try XCTUnwrap(bare.events.first { $0.id == 2 }), ticksPerBeat: 960), 2880)
+  }
+
   func testTheBarInThreeFour() throws {
     // 3/4 at 960 ticks per beat: a bar is 3 * 960 = 2880 ticks. Beat 4 = 3840 ticks: 3840 / 2880 = 1, bar 2.
     // Beat 9 = 8640 ticks: 8640 / 2880 = 3, bar 4.
@@ -170,7 +201,7 @@ final class FitModelTests: XCTestCase {
 
   private func pressOnTarget(_ eventId: Int = 2, row: Int = 0, lineage: String = "L") throws -> (FitPress, FitJSON) {
     let list = try fit { $0["eventId"] = eventId }
-    return (FitModel.press(row: list.rows[row], in: list, lineage: lineage), list)
+    return (FitModel.press(row: list.rows[row], in: list, lineage: lineage, token: 1), list)
   }
 
   func testPressIdentifiesTheChordOnTheTarget() throws {
@@ -227,8 +258,49 @@ final class FitModelTests: XCTestCase {
   func testTheCurrentChordRowNeverReplaces() throws {
     let list = try fit()
     let nowRow = try XCTUnwrap(list.rows.firstIndex { $0.now })
-    let press = FitModel.press(row: list.rows[nowRow], in: list, lineage: "L")
+    let press = FitModel.press(row: list.rows[nowRow], in: list, lineage: "L", token: 1)
     XCTAssertEqual(FitModel.outcome(of: release(0.1), press: press, fit: list, lineage: "L"), .none)
+  }
+
+  func testEachPressCarriesItsOwnToken() throws {
+    let list = try fit()
+    let first = FitModel.press(row: list.rows[0], in: list, lineage: "L", token: 7)
+    let again = FitModel.press(row: list.rows[0], in: list, lineage: "L", token: 8)
+    XCTAssertEqual(first.token, 7)
+    XCTAssertEqual(first.previewId, again.previewId, "the same row on the same target sounds under the same owner")
+    XCTAssertNotEqual(first, again, "but pressing it twice gives two presses, told apart by their tokens")
+    XCTAssertEqual(FitModel.previewId(row: list.rows[0], in: list), first.previewId)
+  }
+
+  // MARK: - pressStarts (the list a row was drawn for)
+
+  /// The fixture's list (track 1, target 2) as a row drawn under lineage "L" saw it.
+  private let drawn = FitRenderedList(trackId: 1, eventId: 2, lineage: "L")
+
+  func testAPressStartsOnTheListItWasDrawnFor() throws {
+    let list = try fit()
+    XCTAssertTrue(FitModel.pressStarts(rowId: list.rows[0].id, rendered: drawn, on: list, lineage: "L", wanted: true))
+    XCTAssertTrue(FitModel.pressStarts(rowId: list.rows[8].id, rendered: drawn, on: list, lineage: "L", wanted: true),
+                  "the current chord's row starts a press too (it auditions; only its replace is refused)")
+  }
+
+  func testAPressDrawnForAnotherListStartsNothing() throws {
+    let list = try fit()
+    let row = list.rows[0].id
+    let stepped = try fit { $0["eventId"] = 3 }
+    XCTAssertFalse(FitModel.pressStarts(rowId: row, rendered: drawn, on: stepped, lineage: "L", wanted: true),
+                   "drawn for target 2, the list moved to target 3")
+    let otherTrack = try fit { $0["trackId"] = 9 }
+    XCTAssertFalse(FitModel.pressStarts(rowId: row, rendered: drawn, on: otherTrack, lineage: "L", wanted: true),
+                   "drawn for track 1, the list is track 9's")
+    XCTAssertFalse(FitModel.pressStarts(rowId: row, rendered: drawn, on: list, lineage: "M", wanted: true),
+                   "drawn under lineage L, the document is M now")
+    XCTAssertFalse(FitModel.pressStarts(rowId: "11/maj", rendered: drawn, on: list, lineage: "L", wanted: true),
+                   "the list holds no row with that id")
+    XCTAssertFalse(FitModel.pressStarts(rowId: row, rendered: drawn, on: list, lineage: "L", wanted: false),
+                   "a list nobody wants")
+    XCTAssertFalse(FitModel.pressStarts(rowId: row, rendered: drawn, on: nil, lineage: "L", wanted: true),
+                   "no list at all")
   }
 
   // MARK: - isStale
