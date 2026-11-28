@@ -101,8 +101,8 @@ exactly as they were.
 
 State splits two ways. **Undoable content** goes through the history: events, sections, project key, feel, meter, tracks and notes.
 **Live state** has no history and survives undo and redo as it is: browsed key, loop, follow host, Thru, relation mode, mute and
-solo, selections. A content `revision` moves on every successful commit, undo, redo and replace; note edits can carry the revision
-they were computed from, and the engine refuses a stale one, so a slow drag cannot overwrite a newer edit.
+solo, selections, the fit target. A content `revision` moves on every successful commit, undo, redo and replace; note edits can
+carry the revision they were computed from, and the engine refuses a stale one, so a slow drag cannot overwrite a newer edit.
 
 ### The compile pipeline
 
@@ -142,7 +142,8 @@ A `Track` (`engine/include/chordlab/tracks.h`) has a role (Bass, Lead or Other),
 defaults: the name, and in the editor the register the roll opens at and the colours. There are a small fixed number of tracks, and
 limits on notes per track, polyphony and onsets per beat. `harmonicGuide` (`engine/include/chordlab/guide.h`) classifies each
 pitch class over a chord as root, chord tone, tension, avoid or outside; the roll only draws it (see
-[Harmonic guides](user-guide.md#harmonic-guides)).
+[Harmonic guides](user-guide.md#harmonic-guides)), and `fitChords` (`engine/include/chordlab/fit.h`, below) reads the same
+classification to rank chords against a track's notes.
 
 **Notes follow their chords.** A note stores the chord it is anchored to and an offset in ticks from that chord's start; its
 absolute position is derived from the chord boundaries. The strip is gapless, so a fixed-position note would end up under different
@@ -166,6 +167,23 @@ pulse, Root-fifth, Octaves, Follow feel, Walking). Lead has six (Held tone, Guid
 new ones in one validated candidate and one undo step. The output is ordinary notes and nothing regenerates afterwards. See
 [Generate a line](user-guide.md#generate-a-line).
 
+### Fitting chords to notes
+
+`fitChords` (`engine/include/chordlab/fit.h`) ranks candidate chords against the notes of one track that sound over one chord, the
+**target**. The candidates are the suggestion pool (`suggestionPool` in `suggest.h`, so they cannot drift from the Next strip),
+plus the target's chord and the chord the notes spell (`identifyChord`). A candidate's fit is the weighted average of a value per
+`harmonicGuide` role over the notes (weights: overlap in ticks, more for a note on the beat), so the list agrees with the roll's
+shading; the suggestion scores of the step in and the step out add a small, capped context term. The header states the counting
+rule, the values, the order and the rows; the constants are at the top of `engine/src/fit.cpp`.
+
+Two commands drive it. `replaceChord {id, root, type}` changes a chord in place, one undo step: id, length, sections and every note
+stay, so nothing moves, and the voicing returns to automatic. `setFitTarget {trackId, eventId?}` opens, steps or (with a null
+`trackId`) clears the target. The target is live state like the note selection: not undoable, never saved, never moving the
+revision, dropped when its track or chord goes. While it is set the snapshot's `fit` key carries the list, recomputed for every
+snapshot, so it follows a replace or an undo; otherwise `fit` is null. Nothing in the shell clears live state when the window
+closes, so the editor clears any list it did not ask for. It marks a list as wanted before it sends the command, because the
+answer arrives inside the send and must not look unasked for.
+
 ### The listener
 
 `Listener` (`engine/include/chordlab/listener.h`) turns drained `HeardEvent`s into what the Heard group shows. It is main-thread
@@ -184,8 +202,9 @@ the bridging header exposes to Swift. Every payload is UTF-8 JSON carrying `"sch
 **Editor to plug-in**
 
 - **Command**: one engine command, `{"schema":1,"cmd":"...",...}`. Chord edits, keys and browsing, voicing, sections, selection,
-  presets, feel and meter, tracks and notes, the generators, undo and redo are all commands. The shell does not parse them; it
-  passes the bytes to `applyCommandJson` under the model mutex, and the answer is a snapshot or an error.
+  presets, feel and meter, tracks and notes, the generators, the fit list and the chord replacement, undo and redo are all
+  commands. The shell does not parse them; it passes the bytes to `applyCommandJson` under the model mutex, and the answer is a
+  snapshot or an error.
 - **Snapshot request**, **Panic**, **Clear heard**.
 - **Preview**: Start, Extend and Stop for a chord or note preview, paired by id.
 - **Export clip**: which lanes, and optionally which section, to write as a `.mid`.
@@ -225,7 +244,7 @@ The payload is saved with the host project and holds:
 - the editor window size;
 - for per-track instruments, an `instance` block (section 8).
 
-Not saved: selections, undo history, the revision, and anything the listener heard.
+Not saved: selections, the fit target, undo history, the revision, and anything the listener heard.
 
 **Versioning is additive.** The schema number stays at 1 while fields are only added. Readers ignore members they do not know, the
 Swift decoder reads every later field as optional, and missing fields in a saved state take documented defaults in `loadStateJson`,
@@ -269,15 +288,17 @@ snapshot's value and sends a command, and the reply snapshot flips it.
 sequence bar, lane tabs, then either the suggestions, palette and home row (chords lane) or the piano roll (a track), and the status
 and drag-out row. Hover details are drawn in-window rather than as popovers, because a popover is a window of its own and can steal
 the click. The roll (`PianoRollView.swift`) paints its grid on one `Canvas`, only the visible region, and takes mouse input through
-an AppKit view over the grid (`RollInputView.swift`), because Live's plug-in window is often not key.
+an AppKit view over the grid (`RollInputView.swift`), because Live's plug-in window is often not key. The fit list is the one
+popover over the roll (`FitPopoverView.swift`): it closes on a click outside, and each row takes its own mouse input, since the
+popover's window is not the editor's.
 
 **Keyboard.** Keys reach the editor by two routes, a local key-down monitor and the VST3 key callbacks, both feeding one key map and
 repeat filter so a key arriving twice acts once (`EditorKeyRouter.swift`).
 
 **`ChordLab/UI/Core` is the testable pure-logic package.** It holds every decision and every sentence the user reads: geometry,
 text, colours, the snapshot decoder, selection, clipboard payloads, the roll's gesture machine (`RollEditLogic`), key mapping, and
-the export and link request builders. It imports only Foundation, CoreGraphics and SwiftUI value types: no AppKit, no iPlug2, no
-`ChordLabState`. `ChordLab/Package.swift` also builds it as the Swift package `ChordLabUICore`, so `swift test` runs
+the export and link request builders, and the fit list's title, counts and click-or-hold rule (`FitModel`). It imports only
+Foundation, CoreGraphics and SwiftUI value types: no AppKit, no iPlug2, no `ChordLabState`. `ChordLab/Package.swift` also builds it as the Swift package `ChordLabUICore`, so `swift test` runs
 `ChordLab/Tests/ChordLabUICoreTests` without Xcode's plug-in project or a host. The Xcode project compiles all of `ChordLab/UI/`,
 `Core` included, through a file-system-synchronized group. Views stay thin and draw what Core decides. The roll's gesture machine
 returns effects (send a command, start or stop a preview) and one seam in `ChordLabState` performs them, so a gesture is one command
