@@ -84,7 +84,7 @@ Chord chordOf(PitchClass root, const char* typeId) {
     return Chord{root, &chordType(typeId)};
 }
 
-/// Every top-level member of a snapshot, as documented in json_api.h (37 of them). A contract change updates
+/// Every top-level member of a snapshot, as documented in json_api.h (38 of them). A contract change updates
 /// this list and the fixtures together: the snapshot's key set must equal it, so an undocumented key and a
 /// missing documented one both fail.
 const std::set<std::string> kSnapshotKeys = {
@@ -95,7 +95,7 @@ const std::set<std::string> kSnapshotKeys = {
     "applied",        "transposeWithKey", "keyHintSeen",    "feel",           "meter",
     "feelLimited",    "midiThru",       "selectedEventIds", "newChordBeats", "ticksPerBeat",
     "revision",       "tracks",         "chordsMuted",  "chordsSolo",     "chordsAudible",
-    "noteSelection",  "trackLimits"};
+    "noteSelection",  "trackLimits",    "fit"};
 
 void checkSnapshotShape(const std::string& text) {
     const json j = json::parse(text);
@@ -141,11 +141,12 @@ DocumentStore progressionStore(const Key* browsed) {
     return store;
 }
 
-/// The snapshot as the shell builds it: the live chord selection plus the note selection and the revision.
+/// The snapshot as the shell builds it: the live chord selection plus the note selection, the revision and the fit
+/// target.
 std::string snapshotOf(const DocumentStore& store) {
     const Document& d = store.doc();
     return snapshotJson(d, buildPalette(d.browsedKey, d.projectKey), store.selectedEventId(), store.selectedEventIds(),
-                        SnapshotExtras{store.noteSelection(), store.revision()});
+                        SnapshotExtras{store.noteSelection(), store.revision(), store.fitTarget()});
 }
 
 std::string homeEmpty() {
@@ -212,6 +213,30 @@ std::string snapshotTracks() {
     return snapshotOf(tracksStore());
 }
 
+/// The fit plan's worked check (fit design F9) with its fit list open: C (id 1), Am (id 2), G (id 3), four beats each
+/// in C Ionian; track 1 "Lead" (lead) with F4 (65, note 1) at 3840 for 1920, A4 (69, note 2) at 5760 for 960 and C5
+/// (72, note 3) at 6720 for 960, all over Am; no note selection; the fit target on track 1, opened on Am.
+DocumentStore fitStore() {
+    DocumentStore store;
+    const Key cIonian{Tonic{'C', 0}, Mode::Ionian};
+    store.setProjectKey(cIonian);
+    store.setBrowsedKey(cIonian);
+    REQUIRE(store.appendChord(chordOf(0, "maj"), 4.0, 100) == 1);
+    REQUIRE(store.appendChord(chordOf(9, "min"), 4.0, 100) == 2);
+    REQUIRE(store.appendChord(chordOf(7, "maj"), 4.0, 100) == 3);
+    REQUIRE(store.addTrack(TrackRole::Lead) == 1);
+    REQUIRE(store.insertNotes(1, {NoteSpec{65, 3840, 1920, 100}, NoteSpec{69, 5760, 960, 100},
+                                  NoteSpec{72, 6720, 960, 100}}) == std::vector<int>{1, 2, 3});
+    store.setNoteSelection(kNoTrackId, {});
+    store.openFitTarget(1);
+    REQUIRE(store.fitTarget() == FitTarget{1, 2});
+    return store;
+}
+
+std::string snapshotFit() {
+    return snapshotOf(fitStore());
+}
+
 }  // namespace
 
 TEST_CASE("golden fixtures: snapshots and state match the committed files byte for byte") {
@@ -223,6 +248,7 @@ TEST_CASE("golden fixtures: snapshots and state match the committed files byte f
     const std::string snapshotWithFeel = snapshotFeel();
     const std::string stateWithTracks = stateTracks();
     const std::string snapshotWithTracks = snapshotTracks();
+    const std::string snapshotWithFit = snapshotFit();
 
     checkGolden("snapshot-home-empty.json", empty);
     checkGolden("snapshot-home-progression.json", home);
@@ -232,10 +258,12 @@ TEST_CASE("golden fixtures: snapshots and state match the committed files byte f
     checkGolden("snapshot-feel.json", snapshotWithFeel);
     checkGolden("state-tracks.json", stateWithTracks);
     checkGolden("snapshot-tracks.json", snapshotWithTracks);
+    checkGolden("snapshot-fit.json", snapshotWithFit);
 }
 
 TEST_CASE("golden fixtures: generated snapshots carry the documented top-level keys") {
-    for (const std::string& text : {homeEmpty(), homeProgression(), browsingProgression(), snapshotFeel(), snapshotTracks()}) {
+    for (const std::string& text :
+         {homeEmpty(), homeProgression(), browsingProgression(), snapshotFeel(), snapshotTracks(), snapshotFit()}) {
         checkSnapshotShape(text);
     }
     const json empty = json::parse(homeEmpty());
@@ -248,6 +276,7 @@ TEST_CASE("golden fixtures: generated snapshots carry the documented top-level k
     CHECK(empty.at("projectKeyName") == "C Ionian");
     CHECK(empty.at("relationMode") == "blend");
     CHECK(empty.at("relationReference").is_null());
+    CHECK(empty.at("fit").is_null());
     for (const json& cell : empty.at("palette").at("cells")) {
         CHECK_FALSE(cell.contains("relation"));
         CHECK_FALSE(cell.contains("relationText"));
@@ -275,6 +304,13 @@ TEST_CASE("golden fixtures: generated snapshots carry the documented top-level k
         CHECK(triad.at("relation").is_number_integer());
         CHECK(triad.at("relationText").is_string());
     }
+
+    const json fit = json::parse(snapshotFit()).at("fit");  // the one fixture with a fit target
+    REQUIRE(fit.is_object());
+    CHECK(fit.at("trackId") == 1);
+    CHECK(fit.at("eventId") == 2);
+    CHECK(fit.at("noteCount") == 3);
+    CHECK_FALSE(fit.at("rows").empty());
 }
 
 TEST_CASE("golden fixtures: the feel and meter fixtures carry non-default values") {

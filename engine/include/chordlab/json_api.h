@@ -70,12 +70,15 @@ constexpr int kMaxJsonDepth = 64;
 /// sends such messages, but the behaviour is pinned by a test.
 
 /// What `snapshotJson` publishes that lives in the `DocumentStore`, not the `Document` (tracks design D6): the live
-/// note selection (`DocumentStore::noteSelection`) and the content revision (`DocumentStore::revision`). The shell
-/// fills it from its store in the same critical section as the document it serialises. The default (no selection,
-/// revision 0) is for callers that have no store.
+/// note selection (`DocumentStore::noteSelection`), the content revision (`DocumentStore::revision`) and the fit
+/// target (`DocumentStore::fitTarget`, fit design F9). The shell fills it from its store in the same critical section
+/// as the document it serialises. The default (no selection, revision 0, no fit target) is for callers that have no
+/// store. `fitTarget` is last and defaulted, so a caller that names only the first two members still compiles and
+/// publishes no fit list.
 struct SnapshotExtras {
     NoteSelection noteSelection;
     std::uint64_t revision = 0;
+    FitTarget fitTarget{};
 };
 
 /// The document as the UI shows it, with the given palette (normally
@@ -120,6 +123,9 @@ struct SnapshotExtras {
 ///  "chordsMuted":false, "chordsSolo":false, "chordsAudible":true,
 ///  "noteSelection":{"trackId":1,"ids":[1]}|null,
 ///  "trackLimits":{"maxTracks":4,"maxNotesPerTrack":1024,"minNoteTicks":30,"maxPolyphony":8,"maxOnsetsPerBeat":15},
+///  "fit":null|{"trackId":1,"eventId":2,"targets":[2],"noteCount":3,"selectedOnly":false,
+///              "rows":[{"root":5,"type":"maj","symbol":"F","roman":"IV","function":"PD","fit":100,"now":false,
+///                       "fromNotes":false,"reasonTexts":["all 3 notes are chord tones"],"voicing":[65,69,72]}, ...]},
 ///  "applied":[{"id":"applied-1-1","label":"V7/ii","target":"Dm","degree":1,"tier":1,"root":9,"type":"7",
 ///              "symbol":"A7","roman":"VI7","family":"Major","function":"D","tension":43,"filled":false,
 ///              "voicing":[69,73,76,79],"voicingNames":["A4","C#5","E5","G5"],"outOfKey":[1],"outOfKeyNames":["C#"],
@@ -191,8 +197,8 @@ struct SnapshotExtras {
 /// - `transposeWithKey`, `keyHintSeen`: `Document::transposeWithKey` (a tonic change transposes the
 ///   sequence) and `Document::keyHintSeen` (the one-time hint has shown); live state, false by default.
 /// - `midiThru`: `Document::midiThru` (the plug-in passes the MIDI it hears to its output); live state,
-///   true by default. With it, `selectedEventIds`, `newChordBeats` and the eight tracks keys below the snapshot has
-///   37 top-level keys.
+///   true by default. With it, `selectedEventIds`, `newChordBeats`, the eight tracks keys and `fit` below the
+///   snapshot has 38 top-level keys.
 /// - `feel`, `meter`: `Document::feel` as seven wire-name strings (`rhythm` block|pulse|subdivided|offbeats|
 ///   lowThenUpper|arpeggio, `strum` off|down|up|downUp, `strumSpeed` tight|medium|loose, `humanise`
 ///   off|light|medium|heavy, `arpPattern` up|down|upDown|downUp|upAndDown|downAndUp|converge|diverge|
@@ -321,6 +327,18 @@ struct SnapshotExtras {
 ///   names no track of `doc`, or keeps no id.
 /// - `trackLimits`: the caps by name, `{maxTracks: kMaxTracks, maxNotesPerTrack: kMaxNotesPerTrack, minNoteTicks:
 ///   kMinTrackNoteTicks, maxPolyphony: kMaxTrackPolyphony, maxOnsetsPerBeat: kMaxTrackOnsetsPerBeat}` (tracks.h).
+///
+/// Fit field (fit design F9; additive, schema still 1; always present):
+/// - `fit`: the fit list while a target is set, `fitChords(doc, extras.fitTarget, extras.noteSelection)` (fit.h), as
+///   `{trackId, eventId, targets, noteCount, selectedOnly, rows}` with the `FitList`'s members; null when that is
+///   nullopt (no target, the default `SnapshotExtras`, or a target whose track or chord `doc` lacks). It reads the
+///   note selection and the target `extras` gives (the `noteSelection` key above normalises separately); the strip
+///   selection (`selectedEventId`, `selectedEventIds`) plays no part. Each row, in the list's order (at most ten,
+///   empty when no note counts): `root` and `type` as everywhere, `symbol` the row's label (as the Next strip labels
+///   it), `roman`, `function` `functionShortName(functionOf(chord, projectKey))`, `fit` -100..100, `now` (the
+///   target's chord), `fromNotes` (the chord the notes spell, when the pool lacks it), `reasonTexts` (at most three
+///   ASCII sentences) and `voicing` the default `closeVoicing`, as the palette cells write those two. A row's rank is
+///   not published.
 /// Allocates (compiles, ranks): the UI/message thread only.
 std::string snapshotJson(const Document& doc, const Palette& palette, int selectedEventId = -1,
                          const std::vector<int>& selectedEventIds = {}, const SnapshotExtras& extras = {});

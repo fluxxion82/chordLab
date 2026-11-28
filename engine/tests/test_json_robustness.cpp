@@ -191,8 +191,9 @@ DocumentStore prefilledStore(bool withRedo = false) {
 }
 
 /// Empty when `store` satisfies every invariant the documentation promises, else the first one broken.
-/// The snapshot (7-8 ms per call at -O0) is a pure function of the document and the selection, so it is
-/// only taken when `snapshot` is set: by `feed`, for every call that changed what the snapshot is a function of.
+/// The snapshot (7-8 ms per call at -O0) is a pure function of the document, the selection and the extras (the
+/// store's note selection, revision and fit target, as the shell passes them), so it is only taken when `snapshot`
+/// is set: by `feed`, for every call that changed what the snapshot is a function of.
 std::string invariantProblem(const DocumentStore& store, bool snapshot = true) {
     const Document& d = store.doc();
     if (!sectionsWellFormed(d)) {
@@ -298,7 +299,8 @@ std::string invariantProblem(const DocumentStore& store, bool snapshot = true) {
     }
     try {
         const std::string snap =
-            snapshotJson(d, buildPalette(d.browsedKey, d.projectKey), store.selectedEventId(), store.selectedEventIds());
+            snapshotJson(d, buildPalette(d.browsedKey, d.projectKey), store.selectedEventId(), store.selectedEventIds(),
+                         SnapshotExtras{store.noteSelection(), store.revision(), store.fitTarget()});
         const json j = json::parse(snap);
         if (!j.is_object() || j.value("schema", 0) != kJsonSchema) {
             return "snapshot is not a schema-1 object";
@@ -319,6 +321,16 @@ std::string invariantProblem(const DocumentStore& store, bool snapshot = true) {
         }
         if (d.newChordBeats.has_value() ? j.at("newChordBeats") != *d.newChordBeats : !j.at("newChordBeats").is_null()) {
             return "snapshot newChordBeats disagrees with the document";
+        }
+        // A fit list names a track and a chord of the document (fit design F9).
+        const json& fit = j.at("fit");
+        if (!fit.is_null()) {
+            if (store.findTrackIndex(fit.at("trackId").get<int>()) < 0) {
+                return "snapshot fit names a track that does not exist";
+            }
+            if (store.findIndex(fit.at("eventId").get<int>()) < 0) {
+                return "snapshot fit names a chord that does not exist";
+            }
         }
         // The applied chords are sized exactly when there is a reference, on the palette's 0..100 scale.
         const bool sized = !j.at("relationReference").is_null();

@@ -5,6 +5,7 @@
 #include "chordlab/compiler.h"
 #include "chordlab/document.h"
 #include "chordlab/feel.h"
+#include "chordlab/fit.h"
 #include "chordlab/function.h"
 #include "chordlab/generate.h"
 #include "chordlab/guide.h"
@@ -396,6 +397,36 @@ json noteSelectionJson(const Document& doc, const NoteSelection& selection) {
         return json();
     }
     return {{"trackId", selection.trackId}, {"ids", std::move(ids)}};
+}
+
+/// The snapshot's `fit` (fit design F9): `fitChords(doc, extras.fitTarget, extras.noteSelection)` as
+/// `{trackId, eventId, targets, noteCount, selectedOnly, rows}`, each row `{root, type, symbol, roman, function, fit,
+/// now, fromNotes, reasonTexts, voicing}` with `function` and `voicing` as `cellJson` builds them; null when that is
+/// nullopt. Reads only the selection and the target in `extras`; a row's `rank` is not published.
+json fitJson(const Document& doc, const SnapshotExtras& extras) {
+    const std::optional<FitList> list = fitChords(doc, extras.fitTarget, extras.noteSelection);
+    if (!list) {
+        return json();
+    }
+    json rows = json::array();
+    for (const FitRow& row : list->rows) {
+        rows.push_back({{"root", row.chord.root},
+                        {"type", row.chord.type->id},
+                        {"symbol", row.label},
+                        {"roman", row.roman},
+                        {"function", functionShortName(functionOf(row.chord, doc.projectKey))},
+                        {"fit", row.fit},
+                        {"now", row.now},
+                        {"fromNotes", row.fromNotes},
+                        {"reasonTexts", row.reasonTexts},
+                        {"voicing", closeVoicing(row.chord)}});
+    }
+    return {{"trackId", list->trackId},
+            {"eventId", list->eventId},
+            {"targets", list->targets},
+            {"noteCount", list->noteCount},
+            {"selectedOnly", list->selectedOnly},
+            {"rows", std::move(rows)}};
 }
 
 /// The snapshot's `trackLimits`: the track caps by name (tracks.h).
@@ -2973,7 +3004,8 @@ std::string snapshotJson(const Document& doc, const Palette& palette, int select
                            {"chordsSolo", doc.chordsSolo},
                            {"chordsAudible", chordsAudible(doc)},
                            {"noteSelection", noteSelectionJson(doc, extras.noteSelection)},
-                           {"trackLimits", trackLimitsJson()}};
+                           {"trackLimits", trackLimitsJson()},
+                           {"fit", fitJson(doc, extras)}};
     return snapshot.dump();
 }
 

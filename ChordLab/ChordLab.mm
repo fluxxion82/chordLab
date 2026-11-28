@@ -1439,7 +1439,7 @@ void ChordLab::PushSnapshot()
     {
       std::lock_guard<std::mutex> lock(mModelMutex);
       // The note selection and the revision live in the store, not the document: read them in this same section.
-      const chordlab::SnapshotExtras extras{mStore.noteSelection(), mStore.revision()};
+      const chordlab::SnapshotExtras extras{mStore.noteSelection(), mStore.revision(), mStore.fitTarget()};
       json = chordlab::snapshotJson(mStore.doc(), mPalette, mStore.selectedEventId(), mStore.selectedEventIds(),
                                     extras);  // the live selection: the anchor drives suggestions
       token = mClipboardToken;                                   // the lineage of exactly this document (D21)
