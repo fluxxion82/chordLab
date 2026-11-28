@@ -13,10 +13,11 @@ import SwiftUI
 ///   view state (`ChordLabState.rolls`, `guideDisplay`), never the document: nothing is sent. Generate ▸ (after
 ///   Mode, D14, D22) writes the lines the track's role offers (`GenerateOptions`: a lead line on a Lead track, a bass
 ///   line on a Bass track, either on an Other track; one `generateLead` or `generateBass` per choice, for the
-///   selected chords or every chord) and then scrolls the roll to the notes it wrote.
+///   selected chords or every chord) and then scrolls the roll to the notes it wrote. Fit (after Generate, fit design
+///   F1, F10) opens the fit list, a popover under the button (`FitPopoverView`).
 /// - **Chord ribbon** (`ribbonHeight`) over the grid: the meter's bar numbers and pulse ticks (the sequence ruler's
 ///   look), then the chord symbols over their playback spans on their sections' tints (`SectionStyle`), the chord
-///   boundaries, the dashed end line, and the playhead.
+///   boundaries, the dashed end line, and the playhead; while the fit list shows, its target chord outlined.
 /// - **Keyboard column** (`PianoKeyboardView`, `keyboardWidth`) left of the grid, a key press previewing its pitch
 ///   (`PianoKeyInputView`), and the **grid** (`PianoRollCanvas`).
 ///
@@ -55,18 +56,23 @@ struct PianoRollView: View {
         let geometry = view.geometry(ticksPerBeat: timing.ticksPerBeat)
         let playhead = Playhead.beat(transport: state.transport, endBeat: snapshot.endBeat,
                                      loop: snapshot.progressionLoop)
+        // The fit list shows while this editor wants one and the snapshot carries it (fit design F10, F12).
+        let fitShowing = state.fitWanted && snapshot.fit != nil
         RollToolbar(trackId: track.id, grid: view.grid, snap: view.snap, mode: view.mode,
                     showsOtherTracks: view.showsOtherTracks, guides: state.guideDisplay, canZoomIn: geometry.canZoomIn,
                     canZoomOut: geometry.canZoomOut,
                     nudges: RollNudge.availability(trackId: track.id, snapshot: snapshot, timing: timing, grid: view.grid),
                     generate: GenerateOptions.menu(snapshot, trackId: track.id, role: track.role, take: view.motifTake,
                                                    lineage: state.clipboardToken),
+                    fitAvailable: FitModel.isAvailable(track: track), fitHelp: FitModel.help(track: track),
+                    fitShowing: fitShowing,
                     actions: .roll(of: state, trackId: track.id))
           .equatable()
         VStack(spacing: 0) {
           HStack(spacing: 0) {
             Color.clear.frame(width: Self.keyboardWidth)
-            RollRibbonView(snapshot: snapshot, timing: timing, geometry: geometry, scrollX: view.scroll.x)
+            RollRibbonView(snapshot: snapshot, timing: timing, geometry: geometry, scrollX: view.scroll.x,
+                           fitEventId: fitShowing ? snapshot.fit?.eventId : nil)
               .equatable()
               .overlay(RollMarkersOverlay(geometry: geometry, scrollX: view.scroll.x,
                                           ticksPerBeat: timing.ticksPerBeat, playheadBeat: playhead))
@@ -85,6 +91,7 @@ struct PianoRollView: View {
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .probeFrame("roll")
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Piano roll — \(name)")
     .accessibilityIdentifier("chordlab.rollArea")
@@ -133,6 +140,10 @@ struct RollToolbarActions {
   let zoomOut: @MainActor () -> Void
   let nudge: @MainActor (ArrowDirection) -> Void
   let generate: @MainActor (GenerateEntry) -> Void
+  /// Opens the fit list of the track (fit design F1, `ChordLabState.openFit`).
+  let fit: @MainActor () -> Void
+  /// Closes the fit list (fit design F10, `ChordLabState.closeFit`): the popover was dismissed.
+  let closeFit: @MainActor () -> Void
 
   /// Track `trackId`'s setters on `state`.
   static func roll(of state: ChordLabState, trackId: Int) -> RollToolbarActions {
@@ -144,7 +155,9 @@ struct RollToolbarActions {
                        zoomIn: { state.zoomRollIn(trackId: trackId) },
                        zoomOut: { state.zoomRollOut(trackId: trackId) },
                        nudge: { state.nudgeRoll(trackId: trackId, $0) },
-                       generate: { state.generate($0) })
+                       generate: { state.generate($0) },
+                       fit: { state.openFit(trackId: trackId) },
+                       closeFit: { state.closeFit() })
   }
 }
 
@@ -157,7 +170,15 @@ struct RollToolbarActions {
 ///
 /// The row is laid out twice in a `ViewThatFits`: Generate reads "Generate" when the row has room for it, and shrinks
 /// to its icon (same menu, same accessibility label) when not, as at the 700-pt minimum width with the widest Grid
-/// (1/16T) and Snap (Chord + tensions) titles.
+/// (1/16T) and Snap (Chord + tensions) titles. Fit (fit design F1, F10) stands directly after Generate in both rows,
+/// "Fit" in the text row and an icon in the compact one.
+///
+/// The fit list's popover has ONE presenter, on the toolbar's stable container outside the `ViewThatFits` (fit design
+/// F10; the critique's finding 9): the two rows are different views, and a presenter inside a row would go away when
+/// the row switches, dismissing the list and clearing the engine's target while the other row still showed it open.
+/// The visible Fit button reports its bounds (`FitButtonAnchorKey`; only the row `ViewThatFits` shows is laid out),
+/// and the popover hangs from that rect. Its content, `FitPopoverView`, reads the editor's state itself, so it follows
+/// every snapshot (a replace, a step) although `.equatable()` re-renders the toolbar only when a value changes.
 struct RollToolbar: View, Equatable {
   let trackId: Int
   let grid: RollGrid
@@ -173,12 +194,19 @@ struct RollToolbar: View, Equatable {
   /// The Generate menu (`GenerateOptions.menu` for this track's role and Motif take): its groups and families, the
   /// Walking note, whether it is enabled, value and help.
   let generate: GenerateMenu
+  /// Whether Fit can open (`FitModel.isAvailable`: the track has an active note; fit design F1).
+  let fitAvailable: Bool
+  /// Why Fit cannot open ("Draw notes first", `FitModel.help`), nil when it can.
+  let fitHelp: String?
+  /// Whether the fit list shows (`ChordLabState.fitWanted` and the snapshot carries a list; fit design F10, F12).
+  let fitShowing: Bool
   let actions: RollToolbarActions
 
   static func == (a: RollToolbar, b: RollToolbar) -> Bool {
     a.trackId == b.trackId && a.grid == b.grid && a.snap == b.snap && a.mode == b.mode
       && a.showsOtherTracks == b.showsOtherTracks && a.guides == b.guides && a.canZoomIn == b.canZoomIn && a.canZoomOut == b.canZoomOut
       && a.nudges == b.nudges && a.generate == b.generate
+      && a.fitAvailable == b.fitAvailable && a.fitHelp == b.fitHelp && a.fitShowing == b.fitShowing
   }
 
   /// An icon button's square (zoom, nudges): borderless, like the lane tab row's +, so the widest toolbar (Grid
@@ -193,11 +221,36 @@ struct RollToolbar: View, Equatable {
     .font(.system(size: 12))
     .controlSize(.small)
     .frame(height: PianoRollView.toolbarHeight)
+    .backgroundPreferenceValue(FitButtonAnchorKey.self) { anchor in fitPresenter(anchor) }
+    .probeFrame("roll.toolbar")
   }
 
-  /// One layout of the row: `compactGenerate` draws Generate as its icon and tightens the gaps from 8 to 6 pt. With the
-  /// widest titles at the 700-pt minimum width the compact row leaves about 53 pt of slack, while the text row needs
-  /// about 29 pt more than the roll's 676; with the default titles the text row fits.
+  /// The fit list's one presenter (fit design F10), behind the toolbar's container so it never takes a click: a
+  /// clear view filling the container, presenting `FitPopoverView` below the visible Fit button's rect (the
+  /// container's bounds before any button has reported). Dismissing the popover (a click outside) closes the list.
+  private func fitPresenter(_ anchor: Anchor<CGRect>?) -> some View {
+    GeometryReader { proxy in
+      let rect = anchor.map { proxy[$0] } ?? CGRect(origin: .zero, size: proxy.size)
+      ZStack(alignment: .topLeading) {
+        Color.clear
+          .popover(isPresented: Binding(get: { fitShowing }, set: { if !$0 { actions.closeFit() } }),
+                   attachmentAnchor: .rect(.rect(rect)), arrowEdge: .bottom) {
+            FitPopoverView()
+          }
+        // Where the popover hangs, for the render harness.
+        Color.clear
+          .frame(width: rect.width, height: rect.height)
+          .probeFrame("roll.fit.anchor")
+          .position(x: rect.midX, y: rect.midY)
+      }
+    }
+  }
+
+  /// One layout of the row: `compactGenerate` draws Generate and Fit as icons and tightens the gaps from 8 to 6 pt.
+  /// With the widest titles at the 700-pt minimum width the compact row shows (before Fit it left about 53 pt of
+  /// slack; Fit's icon and gap take 26 of it), while the text row (Fit about 34 pt there) does not fit the roll's
+  /// 676; with the default titles the text row fits at 700 pt, and at 900 pt it fits with either titles. The render
+  /// harness's `roll-toolbar` mode checks which row shows in these four cases.
   private func row(compactGenerate: Bool) -> some View {
     HStack(spacing: compactGenerate ? 6 : 8) {
       Menu {
@@ -234,6 +287,9 @@ struct RollToolbar: View, Equatable {
       .help("Notes: double-click to draw, drag to move and resize; Velocity: drag a note up or down to change how hard it plays")
 
       generateMenu(compact: compactGenerate)
+        .probeFrame("roll.generate")
+
+      fitButton(compact: compactGenerate)
 
       HStack(spacing: 0) {
         iconButton("minus.magnifyingglass", label: "Zoom out", help: "Zoom out in time",
@@ -257,7 +313,34 @@ struct RollToolbar: View, Equatable {
         iconButton("arrowtriangle.down.fill", label: "Nudge down", help: "Move the selected notes down a semitone",
                    enabled: nudges.down) { actions.nudge(.down) }
       }
+      .probeFrame("roll.nudges")
     }
+    .probeFrame(compactGenerate ? "roll.toolbar.compact" : "roll.toolbar.wide")
+  }
+
+  /// The SF Symbol of the compact Fit button (fit design F10).
+  static let fitSymbol = "wand.and.stars"
+  /// Fit's tooltip while it can open.
+  static let fitDefaultHelp = "Chords that fit this track's notes"
+
+  /// Fit (fit design F1, F10): opens the fit list (`actions.fit`). "Fit" in the text row; in the compact row an icon
+  /// button of `iconSize`. Disabled while the track has no active note, its tooltip then saying why (`fitHelp`). It
+  /// reports its bounds to the popover's presenter (`FitButtonAnchorKey`).
+  @ViewBuilder private func fitButton(compact: Bool) -> some View {
+    let help = fitHelp ?? Self.fitDefaultHelp
+    Group {
+      if compact {
+        iconButton(Self.fitSymbol, label: "Fit chords", help: help, enabled: fitAvailable) { actions.fit() }
+      } else {
+        Button("Fit") { actions.fit() }
+          .fixedSize()
+          .disabled(!fitAvailable)
+          .help(help)
+          .accessibilityLabel("Fit chords")
+      }
+    }
+    .anchorPreference(key: FitButtonAnchorKey.self, value: .bounds) { $0 }
+    .probeFrame("roll.fit")
   }
 
   /// The View menu's last entry: the other tracks' notes as faint outlines (per track).
@@ -371,18 +454,34 @@ struct RollToolbar: View, Equatable {
   }
 }
 
+/// The visible Fit button's bounds, for the fit list's one presenter on the roll toolbar (fit design F10): each row's
+/// Fit button reports itself, and only the row `ViewThatFits` shows is laid out, so the first value is the visible
+/// button's.
+struct FitButtonAnchorKey: PreferenceKey {
+  static let defaultValue: Anchor<CGRect>? = nil
+
+  /// Keeps the first button's bounds.
+  static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+    value = value ?? nextValue()
+  }
+}
+
 /// The chord ribbon above the grid (tracks design D14), one `Canvas` at the grid's horizontal scroll: a
 /// `PianoRollView.ribbonBarStripHeight` strip of bar numbers and pulse ticks (the sequence ruler's look: bar ticks
 /// 9 pt at 60 %, pulses 4 pt at 30 %, 9-pt numbers), then the chord strip: section tints (`SectionStyle` at
 /// `RollColors.sectionTint`) behind each chord's symbol over its playback span, boundary lines at the span starts,
 /// the area after the end dimmed with the ruler's dashed end line. A symbol stays at the left edge while its span
 /// runs on past it, clipped to its span. The playhead is `RollMarkersOverlay` over it (not an input, so a transport
-/// push does not redraw it).
+/// push does not redraw it). While the fit list shows, its target chord is outlined (`fitEventId`, 1.5 pt in
+/// `RollColors.fitTarget`; fit design F10).
 struct RollRibbonView: View, Equatable {
   let snapshot: Snapshot
   let timing: RollTiming
   let geometry: RollGeometry
   let scrollX: CGFloat
+  /// The fit list's target chord (`FitJSON.eventId`) while the list shows, else nil (fit design F10). One of the
+  /// compared values, so a step redraws the ribbon.
+  var fitEventId: Int? = nil
 
   var body: some View {
     Canvas { context, size in
@@ -406,10 +505,16 @@ struct RollRibbonView: View, Equatable {
       }
 
       var boundaries = Path()
+      var fitOutline: CGRect?
       for index in PlaySpans.eventIndices(intersecting: ticks, in: events, ticksPerBeat: rate) {
         guard let span = events[index].playTicks(ticksPerBeat: rate) else { continue }
         let start = x(span.lowerBound)
         let end = x(span.upperBound)
+        if let fitEventId, events[index].id == fitEventId {
+          // Inset by half the line so the whole 1.5-pt outline lies over the chord's span.
+          fitOutline = CGRect(x: start, y: chordStrip.minY, width: end - start, height: chordStrip.height - 1)
+            .insetBy(dx: 0.75, dy: 0.75)
+        }
         if span.lowerBound > 0 {
           boundaries.move(to: CGPoint(x: start.rounded(.down) + 0.5, y: chordStrip.minY))
           boundaries.addLine(to: CGPoint(x: start.rounded(.down) + 0.5, y: chordStrip.maxY))
@@ -424,6 +529,11 @@ struct RollRibbonView: View, Equatable {
         }
       }
       context.stroke(boundaries, with: .color(RollColors.ribbonBoundary), lineWidth: 1)
+      // The fit target over its boundary line.
+      if let fitOutline, fitOutline.width > 0, fitOutline.height > 0 {
+        context.stroke(Path(roundedRect: fitOutline, cornerRadius: 2), with: .color(RollColors.fitTarget),
+                       lineWidth: RollColors.fitTargetWidth)
+      }
 
       // Bar numbers and pulse ticks: every bar is numbered unless bars are closer than 24 pt.
       let barWidth = geometry.x(tick: timing.barTicks)
@@ -531,6 +641,9 @@ enum RollColors {
   static let ribbonBoundary = Color.white.opacity(0.35)
   static let chordFont = Font.system(size: 11, weight: .medium)
   static let chordText = Color.white.opacity(0.92)
+  /// The fit list's target chord on the ribbon (fit design F10): an outline of this colour and width.
+  static let fitTarget = Color.accentColor
+  static let fitTargetWidth: CGFloat = 1.5
   /// The keyboard column.
   static let whiteKey = Color(red: 0.80, green: 0.82, blue: 0.88)
   static let blackKey = Color(red: 0.10, green: 0.11, blue: 0.16)
