@@ -107,8 +107,13 @@ The bass plays along with the chords straight away, on the same instrument for n
 3. Click the **Chords** tab and drag a chord block to a new place, or make it longer. The bass and lead notes that
    start in a chord move with it. ⌘Z puts it back.
 4. Every tab has **M** (mute) and **S** (solo). Solo the lead to hear it alone.
+5. Optional: let the lead pick a chord. On the **Lead** tab, click **Fit** in the roll's toolbar. A list opens
+   with the chords that would carry the lead's notes over one chord, best first, each with a short reason; ◀ ▶
+   step to the other chords. Hold a row to hear its chord, click it to put it in place of the chord in the strip
+   (the notes stay where they are), and press ⌘Z to take it back. A click outside the list closes it.
 
-See [Notes follow their chords](user-guide.md#notes-follow-their-chords) and [Lanes](user-guide.md#lanes).
+See [Notes follow their chords](user-guide.md#notes-follow-their-chords), [Fit chords to
+notes](user-guide.md#fit-chords-to-notes) and [Lanes](user-guide.md#lanes).
 
 ## 9. Give each part its own instrument
 

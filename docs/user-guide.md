@@ -37,6 +37,7 @@ covered in [development.md](development.md); how it works inside is in [architec
   - [Harmonic guides](#harmonic-guides)
   - [Notes follow their chords](#notes-follow-their-chords)
   - [Generate a line](#generate-a-line)
+  - [Fit chords to notes](#fit-chords-to-notes)
   - [Getting tracks into Live](#getting-tracks-into-live)
   - [Track limits](#track-limits)
 - [Give a track its own instrument](#give-a-track-its-own-instrument)
@@ -606,7 +607,9 @@ Top to bottom:
   places notes on a 1/96-beat grid. **Snap** (pitch: Off, Scale, Chord + tensions, Chord tones; Off at first)
   keeps a drawn or moved note on the chord's notes, see [Harmonic guides](#harmonic-guides). **Notes | Velocity**
   picks what a drag does. **Generate** writes a bass or lead line (see [Generate a line](#generate-a-line)); in
-  a window too narrow for its name it shows as a wand icon, with the same menu. The two magnifying glasses zoom
+  a window too narrow for its name it shows as a wand icon, with the same menu. **Fit** lists the chords that fit
+  the track's notes (see [Fit chords to notes](#fit-chords-to-notes)); in that narrow window it shows as a
+  puzzle-piece icon. The two magnifying glasses zoom
   time out and in. **View** chooses what the roll draws: which parts of the harmonic guides (see
   [Harmonic guides](#harmonic-guides)) and **Other tracks' notes** (on at first), the other tracks' notes as faint
   outlines in their own colours; they cannot be clicked. The four triangle buttons at the right end move the selected notes one grid
@@ -655,7 +658,8 @@ every selected note together (1–127). On release the note plays at its new vel
 along its top as long as its velocity, and a double-click on empty space adds nothing. In both modes a louder note is
 drawn brighter.
 
-**Right-click** (or ⌃-click) in the grid for **Copy**, **Cut**, **Paste here**, **Duplicate** and **Delete**.
+**Right-click** (or ⌃-click) in the grid for **Copy**, **Cut**, **Paste here**, **Duplicate** and **Delete**, and
+**Fit chords…** (see [Fit chords to notes](#fit-chords-to-notes)).
 On a note that is not selected, that note alone is selected first; otherwise the items act on the selection.
 **Paste here** puts the copied notes at the grid line at or before the click.
 
@@ -796,6 +800,68 @@ edit them like any other. Nothing regenerates when you later change the chords, 
 pattern again to rewrite the line. Generated notes are not selected. The track limits apply: a long progression
 can pass 1024 notes per track with Octaves, Arpeggio, Stepwise or Motif, and the menu's choice is then refused
 with the limit's message (a refused "next take" still moves on to that take, so the one after can be tried).
+
+### Fit chords to notes
+
+Generate writes notes for the chords; **Fit** works the other way round. When you have a melody or a bass line
+over a chord and want to know which chords would carry it, Fit lists the chords that suit those notes, best first,
+says why, and puts the one you click in place of the chord in the strip.
+
+**Opening it.** Click **Fit** in the roll's toolbar, right after **Generate** (a puzzle-piece icon when the window
+is too narrow for the name), or right-click in the grid and choose **Fit chords…**, which does the same. Fit is
+greyed while the track has no sounding notes (dashed notes do not count), and resting the mouse on it says "Draw
+notes first". The list opens under the button on one chord: the chord the earliest selected note of the track
+starts in; with no note of the track selected, the chord selected in the sequence bar (the anchor, when several
+are), if the track has notes over it; otherwise the first chord that does. Its title names the track, the chord
+and its bar ("Fit chords · Lead · Am in bar 2"), and ◀ ▶ beside it step through every chord the track has notes
+over, in order, with "2 of 4" saying where you are. The roll scrolls to that chord, and the chord ribbon outlines
+it.
+
+**Which notes count.** The track's own notes that sound while the chord plays, a note held over from the chord
+before included, for the part that overlaps. A longer note weighs more, and a note that starts on a beat weighs
+one and a half times as much as one that starts between beats. When two or more of the selected notes lie over the
+chord, only those count, and the line under the title says so ("2 selected notes" instead of "3 notes"). Notes of
+other tracks never count; a muted track's notes do. On a **Bass** track a note on the chord's root scores twice
+what a third or a fifth does, so a bass line leans towards chords built on its notes.
+
+**Reading a row**, left to right:
+
+- a gauge of five steps: how well the notes sit over that chord. Chord tones count fully, tensions partly, avoid
+  notes and notes outside the scale against it (the kinds the [harmonic guides](#harmonic-guides) shade, so the
+  roll agrees with the list once you pick a chord). The gauge is full when every note is a chord tone, and empty
+  when the clashes outweigh the notes that agree;
+- the chord's symbol and numeral, as the **Labels** choice shows them, and its function dot and letter;
+- the marks: "now" on the chord the slot has, and "from these notes" on the chord the notes spell exactly, when
+  it is not one of the usual candidates (that row comes first);
+- up to three reasons: notes outside the scale ("G♯ is outside the scale"), avoid notes ("F is an avoid note
+  (♭6)"), tensions ("C is the ♭7"), or, when none of those applies, "all 3 notes are chord tones"; then, when
+  the step from the chord before is a resolution, a cadence or a predominant going to a dominant, a short word
+  saying so ("resolves (D→T)", "cadence (V7→I)", "prepares (PD→D)").
+
+**Where the chords come from.** The candidates are the chords the **Next** strip chooses from: every cell of the
+browsed key's palette, the applied chords and the four borrowed major triads (♭II, ♭III, ♭VI, ♭VII), plus the
+chord the slot has and the chord the notes spell. They are ordered by how well the notes sit over them first;
+among chords that fit about equally, the one that sits better between the chord before and the chord after comes
+first, but that never lifts a chord over one that fits clearly better. The list shows eight of them, at most two on
+the same root so that it stays varied, then the slot's own chord if it is not among them, and the "from these
+notes" row on top when there is one. A chord with no notes of the track over it shows "No notes over this chord".
+
+**Hear and choose.** Press and hold a row to hear its chord for as long as you hold it, as a palette cell sounds.
+A click (released on the row within 0.35 s) puts that chord in place of the chord in the strip, and nothing else
+changes: its length, its place, its section and every note stay as they were; any inversion or octave you gave it
+goes back to automatic. The row is then marked "now" and the list stays open, so with Live looping you can click
+one candidate after another and hear each under the notes on the next pass. Each replacement is one undo step, so
+⌘Z brings the old chord back. A longer hold, or a press dragged off the row, only plays the chord; a click on the
+"now" row changes nothing; **Record** never adds these chords to the strip.
+
+**Closing it.** A click outside the list, Escape, or another lane's tab closes it. Because a click in the roll
+closes it, notes cannot be edited while it is open: close it, change the notes, and open it again.
+
+**An example.** C – Am – G in C major, and a Lead track with F for two beats, then A and C for a beat each, all
+over Am. Fit opens on Am ("3 notes") and lists F, F6, Dm7 and Dm9 with a full gauge, each "all 3 notes are chord
+tones", then B♭, D♯dim7, G9 and Bm7♭5, and last Am, marked "now", with "F is an avoid note (♭6)" and one step of
+five lit. Fmaj7 and Dm fit well too but are not listed: F and D already have two rows each. Click **F** and the
+strip reads C – F – G, the melody untouched.
 
 ### Getting tracks into Live
 
@@ -1010,8 +1076,9 @@ before; a muted track stays silent on its own instrument too.
   them.
 - **Auditions sound on the track's own instrument** (not tested by hand yet: a held note and Panic). A note pressed in a
   track's piano roll (a key of its keyboard column, a note you press, draw or move) sounds on the instrument of the
-  second ChordLab that plays that track, and not on the main ChordLab's. A palette cell sounds where the chords play:
-  on the main ChordLab's instrument, or on a second ChordLab's if one plays the chords. A track nobody else plays
+  second ChordLab that plays that track, and not on the main ChordLab's. A palette cell (and a row of the Fit list)
+  sounds where the chords play: on the main ChordLab's instrument, or on a second ChordLab's if one plays the
+  chords. A track nobody else plays
   sounds on the main ChordLab's instrument as before. **Panic** in the main ChordLab also silences what it sent to
   the others (it silences everything those ChordLabs sound for a moment; their lines go on with the next notes).
   Closing the main ChordLab's window ends any audition it started.
@@ -1158,7 +1225,8 @@ meter, the new-chord length (the **Length** menu with nothing selected), the tra
 and notes) and every lane's **M** and **S**, the Chords lane's included, and the window size. Not saved: the selection (of chords and of notes), Record (off whenever the window opens) and the undo history, which start empty when the
 set loads, and what ChordLab heard: the Heard group starts hidden and fills again from the next note. Nor are the
 open lane (the window opens on Chords), the insert marker, or each roll's Grid, Snap, mode, Other tracks, zoom
-and scroll, which last while the window is open. A second ChordLab (see
+and scroll, which last while the window is open. Nothing of the Fit list is saved; a chord you put in place from it
+is saved like any other. A second ChordLab (see
 [Give a track its own instrument](#give-a-track-its-own-instrument)) also saves which ChordLab and which track it
 plays; the main ChordLab saves nothing about it.
 
@@ -1221,8 +1289,10 @@ resizing the window do not. Logic Pro gets no such signal from an Audio Unit (se
   track (see [Keyboard shortcuts](#keyboard-shortcuts)). ⌘Z brings the chords back.
 - **Not yet in this version.** Tracks play on one MIDI channel with the chords unless a second ChordLab plays them
   (an instrument per track while composing works in the VST3 in Live only, see [Give a track its own
-  instrument](#give-a-track-its-own-instrument)), the feel and humanise do not apply to them, there is no melody generator beyond the bass and lead patterns, no fitting
-  chords to notes, and no importing a MIDI file or recording incoming MIDI into a track; four tracks at most.
+  instrument](#give-a-track-its-own-instrument)), the feel and humanise do not apply to them, there is no melody generator beyond the bass and lead patterns,
+  Fit works on one chord at a time (it does not find chords for the whole progression in one step), counts only
+  the open track's own notes (not those of other tracks) and never uses notes played in from a keyboard, and there
+  is no importing a MIDI file or recording incoming MIDI into a track; four tracks at most.
   Listening recognises major and minor keys
   only, never changes the key by itself (only **Use** does), does not turn a clip into a progression, passes
   notes only (no pedal, pitch bend or other controllers), and merges every MIDI channel (no MPE). Chords are contiguous,
