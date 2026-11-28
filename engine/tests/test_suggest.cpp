@@ -7,6 +7,7 @@
 #include "chordlab/relations.h"
 #include "chordlab/scale.h"
 #include "chordlab/suggest.h"
+#include "chordlab/symbol.h"
 
 #include <algorithm>
 #include <cmath>
@@ -754,4 +755,132 @@ TEST_CASE("suggestionHundredths: applied unless the browsed palette lists the ch
     CHECK(repeated[0] == repeated[2]);
     CHECK(repeated[1] == 210);  // the 2.1 pinned for F after C above
     CHECK(suggestionHundredths(&kC, {}, kCIonian, kCIonian).empty());
+}
+
+// --- The pool and its scores, public (fit design F3 and F5) -----------------------------------
+
+namespace {
+
+bool poolHas(const std::vector<Chord>& pool, const Chord& c) {
+    return std::find(pool.begin(), pool.end(), c) != pool.end();
+}
+
+/// F# major: a chord no pool below lists (the REQUIRE in each case proves it for that case).
+const Chord kFsharp = chord(6, "maj");
+
+}  // namespace
+
+TEST_CASE("suggestionPool: the chords suggestNext ranks") {
+    const Key gIonian = key('G', 0, Mode::Ionian);
+    for (const Key& browsed : {kCIonian, gIonian}) {
+        CAPTURE(browsed.tonicPc());
+        const std::vector<Chord> pool = suggestionPool(kCIonian, browsed);
+        REQUIRE_FALSE(pool.empty());
+        for (std::size_t i = 0; i < pool.size(); ++i) {
+            for (std::size_t j = i + 1; j < pool.size(); ++j) {
+                CHECK(pool[i] != pool[j]);
+            }
+        }
+        const auto ranked = suggestNext(nullptr, kCIonian, browsed, Style::Pop, 1000);
+        std::vector<Chord> rankedChords;
+        for (const Suggestion& s : ranked) {
+            rankedChords.push_back(s.chord);
+        }
+        CHECK(rankedChords.size() == pool.size());
+        for (const Chord& c : rankedChords) {
+            CHECK(poolHas(pool, c));
+        }
+        CHECK(pool[0] == buildPalette(browsed, kCIonian).cells[0].chord);
+        CHECK(poolHas(pool, kC));
+        CHECK(poolHas(pool, chord(D, "7")));
+        CHECK(poolHas(pool, chord(1, "maj")));  // bII
+    }
+}
+
+TEST_CASE("scoredSuggestions: every chord in order, scored as suggestionHundredths, worded as suggestNext") {
+    const Key gIonian = key('G', 0, Mode::Ionian);
+    for (const Key& browsed : {kCIonian, gIonian}) {
+        CAPTURE(browsed.tonicPc());
+        std::vector<Chord> chords = suggestionPool(kCIonian, browsed);
+        REQUIRE_FALSE(poolHas(chords, kFsharp));
+        chords.push_back(kC);  // a repeat
+        chords.push_back(kFsharp);
+        for (const Chord* previous : {static_cast<const Chord*>(&kG7), static_cast<const Chord*>(nullptr), &kC}) {
+            CAPTURE(previous == nullptr ? "open" : previous->type->id);
+            const auto out = scoredSuggestions(previous, chords, kCIonian, browsed);
+            const auto expected = suggestionHundredths(previous, chords, kCIonian, browsed);
+            REQUIRE(out.size() == chords.size());
+            REQUIRE(expected.size() == chords.size());
+            for (std::size_t i = 0; i < out.size(); ++i) {
+                CAPTURE(i);
+                CHECK(out[i].suggestion.chord == chords[i]);
+                CHECK(out[i].hundredths == expected[i]);
+                CHECK(out[i].suggestion.score == doctest::Approx(out[i].hundredths / 100.0));
+            }
+        }
+        const auto out = scoredSuggestions(&kG7, chords, kCIonian, browsed);
+        const auto& last = out.back();
+        CHECK(last.suggestion.label == chordSymbol(kFsharp, kCIonian, SymbolStyle::Klimper));
+        CHECK(last.suggestion.roman == romanNumeral(kFsharp, kCIonian, SymbolStyle::Standard));
+        CHECK_FALSE(last.suggestion.reasons.empty());
+        // The first C is a pool chord (its label and numeral as suggestNext gives them), the repeat is scored again.
+        const std::size_t first = static_cast<std::size_t>(std::find(chords.begin(), chords.end(), kC) - chords.begin());
+        for (const std::size_t i : {first, chords.size() - 2}) {
+            REQUIRE(chords[i] == kC);
+            CHECK(out[i].suggestion.label == "C");
+            CHECK(out[i].suggestion.roman == "I");
+            CHECK(out[i].hundredths == 265);  // the 2.65 pinned for C after G7 in the first case of this file
+            CHECK(hasText(out[i].suggestion, "resolves (D→T)"));
+            CHECK(hasText(out[i].suggestion, "cadence (V7→I)"));
+        }
+    }
+    // A pool chord keeps the text suggestNext gives it.
+    const auto ranked = suggestNext(&kG7, kCIonian, kCIonian, Style::Pop, 1000);
+    const auto scored = scoredSuggestions(&kG7, suggestionPool(kCIonian, kCIonian), kCIonian, kCIonian);
+    for (const ScoredSuggestion& s : scored) {
+        if (s.suggestion.chord == kG7) {
+            continue;  // suggestNext leaves the previous chord out
+        }
+        const Suggestion* r = find(ranked, s.suggestion.chord);
+        REQUIRE(r != nullptr);
+        CHECK(sameSuggestion(*r, s.suggestion));
+    }
+    CHECK(scoredSuggestions(&kG7, {}, kCIonian, kCIonian).empty());
+}
+
+TEST_CASE("leadHundredths: the next chord after each candidate") {
+    const Key aAeolian = key('A', 0, Mode::Aeolian);
+    const Key eFlatLydian = key('E', -1, Mode::Lydian);
+    const std::pair<Key, Key> keys[] = {{kCIonian, kCIonian}, {aAeolian, eFlatLydian}};
+    for (const auto& keyPair : keys) {
+        const Key& project = keyPair.first;
+        const Key& browsed = keyPair.second;
+        CAPTURE(project.tonicPc());
+        const std::vector<Chord> froms = suggestionPool(project, browsed);
+        for (const Chord& to : {kG, kC}) {
+            const std::vector<int> out = leadHundredths(froms, to, project, browsed);
+            REQUIRE(out.size() == froms.size());
+            for (std::size_t i = 0; i < froms.size(); ++i) {
+                CAPTURE(i);
+                CHECK(out[i] == suggestionHundredths(&froms[i], {to}, project, browsed)[0]);
+            }
+        }
+        CHECK(leadHundredths({}, kG, project, browsed).empty());
+    }
+    // Applied scoring is kept: D7 is V7/V when browsing C Ionian (applied) and a palette cell when browsing G Ionian.
+    const Key gIonian = key('G', 0, Mode::Ionian);
+    const Chord d7 = chord(D, "7");
+    std::vector<int> results[2];
+    const Key browsings[2] = {kCIonian, gIonian};
+    for (int b = 0; b < 2; ++b) {
+        const std::vector<Chord> froms = suggestionPool(kCIonian, browsings[b]);
+        results[b] = leadHundredths(froms, d7, kCIonian, browsings[b]);
+        REQUIRE(results[b].size() == froms.size());
+        for (std::size_t i = 0; i < froms.size(); ++i) {
+            CAPTURE(b);
+            CAPTURE(i);
+            CHECK(results[b][i] == suggestionHundredths(&froms[i], {d7}, kCIonian, browsings[b])[0]);
+        }
+    }
+    CHECK(results[0] != results[1]);
 }

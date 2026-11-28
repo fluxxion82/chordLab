@@ -70,12 +70,15 @@ constexpr int kMaxJsonDepth = 64;
 /// sends such messages, but the behaviour is pinned by a test.
 
 /// What `snapshotJson` publishes that lives in the `DocumentStore`, not the `Document` (tracks design D6): the live
-/// note selection (`DocumentStore::noteSelection`) and the content revision (`DocumentStore::revision`). The shell
-/// fills it from its store in the same critical section as the document it serialises. The default (no selection,
-/// revision 0) is for callers that have no store.
+/// note selection (`DocumentStore::noteSelection`), the content revision (`DocumentStore::revision`) and the fit
+/// target (`DocumentStore::fitTarget`, fit design F9). The shell fills it from its store in the same critical section
+/// as the document it serialises. The default (no selection, revision 0, no fit target) is for callers that have no
+/// store. `fitTarget` is last and defaulted, so a caller that names only the first two members still compiles and
+/// publishes no fit list.
 struct SnapshotExtras {
     NoteSelection noteSelection;
     std::uint64_t revision = 0;
+    FitTarget fitTarget{};
 };
 
 /// The document as the UI shows it, with the given palette (normally
@@ -120,6 +123,9 @@ struct SnapshotExtras {
 ///  "chordsMuted":false, "chordsSolo":false, "chordsAudible":true,
 ///  "noteSelection":{"trackId":1,"ids":[1]}|null,
 ///  "trackLimits":{"maxTracks":4,"maxNotesPerTrack":1024,"minNoteTicks":30,"maxPolyphony":8,"maxOnsetsPerBeat":15},
+///  "fit":null|{"trackId":1,"eventId":2,"targets":[2],"noteCount":3,"selectedOnly":false,
+///              "rows":[{"root":5,"type":"maj","symbol":"F","roman":"IV","function":"PD","fit":100,"now":false,
+///                       "fromNotes":false,"reasonTexts":["all 3 notes are chord tones"],"voicing":[65,69,72]}, ...]},
 ///  "applied":[{"id":"applied-1-1","label":"V7/ii","target":"Dm","degree":1,"tier":1,"root":9,"type":"7",
 ///              "symbol":"A7","roman":"VI7","family":"Major","function":"D","tension":43,"filled":false,
 ///              "voicing":[69,73,76,79],"voicingNames":["A4","C#5","E5","G5"],"outOfKey":[1],"outOfKeyNames":["C#"],
@@ -191,8 +197,8 @@ struct SnapshotExtras {
 /// - `transposeWithKey`, `keyHintSeen`: `Document::transposeWithKey` (a tonic change transposes the
 ///   sequence) and `Document::keyHintSeen` (the one-time hint has shown); live state, false by default.
 /// - `midiThru`: `Document::midiThru` (the plug-in passes the MIDI it hears to its output); live state,
-///   true by default. With it, `selectedEventIds`, `newChordBeats` and the eight tracks keys below the snapshot has
-///   37 top-level keys.
+///   true by default. With it, `selectedEventIds`, `newChordBeats`, the eight tracks keys and `fit` below the
+///   snapshot has 38 top-level keys.
 /// - `feel`, `meter`: `Document::feel` as seven wire-name strings (`rhythm` block|pulse|subdivided|offbeats|
 ///   lowThenUpper|arpeggio, `strum` off|down|up|downUp, `strumSpeed` tight|medium|loose, `humanise`
 ///   off|light|medium|heavy, `arpPattern` up|down|upDown|downUp|upAndDown|downAndUp|converge|diverge|
@@ -321,6 +327,19 @@ struct SnapshotExtras {
 ///   names no track of `doc`, or keeps no id.
 /// - `trackLimits`: the caps by name, `{maxTracks: kMaxTracks, maxNotesPerTrack: kMaxNotesPerTrack, minNoteTicks:
 ///   kMinTrackNoteTicks, maxPolyphony: kMaxTrackPolyphony, maxOnsetsPerBeat: kMaxTrackOnsetsPerBeat}` (tracks.h).
+///
+/// Fit field (fit design F9; additive, schema still 1; always present):
+/// - `fit`: the fit list while a target is set, `fitChords(doc, extras.fitTarget, extras.noteSelection)` (fit.h), as
+///   `{trackId, eventId, targets, noteCount, selectedOnly, rows}` with the `FitList`'s members; null when that is
+///   nullopt (no target, the default `SnapshotExtras`, or a target whose track or chord `doc` lacks). It reads the
+///   note selection and the target `extras` gives (the `noteSelection` key above normalises separately); the strip
+///   selection (`selectedEventId`, `selectedEventIds`) plays no part. Each row, in the list's order (at most ten,
+///   empty when no note counts): `root` and `type` as everywhere, `symbol` the row's label (as the Next strip labels
+///   it), `roman`, `function` `functionShortName(functionOf(chord, projectKey))`, `fit` -100..100, `now` (the
+///   target's chord), `fromNotes` (the chord the notes spell, when the pool lacks it), `reasonTexts` (at most three
+///   sentences: the note sentences have ASCII accidentals, the context sentence is the suggestion's own text and may
+///   hold a non-ASCII arrow, "cadence (V7→I)") and `voicing` the default `closeVoicing`, as the palette cells write those two. A row's rank is
+///   not published.
 /// Allocates (compiles, ranks): the UI/message thread only.
 std::string snapshotJson(const Document& doc, const Palette& palette, int selectedEventId = -1,
                          const std::vector<int>& selectedEventIds = {}, const SnapshotExtras& extras = {});
@@ -515,6 +534,16 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 ///     in the track's note order; an empty result clears. `trackId` is an integer or null: null clears the selection
 ///     whatever `ids` holds (the documented form; the integer -1, `kNoTrackId`, is the same value and clears too),
 ///     and a track no track has is a no-op, as `selectEvent` with an unknown id.
+///   - `replaceChord {id, root, type}`: `replaceChord` (fit design F7): the event `id` (an integer) takes the chord, its
+///     voicing returns to automatic, its id, length, velocity, sections and every track note stay; one undo step.
+///     `root` an integer in 0..11 and `type` a chord type id, validated as for `appendChord`. An id no chord has,
+///     or the chord the event already has, is accepted and changes nothing (`documentChanged` false).
+///   - `setFitTarget {trackId, eventId?}` (fit design F8): live state (never history, never the revision, never
+///     `documentChanged`). `trackId` is an integer or null. Null calls `clearFitTarget` and an `eventId` beside it is
+///     not read, whatever it holds. An integer without `eventId` calls `openFitTarget(trackId)`; an integer with an
+///     `eventId`, which must be an integer (null or any other type is an error naming `eventId`), calls
+///     `setFitTarget(trackId, eventId)`. The integer -1 is not null: a track or chord no document has is a no-op that
+///     leaves the target as it was, while null clears; an absent `eventId` (open) is not -1 either.
 ///   - `insertChords` entries (above) take an optional `notes` array of objects `{lane, offset, length, pitch,
 ///     velocity?}` (D21, the chord clipboard): `lane` is `{trackId?, name, role}` (`trackId` an integer, null or absent;
 ///     `name` at most `kMaxTrackNameBytes` bytes; `role` as for `addTrack`), `offset` the ticks after the chord's
@@ -571,7 +600,7 @@ bool applyCommandJson(DocumentStore& store, std::string_view json, std::string& 
 /// `nextId` is the store's id counter (`DocumentStore::nextId`), so that a reloaded document keeps
 /// handing out ids no saved event ever had, and `nextSectionId` the section counter likewise.
 /// `editorWidth` / `editorHeight` are the editor window size to remember; they are stored verbatim. The
-/// selection (`DocumentStore::selectedEventId`) is live state and is not written.
+/// selection (`DocumentStore::selectedEventId`) and the fit target are live state and are not written.
 /// `autoVoiceLead`, the events' `inversion`, `octave` and `manualVoicing`, `sections` and
 /// `nextSectionId` were added under schema 1 (Phase 2), `relationMode` (`relationModeName` of
 /// `Document::relationMode`, live state that is nonetheless saved with the set, R5) later, and
@@ -580,7 +609,7 @@ bool applyCommandJson(DocumentStore& store, std::string_view json, std::string& 
 /// missing, so states cross both ways. `tracks`, `chordsMuted`, `chordsSolo`, `nextTrackId` and `nextNoteId` (tracks
 /// design D7) came after all of them: the tracks in order with their live `mute` and `solo`, each note as stored
 /// (`anchor` its chord's id, `offset` and `length` in ticks, no derived start), and the two counters
-/// (`DocumentStore::nextTrackId` / `nextNoteId`) so ids stay unused after a reload; the note selection and the revision
+/// (`DocumentStore::nextTrackId` / `nextNoteId`) so ids stay unused after a reload; the note selection, the revision and the fit target
 /// are live and not written. A build from before tracks ignores these keys and drops the tracks on its next save.
 /// Size: the largest state the store can hold (`kMaxChords` chords, a section on each, every section and track name at
 /// its byte bound of control characters, which escape to six bytes each, `kMaxTracks` tracks of `kMaxNotesPerTrack`
@@ -619,7 +648,7 @@ std::string stateJson(const DocumentStore& store, int editorWidth = kDefaultEdit
 /// `nextSectionId` below 1 or not above every section id; a malformed track or note, or tracks that fail
 /// `validateTracks`, below) it returns false with a description in `error` and the store, its history, its selection and the
 /// out-params are untouched. Otherwise it replaces the store's document and its four id counters
-/// (`DocumentStore::replace`, which clears the undo/redo history and both selections and moves the revision), writes the editor
+/// (`DocumentStore::replace`, which clears the undo/redo history, both selections and the fit target, and moves the revision), writes the editor
 /// size into the out-params that are non-null, and returns true with `error` cleared.
 /// Lengths, velocities, inversions, octaves and section colours are clamped to the store's ranges
 /// rather than rejected (a mistyped value is still rejected). Optional, with their defaults: `editor`

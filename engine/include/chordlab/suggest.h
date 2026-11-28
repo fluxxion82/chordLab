@@ -64,7 +64,8 @@ struct Suggestion {
     /// Relative to the project key: the Standard-style `romanNumeral` for a palette cell or a borrowed
     /// triad (`IV`, `bVI`), the `AppliedChord::label` for an applied chord (`V7/V`, `vii°7/ii`).
     std::string roman;
-    /// The ranking score; see `suggestNext`. Higher is better; comparable only within one call.
+    /// The ranking score; see `suggestNext`. Higher is better. A sum of fixed terms, so comparable between
+    /// calls that share both keys and the style.
     double score;
     /// Why, as data, in the order Resolves, Cadence, Prepares, CommonTones, Smooth, one of Diatonic /
     /// Borrowed / Chromatic, AppliedDominant, then the function. Never empty.
@@ -155,5 +156,32 @@ int transitionHundredths(Function from, Function to, Style style = Style::Pop);
 /// Preconditions: as `suggestNext`, and every chord with a non-null type and a root in 0..11.
 std::vector<int> suggestionHundredths(const Chord* previous, const std::vector<Chord>& chords, const Key& projectKey,
                                       const Key& browsedKey, Style style = Style::Pop);
+
+/// The chords `suggestNext` ranks, in its listing order (fit design F3): every palette cell of `browsedKey`, then the
+/// applied chords of `projectKey`, then the borrowed major triads on bII, bIII, bVI and bVII; a chord listed twice
+/// keeps its first entry.
+std::vector<Chord> suggestionPool(const Key& projectKey, const Key& browsedKey);
+
+/// A suggestion and the integer its `score` is a hundredth of.
+struct ScoredSuggestion {
+    Suggestion suggestion;
+    int hundredths;
+};
+
+/// Each chord of `chords` scored and worded after `previous` (null to open) exactly as `suggestNext` scores a
+/// candidate, in the order given: none skipped (a chord equal to `previous` is scored, a repeat is scored again),
+/// not sorted, not cut. `hundredths` equals `suggestionHundredths` for the same arguments. A chord of
+/// `suggestionPool` keeps the label and numeral `suggestNext` gives it; any other chord is spelled in the project
+/// key, as the borrowed triads are (`chordSymbol(chord, projectKey, SymbolStyle::Klimper)`,
+/// `romanNumeral(chord, projectKey, SymbolStyle::Standard)`).
+std::vector<ScoredSuggestion> scoredSuggestions(const Chord* previous, const std::vector<Chord>& chords,
+                                                const Key& projectKey, const Key& browsedKey,
+                                                Style style = Style::Pop);
+
+/// The score of `to` after each chord of `froms`: element i equals
+/// `suggestionHundredths(&froms[i], {to}, projectKey, browsedKey, style)[0]`. The palette and the applied chords are
+/// built once, whatever the size of `froms`.
+std::vector<int> leadHundredths(const std::vector<Chord>& froms, const Chord& to, const Key& projectKey,
+                                const Key& browsedKey, Style style = Style::Pop);
 
 }  // namespace chordlab

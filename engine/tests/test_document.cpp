@@ -708,6 +708,37 @@ TEST_CASE("resetVoicing: returns an event to root position in the default regist
     CHECK(store.doc().events[1].manualVoicing == false);
 }
 
+TEST_CASE("replaceChord: changes the chord in place and clears the voicing in one undo step") {
+    DocumentStore store = threeChords();
+    store.setInversion(2, 1);
+    store.setOctave(2, -1);
+    const std::uint64_t revisionBefore = store.revision();
+    CHECK(store.replaceChord(2, chord(2, "min")));
+    CHECK(store.revision() == revisionBefore + 1);
+    CHECK(store.doc().events[1] == ChordEvent{2, chord(2, "min"), 4.0, 100, 0, 0, false});
+    CHECK(idsOf(store) == std::vector<int>{1, 2, 3});
+    REQUIRE(store.undo());
+    CHECK(store.doc().events[1] == ChordEvent{2, kF, 4.0, 100, 1, -1, true});
+    REQUIRE(store.redo());
+    CHECK(store.doc().events[1] == ChordEvent{2, chord(2, "min"), 4.0, 100, 0, 0, false});
+}
+
+TEST_CASE("replaceChord: an unknown id and the same chord are no-ops with no undo entry") {
+    DocumentStore store = threeChords();
+    const auto revisionBefore = store.revision();
+    CHECK_FALSE(store.replaceChord(99, kC));
+    CHECK_FALSE(store.replaceChord(0, kC));
+    CHECK_FALSE(store.replaceChord(-1, kC));
+    store.setInversion(2, 1);
+    const auto revisionAfterVoicing = store.revision();
+    CHECK_FALSE(store.replaceChord(2, kF));
+    CHECK(store.doc().events[1] == ChordEvent{2, kF, 4.0, 100, 1, 0, true});
+    CHECK(revisionAfterVoicing == store.revision());
+    CHECK(revisionAfterVoicing != revisionBefore);  // only the setInversion moved it
+    REQUIRE(store.undo());  // pops the setInversion, not a phantom
+    CHECK(store.doc().events[1] == ChordEvent{2, kF, 4.0, 100, 0, 0, false});
+}
+
 TEST_CASE("resetVoicing: unknown id and an event already at the defaults are no-ops with no undo entry") {
     DocumentStore store = threeChords();
     const Document before = store.doc();

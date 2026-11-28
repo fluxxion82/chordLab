@@ -31,6 +31,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -1282,9 +1283,9 @@ TEST_CASE("rejection: transpose commands with missing, mistyped or out-of-range 
     CHECK(error.find("in -11..11") != std::string::npos);
 }
 
-TEST_CASE("snapshot: thirty-seven top-level keys, with the transpose flags, the feel, midiThru, the selection, the new-chord length and the tracks keys") {
+TEST_CASE("snapshot: thirty-eight top-level keys, with the transpose flags, the feel, midiThru, the selection, the new-chord length, the tracks keys and fit") {
     DocumentStore store = threeChords();
-    CHECK(snapshot(store).size() == 37);
+    CHECK(snapshot(store).size() == 38);
 }
 
 // --- Feel and meter --------------------------------------------------------------------------
@@ -4431,6 +4432,7 @@ void checkTrackRefusal(DocumentStore& store, json cmd, const std::string& wire,
     CHECK(store.selectedEventIds() == reference.selectedEventIds());
     CHECK(store.selectedEventId() == reference.selectedEventId());
     CHECK(store.noteSelection() == reference.noteSelection());
+    CHECK(store.fitTarget() == reference.fitTarget());
     DocumentStore a = store;
     DocumentStore b = reference;
     CHECK(a.undo() == b.undo());
@@ -4601,6 +4603,7 @@ void checkErrorRaw(DocumentStore& store, const std::string& text, const std::str
     CHECK(store.nextNoteId() == reference.nextNoteId());
     CHECK(store.selectedEventIds() == reference.selectedEventIds());
     CHECK(store.noteSelection() == reference.noteSelection());
+    CHECK(store.fitTarget() == reference.fitTarget());
     DocumentStore a = store;
     DocumentStore b = reference;
     CHECK(a.undo() == b.undo());
@@ -5649,11 +5652,12 @@ TEST_CASE("insertChords: the largest clipboard message the bounds allow is under
 namespace {
 
 /// The snapshot as the shell builds it (`ChordLab.mm`, `PushSnapshot`): the live chord selection and the
-/// `SnapshotExtras` of the store's note selection and revision, parsed back.
+/// `SnapshotExtras` of the store's note selection, revision and fit target, parsed back.
 json shellSnapshot(const DocumentStore& store) {
     const Document& d = store.doc();
     return json::parse(snapshotJson(d, buildPalette(d.browsedKey, d.projectKey), store.selectedEventId(),
-                                    store.selectedEventIds(), SnapshotExtras{store.noteSelection(), store.revision()}));
+                                    store.selectedEventIds(),
+                                    SnapshotExtras{store.noteSelection(), store.revision(), store.fitTarget()}));
 }
 
 /// Every track field non-default: C, F, G7 (threeChords, ids 1..3); track 1 "Bass" (bass, muted) and track 2 "Melody"
@@ -6883,4 +6887,268 @@ TEST_CASE("linkStateJson: invalid UTF-8 in names and labels is replaced, never t
           std::string::npos);
     CHECK(j.at("following").at("switchTo").at("label") == "\xEF\xBF\xBD");
     CHECK(j.at("self").at("copyOf").at("label").get<std::string>().find("\xEF\xBF\xBD") != std::string::npos);
+}
+
+// --- replaceChord and setFitTarget (fit design F7, F8) -------------------------------------------
+
+namespace {
+
+/// `threeChords` (C id 1, F id 2, G7 id 3) with a Lead track (id 1) holding two notes over chord 2 (the worked
+/// check's shape), the note selection cleared.
+DocumentStore leadOverChord2() {
+    DocumentStore store = threeChords();
+    REQUIRE(store.addTrack(TrackRole::Lead) == 1);
+    REQUIRE(store.insertNotes(1, {NoteSpec{65, kBarTicks, 960}, NoteSpec{69, kBarTicks + 1920, 960}}).size() == 2);
+    store.setNoteSelection(kNoTrackId, {});
+    return store;
+}
+
+/// Sends `cmd`, requires it to be accepted, and requires `documentChanged`, the revision and the history to be
+/// untouched.
+void applyLiveOnly(DocumentStore& store, json cmd) {
+    const std::uint64_t revision = store.revision();
+    const std::pair<int, int> depth = historyDepth(store);
+    CHECK_FALSE(changes(store, std::move(cmd)));
+    CHECK(store.revision() == revision);
+    CHECK(historyDepth(store) == depth);
+}
+
+}  // namespace
+
+TEST_CASE("replaceChord: replaces in place") {
+    DocumentStore store = threeChords();
+    const Document before = store.doc();
+    CHECK(changes(store, {{"cmd", "replaceChord"}, {"id", 2}, {"root", 2}, {"type", "min"}}));
+    REQUIRE(store.doc().events.size() == 3);
+    const ChordEvent& e = store.doc().events[1];
+    CHECK(e.id == 2);
+    CHECK(e.chord.root == 2);
+    CHECK(e.chord.type == &chordType("min"));
+    CHECK(e.lengthBeats == before.events[1].lengthBeats);
+    CHECK(store.undo());
+    CHECK(store.doc() == before);
+}
+
+TEST_CASE("replaceChord: validation and no-ops") {
+    DocumentStore store = leadOverChord2();
+    store.setFitTarget(1, 3);  // a live target, so the refusals below prove they leave it alone
+    REQUIRE(store.fitTarget() == FitTarget{1, 3});
+    checkError(store, {{"cmd", "replaceChord"}, {"root", 2}, {"type", "min"}}, "missing \"id\"");
+    checkError(store, {{"cmd", "replaceChord"}, {"id", 2}, {"type", "min"}}, "missing \"root\"");
+    checkError(store, {{"cmd", "replaceChord"}, {"id", 2}, {"root", 2}}, "missing \"type\"");
+    checkError(store, {{"cmd", "replaceChord"}, {"id", "2"}, {"root", 2}, {"type", "min"}},
+               "\"id\" must be an integer");
+    checkError(store, {{"cmd", "replaceChord"}, {"id", 2}, {"root", 12}, {"type", "min"}},
+               "\"root\" must be an integer in 0..11");
+    checkError(store, {{"cmd", "replaceChord"}, {"id", 2}, {"root", -1}, {"type", "min"}},
+               "\"root\" must be an integer in 0..11");
+    checkError(store, {{"cmd", "replaceChord"}, {"id", 2}, {"root", 2}, {"type", "nope"}},
+               "\"type\" \"nope\" is not a chord type");
+    // The same chord, and an id no chord has: accepted, nothing changes, no history.
+    const Chord have = store.doc().events[1].chord;
+    const std::pair<int, int> depth = historyDepth(store);
+    const Document before = store.doc();
+    CHECK_FALSE(changes(store, {{"cmd", "replaceChord"}, {"id", 2}, {"root", have.root}, {"type", have.type->id}}));
+    CHECK_FALSE(changes(store, {{"cmd", "replaceChord"}, {"id", 99}, {"root", 2}, {"type", "min"}}));
+    CHECK_FALSE(changes(store, {{"cmd", "replaceChord"}, {"id", -1}, {"root", 2}, {"type", "min"}}));
+    CHECK(store.doc() == before);
+    CHECK(historyDepth(store) == depth);
+}
+
+TEST_CASE("setFitTarget: opens, steps and clears") {
+    DocumentStore store = leadOverChord2();
+    CHECK(store.fitTarget() == FitTarget{});
+    applyLiveOnly(store, {{"cmd", "setFitTarget"}, {"trackId", 1}});
+    CHECK(store.fitTarget() == FitTarget{1, 2});
+    applyLiveOnly(store, {{"cmd", "setFitTarget"}, {"trackId", 1}, {"eventId", 3}});
+    CHECK(store.fitTarget() == FitTarget{1, 3});
+    applyLiveOnly(store, {{"cmd", "setFitTarget"}, {"trackId", nullptr}});
+    CHECK(store.fitTarget() == FitTarget{});
+    applyLiveOnly(store, {{"cmd", "setFitTarget"}, {"trackId", 1}});
+    CHECK(store.fitTarget() == FitTarget{1, 2});
+    applyLiveOnly(store, {{"cmd", "setFitTarget"}, {"trackId", nullptr}, {"eventId", "x"}});  // not read beside null
+    CHECK(store.fitTarget() == FitTarget{});
+}
+
+TEST_CASE("setFitTarget: null, -1 and a missing id are three things") {
+    const auto live = [] {
+        DocumentStore store = leadOverChord2();
+        store.setFitTarget(1, 3);
+        REQUIRE(store.fitTarget() == FitTarget{1, 3});
+        return store;
+    };
+    for (const json& cmd : {json{{"cmd", "setFitTarget"}, {"trackId", -1}},
+                            json{{"cmd", "setFitTarget"}, {"trackId", 9}},
+                            json{{"cmd", "setFitTarget"}, {"trackId", 1}, {"eventId", -1}},
+                            json{{"cmd", "setFitTarget"}, {"trackId", 1}, {"eventId", 99}}}) {
+        CAPTURE(cmd.dump());
+        DocumentStore store = live();
+        applyLiveOnly(store, cmd);
+        CHECK(store.fitTarget() == FitTarget{1, 3});  // an id nothing has changes nothing
+    }
+    DocumentStore reopen = live();
+    applyLiveOnly(reopen, {{"cmd", "setFitTarget"}, {"trackId", 1}});
+    CHECK(reopen.fitTarget() == FitTarget{1, 2});
+    DocumentStore clear = live();
+    applyLiveOnly(clear, {{"cmd", "setFitTarget"}, {"trackId", nullptr}});
+    CHECK(clear.fitTarget() == FitTarget{});
+}
+
+TEST_CASE("setFitTarget: validation") {
+    DocumentStore store = leadOverChord2();
+    store.setFitTarget(1, 3);
+    checkError(store, {{"cmd", "setFitTarget"}}, "missing \"trackId\"");
+    checkError(store, {{"cmd", "setFitTarget"}, {"eventId", 2}}, "missing \"trackId\"");
+    checkError(store, {{"cmd", "setFitTarget"}, {"trackId", "x"}}, "\"trackId\" must be an integer or null");
+    checkError(store, {{"cmd", "setFitTarget"}, {"trackId", 1.5}}, "\"trackId\" must be an integer or null");
+    checkError(store, {{"cmd", "setFitTarget"}, {"trackId", 1}, {"eventId", nullptr}}, "\"eventId\" must be an integer");
+    checkError(store, {{"cmd", "setFitTarget"}, {"trackId", 1}, {"eventId", "x"}}, "\"eventId\" must be an integer");
+    CHECK(store.fitTarget() == FitTarget{1, 3});
+}
+
+// --- The snapshot's fit list (fit design F9) -----------------------------------------------------
+
+namespace {
+
+/// The fit plan's worked check: C (id 1), Am (id 2), G (id 3), four beats each in C Ionian, and a Lead track (id 1)
+/// holding F4 (65, note 1) at 3840 for 1920, A4 (69, note 2) at 5760 for 960 and C5 (72, note 3) at 6720 for 960,
+/// all over chord 2 (ticks 3840..7680); the note selection cleared (`insertNotes` selects what it inserts).
+DocumentStore fitWorkedCheck() {
+    DocumentStore store;
+    const Key cIonian = key('C', 0, Mode::Ionian);
+    store.setProjectKey(cIonian);
+    store.setBrowsedKey(cIonian);
+    store.appendChord(kC, 4.0, 100);
+    store.appendChord(chord(9, "min"), 4.0, 100);
+    store.appendChord(chord(7, "maj"), 4.0, 100);
+    REQUIRE(store.addTrack(TrackRole::Lead) == 1);
+    REQUIRE(store.insertNotes(1, {NoteSpec{65, 3840, 1920, 100}, NoteSpec{69, 5760, 960, 100},
+                                  NoteSpec{72, 6720, 960, 100}}) == std::vector<int>{1, 2, 3});
+    store.setNoteSelection(kNoTrackId, {});
+    return store;
+}
+
+/// Every member name of `object`.
+std::set<std::string> memberNames(const json& object) {
+    std::set<std::string> names;
+    for (auto it = object.begin(); it != object.end(); ++it) names.insert(it.key());
+    return names;
+}
+
+/// The one row of `fit` that has `now`; null when none or more than one has it.
+json nowRow(const json& fit) {
+    json found;
+    int count = 0;
+    for (const json& row : fit.at("rows")) {
+        if (row.at("now") == true) {
+            found = row;
+            ++count;
+        }
+    }
+    return count == 1 ? found : json();
+}
+
+}  // namespace
+
+TEST_CASE("snapshot fit: null without a target, the list with one") {
+    DocumentStore store = fitWorkedCheck();
+    CHECK(shellSnapshot(store).at("fit").is_null());
+
+    applyOk(store, {{"cmd", "setFitTarget"}, {"trackId", 1}});
+    REQUIRE(store.fitTarget() == FitTarget{1, 2});
+    const json fit = shellSnapshot(store).at("fit");
+    REQUIRE(fit.is_object());
+    CHECK(memberNames(fit) ==
+          std::set<std::string>{"eventId", "noteCount", "rows", "selectedOnly", "targets", "trackId"});
+    CHECK(fit.at("trackId") == 1);
+    CHECK(fit.at("eventId") == 2);
+    CHECK(fit.at("targets") == json::array({2}));
+    CHECK(fit.at("noteCount") == 3);
+    CHECK(fit.at("selectedOnly") == false);
+    REQUIRE_FALSE(fit.at("rows").empty());
+    for (const json& row : fit.at("rows")) {
+        CHECK(memberNames(row) == std::set<std::string>{"fit", "fromNotes", "function", "now", "reasonTexts", "roman",
+                                                        "root", "symbol", "type", "voicing"});
+    }
+    // The first row as the plan's Shape block shows it: F, IV, predominant, every note a chord tone, the palette's
+    // close voicing.
+    CHECK(fit.at("rows").at(0) == json({{"root", 5},
+                                        {"type", "maj"},
+                                        {"symbol", "F"},
+                                        {"roman", "IV"},
+                                        {"function", "PD"},
+                                        {"fit", 100},
+                                        {"now", false},
+                                        {"fromNotes", false},
+                                        {"reasonTexts", {"all 3 notes are chord tones"}},
+                                        {"voicing", {65, 69, 72}}}));
+    const json now = nowRow(fit);
+    REQUIRE(now.is_object());  // exactly one row has `now`
+    CHECK(now.at("symbol") == "Am");
+}
+
+TEST_CASE("snapshot fit: follows the document") {
+    DocumentStore store = fitWorkedCheck();
+    store.setFitTarget(1, 2);
+    applyOk(store, {{"cmd", "replaceChord"}, {"id", 2}, {"root", 5}, {"type", "maj"}});
+    json fit = shellSnapshot(store).at("fit");
+    REQUIRE(fit.is_object());
+    CHECK(fit.at("eventId") == 2);
+    CHECK(nowRow(fit).at("symbol") == "F");
+
+    applyOk(store, {{"cmd", "undo"}});
+    fit = shellSnapshot(store).at("fit");
+    REQUIRE(fit.is_object());
+    CHECK(nowRow(fit).at("symbol") == "Am");
+
+    applyOk(store, {{"cmd", "removeChord"}, {"id", 2}});
+    CHECK(store.fitTarget() == FitTarget{});
+    CHECK(shellSnapshot(store).at("fit").is_null());
+}
+
+TEST_CASE("snapshot fit: reads the extras it is given") {
+    const DocumentStore store = fitWorkedCheck();
+    REQUIRE(store.fitTarget() == FitTarget{});  // the store's own target plays no part: the extras carry one
+    const Document& d = store.doc();
+    const Palette palette = buildPalette(d.browsedKey, d.projectKey);
+    const auto fitOf = [&](int anchor, const std::vector<int>& strip, const NoteSelection& selection,
+                           const FitTarget& target) {
+        return json::parse(snapshotJson(d, palette, anchor, strip, SnapshotExtras{selection, 5, target})).at("fit");
+    };
+    // Notes 1 and 3, each twice, and an id the track lacks: two counting notes, the selection narrows.
+    const NoteSelection selection{1, {1, 3, 1, 3, 99}};
+    const json fit = fitOf(kNoEventId, {}, selection, FitTarget{1, 2});
+    REQUIRE(fit.is_object());
+    CHECK(fit.at("noteCount") == 2);
+    CHECK(fit.at("selectedOnly") == true);
+    CHECK(fit.at("eventId") == 2);
+
+    // A strip anchor on another chord changes nothing in the list.
+    const json anchored = fitOf(3, {3}, selection, FitTarget{1, 2});
+    CHECK(anchored == fit);
+    CHECK(fitOf(1, {1, 3}, NoteSelection{}, FitTarget{1, 2}).at("eventId") == 2);
+
+    // A target the document lacks: null.
+    CHECK(fitOf(kNoEventId, {}, selection, FitTarget{9, 9}).is_null());
+    CHECK(fitOf(kNoEventId, {}, selection, FitTarget{}).is_null());
+}
+
+TEST_CASE("state: a fit target is neither saved nor restored") {
+    const DocumentStore plain = fitWorkedCheck();
+    DocumentStore targeted = fitWorkedCheck();
+    targeted.setFitTarget(1, 2);
+    REQUIRE(targeted.fitTarget() == FitTarget{1, 2});
+    const std::string text = stateJson(targeted);
+    const json state = json::parse(text);
+    CHECK_FALSE(state.contains("fit"));
+    CHECK_FALSE(state.contains("fitTarget"));
+    CHECK(text == stateJson(plain));  // nothing of the target
+
+    DocumentStore loaded = fitWorkedCheck();
+    loaded.setFitTarget(1, 2);
+    REQUIRE(loaded.fitTarget() == FitTarget{1, 2});
+    std::string error;
+    REQUIRE_MESSAGE(loadStateJson(loaded, text, error), error);
+    CHECK(loaded.fitTarget() == FitTarget{});
+    CHECK(shellSnapshot(loaded).at("fit").is_null());
 }

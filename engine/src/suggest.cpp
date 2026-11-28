@@ -301,6 +301,20 @@ bool before(const Scored& a, const Scored& b) {
     return std::string_view(x.chord.type->id) < std::string_view(y.chord.type->id);
 }
 
+/// The applied chord `chord` is scored as, or nullptr. As `collectCandidates` lists it: a palette cell keeps its entry
+/// ahead of the applied chords, and a chord outside the pool has no applied source.
+const AppliedChord* appliedSource(const Chord& chord, const std::vector<PaletteCell>& cells,
+                                  const std::vector<AppliedChord>& applied) {
+    const bool inPalette =
+        std::any_of(cells.begin(), cells.end(), [&](const PaletteCell& cell) { return cell.chord == chord; });
+    if (inPalette) {
+        return nullptr;
+    }
+    const auto it =
+        std::find_if(applied.begin(), applied.end(), [&](const AppliedChord& a) { return a.chord == chord; });
+    return it != applied.end() ? &*it : nullptr;
+}
+
 }  // namespace
 
 const char* reasonName(Reason reason) {
@@ -381,19 +395,62 @@ std::vector<int> suggestionHundredths(const Chord* previous, const std::vector<C
     out.reserve(chords.size());
     for (const Chord& chord : chords) {
         assert(chord.type != nullptr && chord.root >= 0 && chord.root < 12);
-        // As `collectCandidates` lists it: a palette cell keeps its entry ahead of the applied chords.
-        const AppliedChord* source = nullptr;
-        const bool inPalette =
-            std::any_of(cells.begin(), cells.end(), [&](const PaletteCell& cell) { return cell.chord == chord; });
-        if (!inPalette) {
-            const auto it = std::find_if(applied.begin(), applied.end(),
-                                         [&](const AppliedChord& a) { return a.chord == chord; });
-            if (it != applied.end()) {
-                source = &*it;
-            }
-        }
+        const AppliedChord* source = appliedSource(chord, cells, applied);
         // Label and numeral only word the reasons, which are dropped here; the score does not read them.
         out.push_back(score(Candidate{chord, {}, {}, source}, prev, projectKey, table, prior).hundredths);
+    }
+    return out;
+}
+
+std::vector<Chord> suggestionPool(const Key& projectKey, const Key& browsedKey) {
+    const std::vector<AppliedChord> applied = appliedChords(projectKey);
+    std::vector<Chord> out;
+    for (const Candidate& candidate : collectCandidates(projectKey, browsedKey, applied)) {
+        out.push_back(candidate.chord);
+    }
+    return out;
+}
+
+std::vector<ScoredSuggestion> scoredSuggestions(const Chord* previous, const std::vector<Chord>& chords,
+                                                const Key& projectKey, const Key& browsedKey, Style style) {
+    assert(previous == nullptr || (previous->type != nullptr && previous->root >= 0 && previous->root < 12));
+    const TransitionTable& table = transitionTable(style);
+    const PriorTable& prior = priorTable(style);
+    const std::vector<AppliedChord> applied = appliedChords(projectKey);
+    const std::vector<Candidate> pool = collectCandidates(projectKey, browsedKey, applied);
+    const Previous prev = previousOf(previous, projectKey);
+
+    std::vector<ScoredSuggestion> out;
+    out.reserve(chords.size());
+    for (const Chord& chord : chords) {
+        assert(chord.type != nullptr && chord.root >= 0 && chord.root < 12);
+        const auto it =
+            std::find_if(pool.begin(), pool.end(), [&](const Candidate& c) { return c.chord == chord; });
+        Scored scored =
+            it != pool.end()
+                ? score(*it, prev, projectKey, table, prior)
+                : score(Candidate{chord, chordSymbol(chord, projectKey, SymbolStyle::Klimper),
+                                  romanNumeral(chord, projectKey, SymbolStyle::Standard), nullptr},
+                        prev, projectKey, table, prior);
+        out.push_back(ScoredSuggestion{std::move(scored.suggestion), scored.hundredths});
+    }
+    return out;
+}
+
+std::vector<int> leadHundredths(const std::vector<Chord>& froms, const Chord& to, const Key& projectKey,
+                                const Key& browsedKey, Style style) {
+    assert(to.type != nullptr && to.root >= 0 && to.root < 12);
+    const TransitionTable& table = transitionTable(style);
+    const PriorTable& prior = priorTable(style);
+    const std::vector<AppliedChord> applied = appliedChords(projectKey);
+    const std::vector<PaletteCell> cells = buildPalette(browsedKey, projectKey).cells;
+    const Candidate candidate{to, {}, {}, appliedSource(to, cells, applied)};
+
+    std::vector<int> out;
+    out.reserve(froms.size());
+    for (const Chord& from : froms) {
+        assert(from.type != nullptr && from.root >= 0 && from.root < 12);
+        out.push_back(score(candidate, previousOf(&from, projectKey), projectKey, table, prior).hundredths);
     }
     return out;
 }

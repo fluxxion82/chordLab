@@ -191,8 +191,9 @@ DocumentStore prefilledStore(bool withRedo = false) {
 }
 
 /// Empty when `store` satisfies every invariant the documentation promises, else the first one broken.
-/// The snapshot (7-8 ms per call at -O0) is a pure function of the document and the selection, so it is
-/// only taken when `snapshot` is set: by `feed`, for every call that changed what the snapshot is a function of.
+/// The snapshot (7-8 ms per call at -O0) is a pure function of the document, the selection and the extras (the
+/// store's note selection, revision and fit target, as the shell passes them), so it is only taken when `snapshot`
+/// is set: by `feed`, for every call that changed what the snapshot is a function of.
 std::string invariantProblem(const DocumentStore& store, bool snapshot = true) {
     const Document& d = store.doc();
     if (!sectionsWellFormed(d)) {
@@ -298,7 +299,8 @@ std::string invariantProblem(const DocumentStore& store, bool snapshot = true) {
     }
     try {
         const std::string snap =
-            snapshotJson(d, buildPalette(d.browsedKey, d.projectKey), store.selectedEventId(), store.selectedEventIds());
+            snapshotJson(d, buildPalette(d.browsedKey, d.projectKey), store.selectedEventId(), store.selectedEventIds(),
+                         SnapshotExtras{store.noteSelection(), store.revision(), store.fitTarget()});
         const json j = json::parse(snap);
         if (!j.is_object() || j.value("schema", 0) != kJsonSchema) {
             return "snapshot is not a schema-1 object";
@@ -319,6 +321,16 @@ std::string invariantProblem(const DocumentStore& store, bool snapshot = true) {
         }
         if (d.newChordBeats.has_value() ? j.at("newChordBeats") != *d.newChordBeats : !j.at("newChordBeats").is_null()) {
             return "snapshot newChordBeats disagrees with the document";
+        }
+        // A fit list names a track and a chord of the document (fit design F9).
+        const json& fit = j.at("fit");
+        if (!fit.is_null()) {
+            if (store.findTrackIndex(fit.at("trackId").get<int>()) < 0) {
+                return "snapshot fit names a track that does not exist";
+            }
+            if (store.findIndex(fit.at("eventId").get<int>()) < 0) {
+                return "snapshot fit names a chord that does not exist";
+            }
         }
         // The applied chords are sized exactly when there is a reference, on the palette's 0..100 scale.
         const bool sized = !j.at("relationReference").is_null();
@@ -347,14 +359,15 @@ struct Observable {
     int nextNoteId;
     std::uint64_t revision;
     NoteSelection noteSelection;
+    FitTarget fitTarget;
     explicit Observable(const DocumentStore& s)
         : doc(s.doc()), nextId(s.nextId()), nextSectionId(s.nextSectionId()), selected(s.selectedEventId()),
           selection(s.selectedEventIds()), nextTrackId(s.nextTrackId()), nextNoteId(s.nextNoteId()),
-          revision(s.revision()), noteSelection(s.noteSelection()) {}
+          revision(s.revision()), noteSelection(s.noteSelection()), fitTarget(s.fitTarget()) {}
     bool operator==(const Observable& o) const {
         return doc == o.doc && nextId == o.nextId && nextSectionId == o.nextSectionId && selected == o.selected &&
                selection == o.selection && nextTrackId == o.nextTrackId && nextNoteId == o.nextNoteId &&
-               revision == o.revision && noteSelection == o.noteSelection;
+               revision == o.revision && noteSelection == o.noteSelection && fitTarget == o.fitTarget;
     }
 };
 
@@ -418,6 +431,7 @@ std::vector<std::string> commandCorpus() {
         {{"cmd", "setFollowHost"}, {"on", false}},
         {{"cmd", "setInversion"}, {"id", 1}, {"inversion", 2}},
         {{"cmd", "setOctave"}, {"id", 3}, {"octave", -1}},
+        {{"cmd", "replaceChord"}, {"id", 2}, {"root", 2}, {"type", "min"}},
         {{"cmd", "resetVoicing"}, {"id", 2}},
         {{"cmd", "setAutoVoiceLead"}, {"on", true}},
         {{"cmd", "setTransposeWithKey"}, {"on", true}},
@@ -518,6 +532,9 @@ std::vector<std::string> trackCommandCorpus(std::uint64_t revision) {
         {{"cmd", "generateLead"}, {"trackId", 2}, {"pattern", "guideTones"}, {"scope", json::array({4})}},
         {{"cmd", "selectNotes"}, {"trackId", 1}, {"ids", json::array({3, 1, 77})}},
         {{"cmd", "selectNotes"}, {"trackId", nullptr}, {"ids", json::array()}},
+        {{"cmd", "setFitTarget"}, {"trackId", 1}},
+        {{"cmd", "setFitTarget"}, {"trackId", 1}, {"eventId", 3}},
+        {{"cmd", "setFitTarget"}, {"trackId", nullptr}, {"eventId", "x"}},
         {{"cmd", "insertChords"}, {"index", 1},
          {"chords", json::array({json({{"root", 0}, {"type", "maj"}, {"lengthBeats", 2.0},
                                        {"notes", json::array({json({{"lane", bassLane}, {"offset", 480}, {"length", 480}, {"pitch", 33}, {"velocity", 70}}),

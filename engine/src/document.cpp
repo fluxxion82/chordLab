@@ -1,5 +1,6 @@
 #include "chordlab/document.h"
 
+#include "chordlab/fit.h"
 #include "chordlab/transpose.h"
 #include "chordlab/voicing.h"
 
@@ -417,6 +418,7 @@ void DocumentStore::replace(Document doc, int nextId, int nextSectionId, int nex
     anchorEventId_ = kNoEventId;
     noteSelection_.ids.clear();
     noteSelection_.trackId = kNoTrackId;
+    fitTarget_ = FitTarget{};
 }
 
 int DocumentStore::nextId() const {
@@ -585,6 +587,10 @@ void DocumentStore::dropStaleSelection() noexcept {
         if (noteSelection_.ids.empty()) {
             noteSelection_.trackId = kNoTrackId;
         }
+    }
+    // The fit target: its track and its chord must both be there still (F8). No allocation.
+    if (fitTarget_.trackId != kNoTrackId && (findTrackIndex(fitTarget_.trackId) < 0 || !exists(fitTarget_.eventId))) {
+        fitTarget_ = FitTarget{};
     }
 }
 
@@ -817,6 +823,24 @@ void DocumentStore::resetVoicing(int id) {
     event.octave = 0;
     event.manualVoicing = false;
     commit(std::move(next));
+}
+
+bool DocumentStore::replaceChord(int id, const Chord& chord) {
+    const int index = findIndex(id);
+    if (index < 0) {
+        return false;
+    }
+    assertValidChord(chord);
+    if (doc_.events[static_cast<std::size_t>(index)].chord == chord) {
+        return false;
+    }
+    Document next = doc_;
+    ChordEvent& event = next.events[static_cast<std::size_t>(index)];
+    event.chord = chord;
+    event.inversion = 0;
+    event.octave = 0;
+    event.manualVoicing = false;
+    return commit(std::move(next));
 }
 
 bool DocumentStore::removeChord(int id, std::string* refusal) {
@@ -1648,6 +1672,29 @@ void DocumentStore::setNoteSelection(int trackId, const std::vector<int>& ids) {
     orderLikeNotes(selection, doc_.tracks[static_cast<std::size_t>(index)].notes);
     noteSelection_.ids.swap(selection);
     noteSelection_.trackId = noteSelection_.ids.empty() ? kNoTrackId : trackId;
+}
+
+const FitTarget& DocumentStore::fitTarget() const noexcept {
+    return fitTarget_;
+}
+
+void DocumentStore::openFitTarget(int trackId) {
+    if (findTrackIndex(trackId) < 0) {
+        return;
+    }
+    const int eventId = fitOpening(doc_, trackId, noteSelection_, anchorEventId_);
+    fitTarget_ = eventId == kNoEventId ? FitTarget{} : FitTarget{trackId, eventId};
+}
+
+void DocumentStore::setFitTarget(int trackId, int eventId) {
+    if (findTrackIndex(trackId) < 0 || indexOfEvent(doc_.events, eventId) < 0) {
+        return;
+    }
+    fitTarget_ = FitTarget{trackId, eventId};
+}
+
+void DocumentStore::clearFitTarget() noexcept {
+    fitTarget_ = FitTarget{};
 }
 
 }  // namespace chordlab
