@@ -528,6 +528,7 @@ final class SnapshotTests: XCTestCase {
     "snapshot-legacy-phase1.json",
     "snapshot-feel.json",
     "snapshot-tracks.json",
+    "snapshot-fit.json",
     "state-progression.json",
     "link-state-leader.json",
     "link-state-follower.json",
@@ -936,6 +937,7 @@ final class SnapshotTests: XCTestCase {
       XCTAssertNil(snapshot.chordsAudible)
       XCTAssertNil(snapshot.noteSelection)
       XCTAssertNil(snapshot.trackLimits)
+      XCTAssertNil(snapshot.fit)
       XCTAssertEqual(snapshot.ticksPerBeatOrDefault, 960)
       for event in snapshot.events {
         XCTAssertNil(event.playStart, "event \(event.id)")
@@ -954,5 +956,34 @@ final class SnapshotTests: XCTestCase {
       XCTAssertNil(snapshot.noteSelection, name)
       XCTAssertEqual(snapshot.trackLimits?.maxTracks, 4, name)
     }
+  }
+
+  func testTheFitFixtureDecodesTheFitList() throws {
+    let fit = try XCTUnwrap(try snapshotFixture("snapshot-fit.json").fit)
+    XCTAssertEqual(fit.trackId, 1)
+    XCTAssertEqual(fit.eventId, 2)
+    XCTAssertEqual(fit.targets, [2])
+    XCTAssertEqual(fit.noteCount, 3)
+    XCTAssertFalse(fit.selectedOnly)
+    XCTAssertEqual(fit.rows.count, 9)
+    let first = fit.rows[0]
+    XCTAssertEqual(first.symbol, "F")
+    XCTAssertEqual(first.voicing, [65, 69, 72])
+    XCTAssertEqual(first.id, "5/maj")
+    XCTAssertEqual(fit.rows.filter(\.now).count, 1)
+    XCTAssertEqual(fit.rows.last?.symbol, "Am")
+    XCTAssertEqual(fit.rows.last?.now, true)
+  }
+
+  func testEveryOlderFixtureAndAnExplicitNullDecodeFitAsNil() throws {
+    for url in try fixtures(prefix: "snapshot-") where url.lastPathComponent != "snapshot-fit.json" {
+      let snapshot = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: url))
+      XCTAssertNil(snapshot.fit, url.lastPathComponent)
+    }
+    var object = try XCTUnwrap(
+      try JSONSerialization.jsonObject(with: Data(contentsOf: fixtureURL("snapshot-fit.json"))) as? [String: Any])
+    object["fit"] = NSNull()
+    let nulled = try JSONDecoder().decode(Snapshot.self, from: JSONSerialization.data(withJSONObject: object))
+    XCTAssertNil(nulled.fit)
   }
 }
