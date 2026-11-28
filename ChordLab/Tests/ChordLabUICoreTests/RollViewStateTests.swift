@@ -380,6 +380,76 @@ final class RollViewStateTests: XCTestCase {
     XCTAssertEqual(fresh.scroll, CGPoint(x: 0, y: 991), "the first open's register scroll does not undo it")
   }
 
+  // MARK: - Horizontal reveal (fit design F10: the roll follows the fit target)
+
+  func testRevealTickScrollsSidewaysOnlyWhenTheTickIsOffScreen() {
+    let narrow = CGSize(width: 300, height: 300)
+    var state = leadView(viewport: narrow)
+    let y = state.scroll.y
+    // Tick 9120 is x 456 (9.5 beats x 48 pt), right of a 300-pt viewport at x 0: half a beat (24 pt) in from the
+    // left edge, 456 - 24 = 432; the rows stay where they are.
+    state.revealTick(9120, viewport: narrow, timing: timing)
+    XCTAssertEqual(state.scroll, CGPoint(x: 432, y: y))
+    // Tick 10080 (x 504) lies inside 432..<732: no change.
+    state.revealTick(9120 + 960, viewport: narrow, timing: timing)
+    XCTAssertEqual(state.scroll, CGPoint(x: 432, y: y))
+    // Left of the viewport: tick 3840 is x 192, so 192 - 24 = 168; tick 0 gives -24, clamped to 0.
+    state.revealTick(3840, viewport: narrow, timing: timing)
+    XCTAssertEqual(state.scroll, CGPoint(x: 168, y: y))
+    state.revealTick(0, viewport: narrow, timing: timing)
+    XCTAssertEqual(state.scroll, CGPoint(x: 0, y: y), "-24 clamps to 0")
+  }
+
+  func testRevealTickTreatsTheViewportAsHalfOpen() {
+    let narrow = CGSize(width: 300, height: 300)
+    var state = leadView(viewport: narrow)
+    let y = state.scroll.y
+    // Tick 5760 is x 288 (6 beats x 48), inside 0..<300: no change.
+    state.revealTick(5760, viewport: narrow, timing: timing)
+    XCTAssertEqual(state.scroll.x, 0)
+    // Tick 6000 is x 300, the viewport's right edge itself: not visible, so 300 - 24 = 276.
+    state.revealTick(6000, viewport: narrow, timing: timing)
+    XCTAssertEqual(state.scroll, CGPoint(x: 276, y: y))
+    // Now x 276 is the left edge itself: visible, no change.
+    state.revealTick(5520, viewport: narrow, timing: timing)
+    XCTAssertEqual(state.scroll.x, 276, "tick 5520 is x 276 (5.75 beats x 48)")
+  }
+
+  func testRevealTickIsClampedToTheContentAndKeepsAScrolledRow() {
+    var state = leadView()
+    state.setScroll(CGPoint(x: 0, y: 400), viewport: viewport, timing: timing)
+    // Tick 14000 is x 700, past a 600-pt viewport: 700 - 24 = 676, but the content is 912 pt wide, so at most
+    // 912 - 600 = 312. The row scroll set by hand stays.
+    state.revealTick(14000, viewport: viewport, timing: timing)
+    XCTAssertEqual(state.scroll, CGPoint(x: 312, y: 400))
+  }
+
+  func testRevealTickNeedsAViewportAndIsNotTheFirstOpen() {
+    var fresh = RollViewState()
+    fresh.revealTick(9120, viewport: .zero, timing: timing)
+    XCTAssertEqual(fresh, RollViewState(), "no viewport: nothing to reveal in")
+    let narrow = CGSize(width: 300, height: 300)
+    fresh.revealTick(9120, viewport: narrow, timing: timing)
+    XCTAssertEqual(fresh.scroll, CGPoint(x: 432, y: 0), "sideways only: the rows are not placed")
+    XCTAssertFalse(fresh.initialScrollApplied, "it places no rows, so the first open is still due")
+    fresh.fit(viewport: narrow, timing: timing, role: .lead)
+    XCTAssertEqual(fresh.scroll, RollGeometry().initialScroll(register: TrackRole.lead.register, viewport: narrow),
+                   "the first open still scrolls to bar 1 and the register")
+  }
+
+  func testRevealedScrollForATickMovesOnlyX() {
+    let geometry = RollGeometry()
+    let narrow = CGSize(width: 300, height: 300)
+    let content = CGSize(width: 912, height: 1792)
+    // Tick 9120 is x 456: 456 - 24 = 432; y 777 is passed through (clamped, and inside 0...1492).
+    XCTAssertEqual(RollViewState.revealedScroll(tick: 9120, from: CGPoint(x: 0, y: 777), geometry: geometry,
+                                                viewport: narrow, contentSize: content),
+                   CGPoint(x: 432, y: 777))
+    XCTAssertEqual(RollViewState.revealedScroll(tick: 9120, from: CGPoint(x: 300, y: 777), geometry: geometry,
+                                                viewport: narrow, contentSize: content),
+                   CGPoint(x: 300, y: 777), "x 456 lies inside 300..<600")
+  }
+
   func testTheFirstOpenOfATrackWithNotesCentresOnItsNotes() {
     var state = RollViewState()
     state.fit(viewport: viewport, timing: timing, role: .lead, notes: RollNoteSpan(pitches: 40...52, firstStart: 3840))

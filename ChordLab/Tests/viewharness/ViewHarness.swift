@@ -611,6 +611,8 @@ struct Scenario {
       h.checkPanel(r, rows: ["status", "actions", "controls", "statusLines", "notes"], absent: ["notice"])
       h.check(r.state.followNotice == nil, "no refusal sentence")
     }),
+    // The editor's fit state (fit chords plan Task 11; fit design F10, F11, F12): no render, one size.
+    .custom(name: "fit-lifecycle", sizes: [ViewHarness.sizes[0]]) { h, _ in h.checkFitLifecycle() },
   ]
 }
 
@@ -629,6 +631,9 @@ final class ShellStub {
   var onLink: ((Message) -> Void)?
   /// Answers the editor's snapshot request inside the send, as the shell does (`OnMessage`, kMsgTagRequestSnapshot).
   var onRequestSnapshot: (() -> Void)?
+  /// Answers an editor command inside the send, as the shell does (`OnMessage`, kMsgTagCommand: the new snapshot
+  /// before the send returns); nil in the modes that need no answer (fit chords plan Task 11).
+  var onCommand: ((Message) -> Void)?
 
   @MainActor func receive(tag: Int, data: Data?) {
     let object = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
@@ -636,6 +641,7 @@ final class ShellStub {
     sent.append(message)
     if tag == kMsgTagLink { onLink?(message) }
     if tag == kMsgTagRequestSnapshot { onRequestSnapshot?() }
+    if tag == kMsgTagCommand { onCommand?(message) }
   }
 
   func clear() { sent = [] }
@@ -1123,6 +1129,204 @@ struct Render {
     }
     for lane in unmarked {
       check(r.frames[LaneTabsView.probeName(lane) + ".mark"] == nil, "\(LaneTabsView.probeName(lane)) has no mark")
+    }
+  }
+}
+
+// MARK: - The editor's fit state (fit chords plan Task 11)
+
+extension Harness {
+  /// What a fit command the stub received was: "open", "step", "clear" (`setFitTarget`), "replaceChord", or nil.
+  static func fitKind(_ message: ShellStub.Message) -> String? {
+    guard message.tag == kMsgTagCommand, let json = message.json, let cmd = json["cmd"] as? String else { return nil }
+    if cmd == "replaceChord" { return cmd }
+    guard cmd == "setFitTarget" else { return nil }
+    if json["trackId"] is NSNull { return "clear" }
+    return json["eventId"] is Int ? "step" : "open"
+  }
+
+  /// How many fit commands of `kind` the stub received.
+  func fitCount(_ shell: ShellStub, _ kind: String) -> Int {
+    shell.sent.filter { Self.fitKind($0) == kind }.count
+  }
+
+  /// The fit fixture as the shell answers `setFitTarget`: with a list on target `eventId` (strip chords 1, 2 and 3
+  /// all hold notes, so the list steps), or with `fit` null for nil (a clear).
+  func fitAnswer(eventId: Int?) -> Data {
+    json("snapshot-fit.json") { object in
+      guard let eventId else {
+        object["fit"] = NSNull()
+        return
+      }
+      var fit = object["fit"] as! [String: Any]
+      fit["targets"] = [1, 2, 3]
+      fit["eventId"] = eventId
+      object["fit"] = fit
+    }
+  }
+
+  /// A state whose stub shell answers `setFitTarget` inline, inside the send, as the plug-in does: an open with the
+  /// list on chord 2, a step with the list on the chord asked for, a clear with `fit` null. Its first snapshot carries
+  /// a list when `firstHasFit` (a window reopened over a target the engine still holds), else none; Lead (track 1) is
+  /// open, set before that snapshot (a lane change closes Fit, which would clear the list itself).
+  func fitState(firstHasFit: Bool = false) -> (ChordLabState, ShellStub) {
+    let shell = ShellStub()
+    let state = ChordLabState(sendCommand: { tag, data in shell.receive(tag: tag, data: data) },
+                              mouseButtonsDown: { false }, clipboardToken: "doc-1", defaults: MemoryDefaults(),
+                              followDismissals: FollowDismissals())
+    shell.onCommand = { [weak state, unowned self] message in
+      guard let state else { return }
+      switch Self.fitKind(message) {
+      case "open": state.applySnapshot(json: fitAnswer(eventId: 2))
+      case "step": state.applySnapshot(json: fitAnswer(eventId: message.json?["eventId"] as? Int))
+      case "clear": state.applySnapshot(json: fitAnswer(eventId: nil))
+      default: break
+      }
+    }
+    state.openLane = .track(1)
+    state.applySnapshot(json: fitAnswer(eventId: firstHasFit ? 2 : nil))
+    return (state, shell)
+  }
+
+  /// Lets the main queue run what was queued on it (the deferred clear of a stale list).
+  func drainMainQueue() {
+    for _ in 0..<5 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+  }
+
+  /// The fit list's life in the editor (fit design F12 and the critique's findings 1, 7 and 8): the list is wanted
+  /// before it is asked for, a list nobody asked for is cleared once on the next main-queue turn unless Fit opened
+  /// in between, a follower closes it, and a row press replaces only on a click on the list it was made on.
+  func checkFitLifecycle() {
+    // 1. Open: the engine's answer arrives inside the send, and must not look stale.
+    do {
+      let (state, shell) = fitState()
+      state.openFit(trackId: 1)
+      check(state.fitWanted && state.snapshot?.fit != nil,
+            "1: after openFit the list is wanted and the snapshot carries it (wanted \(state.fitWanted))")
+      check(fitCount(shell, "open") == 1 && fitCount(shell, "clear") == 0,
+            "1: openFit sent one open and no clear (\(fitCount(shell, "open")) open, \(fitCount(shell, "clear")) clear)")
+      drainMainQueue()
+      check(fitCount(shell, "clear") == 0 && state.fitWanted && state.snapshot?.fit != nil,
+            "1: still no clear and still wanted after the main queue drained (\(fitCount(shell, "clear")) clear)")
+
+      // 2. Close.
+      state.closeFit()
+      check(fitCount(shell, "clear") == 1, "2: closeFit sent exactly one clear (\(fitCount(shell, "clear")))")
+      check(!state.fitWanted && state.snapshot?.fit == nil, "2: after closeFit the list is neither wanted nor carried")
+      drainMainQueue()
+      check(fitCount(shell, "clear") == 1, "2: no further clear after the queue drained (\(fitCount(shell, "clear")))")
+    }
+
+    // 3. A reopened window whose first snapshot carries a list it never asked for.
+    do {
+      let (state, shell) = fitState(firstHasFit: true)
+      check(!state.fitWanted, "3: a list nobody asked for is not wanted")
+      check(fitCount(shell, "clear") == 0, "3: nothing was sent from inside the snapshot handler")
+      drainMainQueue()
+      check(fitCount(shell, "clear") == 1, "3: exactly one clear after the queue drained (\(fitCount(shell, "clear")))")
+      check(!state.fitWanted && state.snapshot?.fit == nil, "3: afterwards nothing is wanted or carried")
+    }
+
+    // 4. The same, but Fit is opened before the queued clear runs: the clear must not undo it.
+    do {
+      let (state, shell) = fitState(firstHasFit: true)
+      state.openFit(trackId: 1)
+      drainMainQueue()
+      check(fitCount(shell, "clear") == 0, "4: a Fit opened before the queue drained sends no clear (\(fitCount(shell, "clear")))")
+      check(state.fitWanted && state.snapshot?.fit != nil, "4: the list stays wanted and carried")
+    }
+
+    // 5. The engine drops the target (its chord removed, an undo): a snapshot without `fit`.
+    do {
+      let (state, shell) = fitState()
+      state.openFit(trackId: 1)
+      shell.clear()
+      state.applySnapshot(json: fitAnswer(eventId: nil))
+      check(!state.fitWanted, "5: a snapshot without fit makes the list unwanted")
+      drainMainQueue()
+      check(shell.sent.filter { $0.tag == kMsgTagCommand }.isEmpty,
+            "5: nothing was sent (\(shell.sent.filter { $0.tag == kMsgTagCommand }.count) commands)")
+    }
+
+    // 6. The editor becomes a follower with the list open.
+    do {
+      let (state, shell) = fitState()
+      state.openFit(trackId: 1)
+      state.applyLinkState(json: Scenario.follower(self, status: "playing"))
+      check(LinkKeys.isFollowing(state.linkState), "6: the link state made this editor a follower")
+      check(!state.fitWanted, "6: entering follower mode makes the list unwanted")
+      drainMainQueue()
+      check(fitCount(shell, "clear") == 1, "6: entering follower mode sent exactly one clear (\(fitCount(shell, "clear")))")
+      check(state.snapshot?.fit == nil, "6: the engine's answer carries no list")
+    }
+
+    // 7. Row presses: only a short click on a row that is not the current chord, on the list it was made on, replaces.
+    do {
+      let (state, shell) = fitState()
+      state.openFit(trackId: 1)
+      shell.clear()
+      guard let fit = state.snapshot?.fit, let row = fit.rows.first(where: { !$0.now }) else {
+        check(false, "7: the open list has a row that is not the current chord")
+        return
+      }
+      func replaces(_ body: () -> Void) -> [[String: Any]] {
+        let before = shell.sent.count
+        body()
+        return shell.sent.dropFirst(before).filter { Self.fitKind($0) == "replaceChord" }.compactMap(\.json)
+      }
+      let click = replaces {
+        state.pressFitRow(row)
+        state.releaseFitRow(PressRelease(reason: .buttonUp, heldSeconds: 0.1))
+      }
+      check(click.count == 1 && click.first?["id"] as? Int == fit.eventId && click.first?["root"] as? Int == row.root
+              && click.first?["type"] as? String == row.type,
+            "7: a short click sends exactly one replaceChord with the target's id and the row's root and type (\(click))")
+      let second = replaces { state.releaseFitRow(PressRelease(reason: .buttonUp, heldSeconds: 0.1)) }
+      check(second.isEmpty, "7: a second release sends no replaceChord (\(second.count))")
+      let dragged = replaces {
+        state.pressFitRow(row)
+        state.releaseFitRow(PressRelease(reason: .dragged, heldSeconds: 0.1))
+      }
+      check(dragged.isEmpty, "7: a release reported as a drag-off sends no replaceChord (\(dragged.count))")
+      let long = replaces {
+        state.pressFitRow(row)
+        state.releaseFitRow(PressRelease(reason: .buttonUp, heldSeconds: 2.0))
+      }
+      check(long.isEmpty, "7: a long hold sends no replaceChord (\(long.count))")
+      var stepped: Int?
+      let moved = replaces {
+        state.pressFitRow(row)
+        state.stepFit(by: 1)
+        stepped = state.snapshot?.fit?.eventId
+        state.releaseFitRow(PressRelease(reason: .buttonUp, heldSeconds: 0.1))
+      }
+      check(stepped == 3 && moved.isEmpty,
+            "7: a release after the list moved to another target (\(stepped.map(String.init) ?? "none")) sends no replaceChord (\(moved.count))")
+      let previews = shell.sent.filter { $0.tag == kMsgTagPreview }.compactMap(\.json)
+      let starts = previews.filter { $0["on"] as? Bool == true }.compactMap { $0["id"] as? Int }
+      let stops = previews.filter { $0["on"] as? Bool == false }.compactMap { $0["id"] as? Int }
+      check(starts.count == 4 && stops.count == starts.count
+              && starts.allSatisfy { id in stops.filter { $0 == id }.count == 1 },
+            "7: each of the four presses started a preview that ended exactly once (starts \(starts), stops \(stops))")
+      check(previews.filter { $0["on"] as? Bool == true }.allSatisfy { $0["track"] == nil },
+            "7: a row's preview sounds on the chords lane (no track)")
+      check(state.heldCellId == nil, "7: nothing is held at the end")
+    }
+
+    // 8. The roll follows the target sideways (fit design F10) and leaves its rows alone.
+    do {
+      let (state, _) = fitState()
+      let viewport = CGSize(width: 300, height: 300)
+      state.setRollViewport(trackId: 1, viewport)
+      state.openFit(trackId: 1)
+      let before = state.rollState(trackId: 1).scroll
+      state.stepFit(by: 1)
+      let after = state.rollState(trackId: 1).scroll
+      // Chord 3 starts at beat 8: x = 8 * pxPerBeat in content coordinates.
+      let x = 8 * state.rollState(trackId: 1).pxPerBeat
+      check(after.x <= x && x < after.x + viewport.width && after.y == before.y,
+            String(format: "8: a step scrolls sideways to chord 3's start (x %.0f in %.0f..<%.0f), rows kept (y %.0f -> %.0f)",
+                   x, after.x, after.x + viewport.width, before.y, after.y))
     }
   }
 }
