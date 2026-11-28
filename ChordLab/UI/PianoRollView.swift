@@ -318,8 +318,9 @@ struct RollToolbar: View, Equatable {
     .probeFrame(compactGenerate ? "roll.toolbar.compact" : "roll.toolbar.wide")
   }
 
-  /// The SF Symbol of the compact Fit button (fit design F10).
-  static let fitSymbol = "wand.and.stars"
+  /// The SF Symbol of the compact Fit button (fit design F10): a puzzle piece, so that it cannot be taken for
+  /// Generate's wand, which stands beside it.
+  static let fitSymbol = "puzzlepiece"
   /// Fit's tooltip while it can open.
   static let fitDefaultHelp = "Chords that fit this track's notes"
 
