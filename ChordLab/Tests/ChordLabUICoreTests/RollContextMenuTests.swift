@@ -22,9 +22,10 @@ final class RollContextMenuTests: XCTestCase {
   }
 
   private func menu(_ snapshot: Snapshot, track: Int, at point: CGPoint, notesOnPasteboard: Bool = false,
-                    grid: RollGrid = .eighth) -> RollContextMenu? {
+                    grid: RollGrid = .eighth, fitAvailable: Bool = false) -> RollContextMenu? {
     RollContextMenu.make(at: point, trackId: track, snapshot: snapshot, timing: RollTiming(snapshot: snapshot),
-                         geometry: geometry, grid: grid, notesOnPasteboard: notesOnPasteboard)
+                         geometry: geometry, grid: grid, notesOnPasteboard: notesOnPasteboard,
+                         fitAvailable: fitAvailable)
   }
 
   private func enabled(_ menu: RollContextMenu?) -> [RollContextMenu.Item] {
@@ -32,7 +33,8 @@ final class RollContextMenuTests: XCTestCase {
   }
 
   func testTheItemsInOrder() {
-    XCTAssertEqual(RollContextMenu.Item.allCases.map(\.title), ["Copy", "Cut", "Paste here", "Duplicate", "Delete"])
+    XCTAssertEqual(RollContextMenu.Item.allCases.map(\.title),
+                   ["Copy", "Cut", "Paste here", "Duplicate", "Delete", "Fit chords…"])
   }
 
   // MARK: - What a right-click selects
@@ -162,6 +164,47 @@ final class RollContextMenuTests: XCTestCase {
     XCTAssertEqual(empty.editState(afterOpening: state), state)
     let selected = try XCTUnwrap(menu(try fixture(), track: 2, at: point(tick: 1200, pitch: 72)))
     XCTAssertEqual(selected.editState(afterOpening: state), state)
+  }
+
+  // MARK: - Fit chords (fit design F1)
+
+  func testFitChordsIsTheLastItem() {
+    XCTAssertEqual(RollContextMenu.Item.allCases.last, .fitChords)
+    XCTAssertEqual(RollContextMenu.Item.fitChords.title, "Fit chords…", "with the ellipsis character")
+  }
+
+  func testFitChordsIsEnabledExactlyWhenFitIsAvailable() throws {
+    let plain = RollContextMenu(trackId: 1, targetIds: [1], select: nil, pasteTick: 0, notesOnPasteboard: true)
+    XCTAssertFalse(plain.fitAvailable, "the initializer's default")
+    XCTAssertFalse(plain.isEnabled(.fitChords))
+    let fit = RollContextMenu(trackId: 1, targetIds: [], select: nil, pasteTick: nil, notesOnPasteboard: false,
+                              fitAvailable: true)
+    XCTAssertTrue(fit.isEnabled(.fitChords))
+    let snapshot = try fixture()
+    let on = try XCTUnwrap(menu(snapshot, track: 2, at: point(tick: 1200, pitch: 72), fitAvailable: true))
+    let off = try XCTUnwrap(menu(snapshot, track: 2, at: point(tick: 1200, pitch: 72), fitAvailable: false))
+    XCTAssertTrue(on.isEnabled(.fitChords))
+    XCTAssertFalse(off.isEnabled(.fitChords))
+    XCTAssertEqual(enabled(on), enabled(off) + [.fitChords], "Fit changes no other item")
+  }
+
+  func testFitChordsSendsNothing() throws {
+    let snapshot = try fixture()
+    let m = try XCTUnwrap(menu(snapshot, track: 2, at: point(tick: 3000, pitch: 60), notesOnPasteboard: true,
+                               fitAvailable: true))
+    let board = NoteBoard()
+    XCTAssertEqual(commands(.fitChords, m, snapshot, board: board), [], "it opens Fit in the editor, no command")
+    XCTAssertNil(NoteClipboard.paste(from: board), "and writes no pasteboard")
+  }
+
+  func testAnEmptySpaceClickWithNoSelectionOnATrackWithNotesEnablesFitAndNothingElse() throws {
+    let snapshot = try fixture()
+    let track = try XCTUnwrap(snapshot.track(id: 1))
+    XCTAssertTrue(FitModel.isAvailable(track: track), "Bass has active notes")
+    let m = try XCTUnwrap(menu(snapshot, track: 1, at: point(tick: 3000, pitch: 60),
+                               fitAvailable: FitModel.isAvailable(track: track)))
+    XCTAssertEqual(m.targetIds, [], "no selection on Bass")
+    XCTAssertEqual(enabled(m), [.fitChords])
   }
 
   // MARK: - One menu per click (Task 20 review)

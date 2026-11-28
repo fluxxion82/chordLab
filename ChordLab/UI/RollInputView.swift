@@ -72,7 +72,7 @@ struct RollInputView: NSViewRepresentable {
 
   /// The `NSMenu` of a roll context menu (plan Task 20): one item per `RollContextMenu.Item` in order, enabled as the
   /// model says (auto-enabling off, so nothing else decides), each calling `choose` with its item. The key
-  /// equivalents shown are the keys that do the same with the notes targeted.
+  /// equivalents shown are the keys that do the same with the notes targeted; Paste here and Fit chords… have none.
   @MainActor static func menu(_ model: RollContextMenu,
                               choose: @escaping @MainActor (RollContextMenu.Item) -> Void) -> NSMenu {
     let menu = NSMenu(title: "Notes")
@@ -86,7 +86,7 @@ struct RollInputView: NSViewRepresentable {
       case .delete:
         entry.keyEquivalent = "\u{8}"
         entry.keyEquivalentModifierMask = []
-      case .pasteHere: break
+      case .pasteHere, .fitChords: break
       }
       menu.addItem(entry)
     }

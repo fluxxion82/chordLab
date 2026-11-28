@@ -1328,5 +1328,15 @@ extension Harness {
             String(format: "8: a step scrolls sideways to chord 3's start (x %.0f in %.0f..<%.0f), rows kept (y %.0f -> %.0f)",
                    x, after.x, after.x + viewport.width, before.y, after.y))
     }
+
+    // 9. The roll's context menu: Fit chords... is enabled on a track with notes and opens Fit as the button does.
+    do {
+      let (state, shell) = fitState()
+      let menu = state.rollContextMenu(trackId: 1, at: CGPoint(x: 10, y: 10))   // empty space in the top row
+      check(menu?.isEnabled(.fitChords) == true, "9: the menu of a track with notes enables Fit chords")
+      if let menu { state.performRollMenu(.fitChords, menu) }
+      check(fitCount(shell, "open") == 1 && state.fitWanted && state.snapshot?.fit != nil,
+            "9: choosing Fit chords sends one open and the list is wanted and carried (\(fitCount(shell, "open")) open)")
+    }
   }
 }

@@ -820,21 +820,29 @@ class ChordLabState: NSObject, ObservableObject {
   /// The roll's context menu for a right-click or ⌃-click at content `point` of track `trackId` (`RollContextMenu`):
   /// targets that track's notes (like the roll's mouse-down), sends the right-clicked note's selection when it was
   /// not selected (clearing the insert marker, as a note press does: `RollContextMenu.editState(afterOpening:)`), and
-  /// returns the model the view turns into an `NSMenu`; nil for a track the snapshot lacks.
+  /// returns the model the view turns into an `NSMenu`; nil for a track the snapshot lacks. Fit chords… is enabled
+  /// when Fit can open on that track, the open one (`FitModel.isAvailable`, fit design F1).
   @MainActor func rollContextMenu(trackId: Int, at point: CGPoint) -> RollContextMenu? {
     guard let snapshot, let timing = rollTiming else { return nil }
     let view = rolls.states[trackId]
     guard let menu = RollContextMenu.make(at: point, trackId: trackId, snapshot: snapshot, timing: timing,
                                           geometry: view.geometry(ticksPerBeat: timing.ticksPerBeat), grid: view.grid,
-                                          notesOnPasteboard: canPasteNotes) else { return nil }
+                                          notesOnPasteboard: canPasteNotes,
+                                          fitAvailable: FitModel.isAvailable(track: snapshot.track(id: trackId)))
+    else { return nil }
     if keyTarget != .notes(trackId: trackId) { keyTarget = .notes(trackId: trackId) }
     editRoll(trackId: trackId) { state, _, _ in state.editState = menu.editState(afterOpening: state.editState) }
     if let select = menu.select { send(command: select.json) }
     return menu
   }
 
-  /// A roll context-menu item chosen: what it sends against the snapshot current now (`RollContextMenu.commands`).
+  /// A roll context-menu item chosen: what it sends against the snapshot current now (`RollContextMenu.commands`);
+  /// Fit chords… opens Fit on the menu's track, exactly as the toolbar's Fit button does (`openFit`, fit design F1).
   @MainActor func performRollMenu(_ item: RollContextMenu.Item, _ menu: RollContextMenu) {
+    if item == .fitChords {
+      openFit(trackId: menu.trackId)
+      return
+    }
     guard let snapshot, let timing = rollTiming else { return }
     action {
       for command in menu.commands(for: item, snapshot: snapshot, timing: timing, pasteboard: pasteboard) {
