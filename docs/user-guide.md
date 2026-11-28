@@ -813,7 +813,7 @@ greyed while the track has no sounding notes (dashed notes do not count), and re
 notes first". The list opens under the button on one chord: the chord the earliest selected note of the track
 starts in; with no note of the track selected, the chord selected in the sequence bar (the anchor, when several
 are), if the track has notes over it; otherwise the first chord that does. Its title names the track, the chord
-and its bar ("Fit chords · Lead · Am in bar 3"), and ◀ ▶ beside it step through every chord the track has notes
+and its bar ("Fit chords · Lead · Am in bar 2"), and ◀ ▶ beside it step through every chord the track has notes
 over, in order, with "2 of 4" saying where you are. The roll scrolls to that chord, and the chord ribbon outlines
 it.
 
