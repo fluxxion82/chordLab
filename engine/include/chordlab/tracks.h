@@ -129,6 +129,22 @@ inline bool operator!=(const NoteSelection& a, const NoteSelection& b) noexcept 
     return !(a == b);
 }
 
+/// The chord a fit list is open on (fit design F8): live state of `DocumentStore`. Unset exactly when `trackId` is
+/// `kNoTrackId`; then `eventId` is -1 (`kNoEventId`, document.h). Here rather than in document.h because json_api.h
+/// holds one by value and only forward-declares the document.
+struct FitTarget {
+    int trackId = kNoTrackId;
+    int eventId = -1;
+};
+
+constexpr bool operator==(const FitTarget& a, const FitTarget& b) noexcept {
+    return a.trackId == b.trackId && a.eventId == b.eventId;
+}
+
+constexpr bool operator!=(const FitTarget& a, const FitTarget& b) noexcept {
+    return !(a == b);
+}
+
 /// The canonical chord boundaries in ticks (D3): size `doc.events.size() + 1` ({0} for an empty progression),
 /// entry i the start of chord i and the last entry the end. The cumulative authored beats, accumulated exactly
 /// as `Document::startBeatOf` does, each rounded once (`lround(beat * 960)`), so adjacent chords share their
