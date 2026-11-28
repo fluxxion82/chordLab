@@ -613,6 +613,10 @@ struct Scenario {
     }),
     // The editor's fit state (fit chords plan Task 11; fit design F10, F11, F12): no render, one size.
     .custom(name: "fit-lifecycle", sizes: [ViewHarness.sizes[0]]) { h, _ in h.checkFitLifecycle() },
+    // The fit popover rendered alone (fit chords plan Task 15; fit design F10): one render per list, no window size.
+    .custom(name: "fit-popover", sizes: [ViewHarness.sizes[0]]) { h, _ in h.checkFitPopover() },
+    // The roll toolbar with Fit at both sizes, default and widest titles, and an open list across a row switch.
+    .custom(name: "roll-toolbar") { h, size in h.checkRollToolbar(size: size) },
   ]
 }
 
@@ -837,6 +841,12 @@ struct Render {
     window.isRestorable = false
     window.appearance = NSAppearance(named: .darkAqua)
     window.contentView = host
+    settle(host, probe: probe)
+    return (host, window)
+  }
+
+  /// Lets layout settle until the reported frames stop changing (at most 60 turns of the run loop).
+  func settle(_ host: NSView, probe: FrameProbe) {
     var last: [String: CGRect] = [:]
     var stable = 0
     for _ in 0..<60 {
@@ -846,7 +856,6 @@ struct Render {
       last = probe.frames
       if stable >= 4 { break }
     }
-    return (host, window)
   }
 
   /// The view's pixels as a PNG; a render with a single colour (the display asleep: run under `caffeinate -d -u`)
@@ -915,17 +924,17 @@ struct Render {
     }
   }
 
-  private func inside(_ inner: CGRect, _ outer: CGRect, tolerance: CGFloat = 0.5) -> Bool {
+  func inside(_ inner: CGRect, _ outer: CGRect, tolerance: CGFloat = 0.5) -> Bool {
     inner.minX >= outer.minX - tolerance && inner.minY >= outer.minY - tolerance
       && inner.maxX <= outer.maxX + tolerance && inner.maxY <= outer.maxY + tolerance
   }
 
-  private func overlap(_ a: CGRect, _ b: CGRect) -> Bool {
+  func overlap(_ a: CGRect, _ b: CGRect) -> Bool {
     let i = a.intersection(b)
     return !i.isNull && i.width > 0.5 && i.height > 0.5
   }
 
-  private func describe(_ r: CGRect?) -> String {
+  func describe(_ r: CGRect?) -> String {
     guard let r else { return "absent" }
     return String(format: "(%.1f, %.1f, %.1f x %.1f)", r.minX, r.minY, r.width, r.height)
   }
@@ -1338,5 +1347,282 @@ extension Harness {
       check(fitCount(shell, "open") == 1 && state.fitWanted && state.snapshot?.fit != nil,
             "9: choosing Fit chords sends one open and the list is wanted and carried (\(fitCount(shell, "open")) open)")
     }
+  }
+}
+
+// MARK: - The fit popover and the roll toolbar (fit chords plan Task 15)
+
+extension Harness {
+  /// The fit popover's render size: wider than its 400-pt content, tall enough for ten rows.
+  static let fitPopoverCanvas = CGSize(width: 460, height: 720)
+
+  /// A row of the fit list as JSON (the fixture's shape).
+  func fitRow(root: Int, type: String, symbol: String, roman: String, function: String, fit: Int, now: Bool = false,
+              fromNotes: Bool = false, reasons: [String], voicing: [Int]) -> [String: Any] {
+    ["root": root, "type": type, "symbol": symbol, "roman": roman, "function": function, "fit": fit, "now": now,
+     "fromNotes": fromNotes, "reasonTexts": reasons, "voicing": voicing]
+  }
+
+  /// The fit fixture with its list changed by `edit`.
+  func fitSnapshot(_ edit: (inout [String: Any]) -> Void) -> Data {
+    json("snapshot-fit.json") { object in
+      var fit = object["fit"] as! [String: Any]
+      edit(&fit)
+      object["fit"] = fit
+    }
+  }
+
+  /// `FitPopoverView` alone (the `checkTransportLayouts` pattern): the view over a window background in a canvas
+  /// larger than it, from a state fed `snapshot`, written to `<mode>-<name>-<w>x<h>.png`. `before` runs on the state
+  /// before the render, `after` once it is written. Returns the frames.
+  func renderFitPopover(_ name: String, snapshot: Data, before: (ChordLabState) -> Void = { _ in },
+                        after: (ChordLabState) -> Void = { _ in }) -> [String: CGRect] {
+    print("  -- \(name)")
+    let defaults = MemoryDefaults()
+    let shell = ShellStub()
+    let state = ChordLabState(sendCommand: { tag, data in shell.receive(tag: tag, data: data) },
+                              mouseButtonsDown: { false }, clipboardToken: "doc-1", defaults: defaults,
+                              followDismissals: FollowDismissals())
+    state.applySnapshot(json: snapshot)
+    before(state)
+    let probe = FrameProbe()
+    let size = Self.fitPopoverCanvas
+    let root = FitPopoverView()
+      .probeFrame("fit.container")
+      .environmentObject(state)
+      .environment(\.frameProbe, probe)
+      .defaultAppStorage(defaults)
+      .frame(width: size.width, height: size.height, alignment: .topLeading)
+      .background(Color(nsColor: .windowBackgroundColor))
+    let (host, window) = render(root, size: size, probe: probe)
+    printFrames(probe.frames)
+    writePNG(host, to: out.appendingPathComponent("\(currentMode)-\(name)-\(Int(size.width))x\(Int(size.height)).png"))
+    check(window.isVisible == false, "\(name): the window was never on screen")
+    let frames = probe.frames   // before the window closes: a view that leaves the layout drops its frame
+    after(state)
+    window.contentView = nil
+    window.close()
+    return frames
+  }
+
+  /// The list's layout: the content exactly `FitPopoverView.width` wide; the header, and the count line when
+  /// `counted`, inside it; `rows` row probes, in order top to bottom, none overlapping, each inside the width; none
+  /// past them and no empty text. Returns the rows' frames.
+  @discardableResult
+  func checkFitList(_ frames: [String: CGRect], name: String, rows: Int, counted: Bool = true) -> [CGRect] {
+    guard let container = frames["fit.container"] else {
+      check(false, "\(name): the popover was laid out")
+      return []
+    }
+    check(abs(container.width - FitPopoverView.width) < 0.5,
+          String(format: "%@: the content is %.0f pt wide (%.1f)", name, FitPopoverView.width, container.width))
+    for part in ["fit.header"] + (counted ? ["fit.count"] : []) {
+      check(frames[part].map { inside($0, container) } == true,
+            "\(name): \(part) \(describe(frames[part])) is present and inside the content")
+    }
+    let rowFrames = (0..<rows).compactMap { frames["fit.row.\($0)"] }
+    check(rowFrames.count == rows, "\(name): one probe per row (\(rowFrames.count) of \(rows))")
+    check(frames["fit.row.\(rows)"] == nil && frames["fit.empty"] == nil, "\(name): no further row and no empty text")
+    let outside = rowFrames.indices.filter { !inside(rowFrames[$0], container) }
+    check(outside.isEmpty, "\(name): every row lies inside the content (outside: \(outside))")
+    let unordered = rowFrames.indices.dropFirst().filter { rowFrames[$0].minY < rowFrames[$0 - 1].maxY - 0.5 }
+    check(unordered.isEmpty, "\(name): the rows run top to bottom in order without overlapping (not: \(unordered))")
+    var overlapping: [String] = []
+    for i in rowFrames.indices {
+      for j in rowFrames.indices where j > i && overlap(rowFrames[i], rowFrames[j]) { overlapping.append("\(i)/\(j)") }
+    }
+    check(overlapping.isEmpty, "\(name): no two rows overlap (\(overlapping))")
+    if let header = frames["fit.header"], let first = rowFrames.first {
+      check(first.minY >= header.maxY, "\(name): the rows start under the header")
+    }
+    return rowFrames
+  }
+
+  /// The fit popover alone (fit design F10): the fixture's list with a row held; ten rows with a pinned "from these
+  /// notes" row first, the current chord last and one row whose reasons are two long sentences; the empty list.
+  func checkFitPopover() {
+    // (a) The fixture's nine rows, Dm7 held (the PNG shows it pressed).
+    let full = renderFitPopover("full", snapshot: data("snapshot-fit.json"), before: { state in
+      if let row = state.snapshot?.fit?.rows[2] { state.pressFitRow(row) }
+      check(state.heldCellId != nil, "full: a row is held for the render")
+    }, after: { state in
+      state.releaseFitRow(PressRelease(reason: .disappeared))
+    })
+    checkFitList(full, name: "full", rows: 9)
+
+    // (b) Ten rows: a pinned chord from the notes first, Am (now) last, Bb's reasons two long sentences.
+    let long = ["G# is outside the scale, and so is the D# that answers it on the next beat of the bar",
+                "F is an avoid note (b6) over this chord, and it falls on the strongest beat of the bar"]
+    let ten = renderFitPopover("ten", snapshot: fitSnapshot { fit in
+      var rows = fit["rows"] as! [[String: Any]]
+      rows[4]["reasonTexts"] = long
+      rows.insert(fitRow(root: 5, type: "maj7", symbol: "Fmaj7", roman: "IVmaj7", function: "PD", fit: 100,
+                         fromNotes: true, reasons: ["all 3 notes are chord tones"], voicing: [65, 69, 72, 76]), at: 0)
+      fit["rows"] = rows
+    })
+    let tenRows = checkFitList(ten, name: "ten", rows: 10)
+    if tenRows.count == 10 {
+      let oneLine = tenRows.map(\.height).min() ?? 0
+      let longRow = tenRows[5].height
+      print(String(format: "  row heights: one line %.1f, the two-sentence row %.1f", oneLine, longRow))
+      // Two lines of the 11-pt reasons are one line plus about 13 pt; a third would add 13 more.
+      check(longRow >= oneLine + 8 && longRow <= oneLine + 18,
+            String(format: "ten: the two-sentence row wraps to two lines and no more (%.1f pt against one line's %.1f)",
+                   longRow, oneLine))
+    }
+
+    // (c) No notes over the target: the empty text, no rows, no count line.
+    let empty = renderFitPopover("empty", snapshot: fitSnapshot { fit in
+      fit["rows"] = [[String: Any]]()
+      fit["noteCount"] = 0
+    })
+    if let container = empty["fit.container"] {
+      check(abs(container.width - FitPopoverView.width) < 0.5, "empty: the content is 400 pt wide")
+      check(empty["fit.header"].map { inside($0, container) } == true, "empty: the header is inside the content")
+      check(empty["fit.empty"].map { inside($0, container) } == true, "empty: the empty text shows inside the content")
+    } else {
+      check(false, "empty: the popover was laid out")
+    }
+    check(!empty.keys.contains { $0.hasPrefix("fit.row.") }, "empty: no row")
+    check(empty["fit.count"] == nil, "empty: no count line")
+  }
+
+  /// The editor fed to `state`, at `size`.
+  func editorRoot(_ state: ChordLabState, defaults: MemoryDefaults, probe: FrameProbe, size: CGSize) -> some View {
+    ContentView()
+      .environmentObject(state)
+      .environment(\.frameProbe, probe)
+      .defaultAppStorage(defaults)
+      .frame(width: size.width, height: size.height)
+  }
+
+  /// Which toolbar row shows: "wide", "compact", or a description of what is wrong.
+  func toolbarRow(_ frames: [String: CGRect]) -> String {
+    switch (frames["roll.toolbar.wide"] != nil, frames["roll.toolbar.compact"] != nil) {
+    case (true, false): return "wide"
+    case (false, true): return "compact"
+    case (true, true): return "both"
+    case (false, false): return "none"
+    }
+  }
+
+  /// The toolbar's layout in one render: Fit inside the toolbar and right of Generate's end, the row's last control
+  /// (the nudges) ending inside the toolbar, the toolbar spanning the roll, and the popover's anchor on the visible
+  /// Fit button.
+  func checkToolbarLayout(_ frames: [String: CGRect], _ name: String) {
+    guard let toolbar = frames["roll.toolbar"], let generate = frames["roll.generate"], let fit = frames["roll.fit"],
+          let nudges = frames["roll.nudges"], let roll = frames["roll"] else {
+      check(false, "\(name): the roll, its toolbar, Generate, Fit and the nudges were laid out")
+      return
+    }
+    print(String(format: "  %@: toolbar x %.1f w %.1f; generate x %.1f-%.1f; fit x %.1f-%.1f; nudges end %.1f; roll x %.1f-%.1f",
+                 name, toolbar.minX, toolbar.width, generate.minX, generate.maxX, fit.minX, fit.maxX, nudges.maxX,
+                 roll.minX, roll.maxX))
+    check(inside(fit, toolbar), "\(name): Fit \(describe(fit)) lies inside the toolbar \(describe(toolbar))")
+    check(fit.minX >= generate.maxX, String(format: "%@: Fit starts right of Generate's end (%.1f >= %.1f)", name,
+                                            fit.minX, generate.maxX))
+    check(abs(toolbar.minX - roll.minX) < 0.5 && abs(toolbar.maxX - roll.maxX) < 0.5,
+          "\(name): the toolbar spans the roll's width")
+    check(nudges.maxX <= toolbar.maxX + 0.5,
+          String(format: "%@: the row's last control ends inside the roll (%.1f <= %.1f)", name, nudges.maxX,
+                 toolbar.maxX))
+    if let anchor = frames["roll.fit.anchor"] {
+      check(abs(anchor.minX - fit.minX) < 1 && abs(anchor.maxX - fit.maxX) < 1 && abs(anchor.midY - fit.midY) < 1,
+            "\(name): the popover hangs from the visible Fit button (anchor \(describe(anchor)))")
+    } else {
+      check(false, "\(name): the popover's anchor was laid out")
+    }
+  }
+
+  /// Which row shows for each case (measured; see the README): at 900 x 800 the text row with any titles, at
+  /// 700 x 632 the compact row with the widest titles and the text row with the default ones.
+  static func expectedToolbarRow(width: CGFloat, widest: Bool) -> String {
+    width >= 900 || !widest ? "wide" : "compact"
+  }
+
+  /// The roll toolbar (fit design F1, F10; the critique's finding 9) with Bass open in `snapshot-tracks.json` at
+  /// `size`, with the default Grid and Snap and with the widest titles the toolbar's comment names (1/16T, Chord +
+  /// tensions); then, once, an open fit list across a switch from the text row to the compact row and back.
+  func checkRollToolbar(size: CGSize) {
+    for widest in [false, true] {
+      let name = widest ? "widest" : "default"
+      print("  -- \(name)")
+      let defaults = MemoryDefaults()
+      let shell = ShellStub()
+      let state = ChordLabState(sendCommand: { tag, data in shell.receive(tag: tag, data: data) },
+                                mouseButtonsDown: { false }, clipboardToken: "doc-1", defaults: defaults,
+                                followDismissals: FollowDismissals())
+      state.applySnapshot(json: data("snapshot-tracks.json"))
+      state.openLane = .track(1)
+      if widest {
+        state.setRollGrid(trackId: 1, .sixteenthTriplet)
+        state.setRollSnap(trackId: 1, .chordAndTensions)
+      }
+      let probe = FrameProbe()
+      let (host, window) = render(editorRoot(state, defaults: defaults, probe: probe, size: size), size: size,
+                                  probe: probe)
+      let frames = probe.frames
+      printFrames(frames.filter { $0.key.hasPrefix("roll") })
+      writePNG(host, to: out.appendingPathComponent("\(currentMode)-\(name)-\(Int(size.width))x\(Int(size.height)).png"))
+      check(window.isVisible == false, "\(name): the window was never on screen")
+      let row = toolbarRow(frames)
+      let expected = Self.expectedToolbarRow(width: size.width, widest: widest)
+      print("  \(name): the \(row) row shows")
+      check(row == expected, "\(name): the \(expected) row shows (\(row))")
+      checkToolbarLayout(frames, name)
+      window.contentView = nil
+      window.close()
+    }
+    if size == ViewHarness.sizes[0] { checkFitAcrossRowSwitch() }
+  }
+
+  /// An open fit list while the toolbar switches rows (the critique's finding 9): the editor with the list open at
+  /// 900 x 800 (the text row), then with the widest titles at 700 x 632 (the compact row), then back. After each, the
+  /// list is still wanted, still carried, and no clear was sent; the presenter's anchor follows the visible button.
+  func checkFitAcrossRowSwitch() {
+    print("  -- fit list across a row switch")
+    let (state, shell) = fitState()
+    state.openFit(trackId: 1)
+    let defaults = MemoryDefaults()
+    let probe = FrameProbe()
+    let wide = ViewHarness.sizes[1]
+    let narrow = ViewHarness.sizes[0]
+    let host = NSHostingView(rootView: editorRoot(state, defaults: defaults, probe: probe, size: wide))
+    host.frame = CGRect(origin: .zero, size: wide)
+    let window = NSWindow(contentRect: CGRect(x: -30000, y: -30000, width: wide.width, height: wide.height),
+                          styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.isRestorable = false
+    window.appearance = NSAppearance(named: .darkAqua)
+    window.contentView = host
+    let steps: [(String, CGSize, Bool, String)] = [("open", wide, false, "wide"), ("narrowed", narrow, true, "compact"),
+                                                   ("widened", wide, false, "wide")]
+    for (name, size, widest, expected) in steps {
+      state.setRollGrid(trackId: 1, widest ? .sixteenthTriplet : RollGrid.default)
+      state.setRollSnap(trackId: 1, widest ? .chordAndTensions : PitchSnap.default)
+      window.setContentSize(size)
+      host.frame = CGRect(origin: .zero, size: size)
+      host.rootView = editorRoot(state, defaults: defaults, probe: probe, size: size)
+      settle(host, probe: probe)
+      drainMainQueue()
+      let frames = probe.frames
+      let row = toolbarRow(frames)
+      print("  \(name) (\(Int(size.width))x\(Int(size.height))): the \(row) row shows; popover content laid out: "
+            + "\(frames["fit.header"] != nil)")
+      check(row == expected, "switch \(name): the \(expected) row shows (\(row))")
+      check(state.fitWanted && state.snapshot?.fit != nil,
+            "switch \(name): the list is still wanted and carried (wanted \(state.fitWanted))")
+      check(fitCount(shell, "clear") == 0, "switch \(name): no clear was sent (\(fitCount(shell, "clear")))")
+      if let anchor = frames["roll.fit.anchor"], let fit = frames["roll.fit"] {
+        check(abs(anchor.minX - fit.minX) < 1 && abs(anchor.maxX - fit.maxX) < 1,
+              "switch \(name): the popover hangs from the visible Fit button")
+      } else {
+        check(false, "switch \(name): Fit and the popover's anchor were laid out")
+      }
+      writePNG(host, to: out.appendingPathComponent("\(currentMode)-fit-\(name)-\(Int(size.width))x\(Int(size.height)).png"))
+    }
+    check(window.isVisible == false, "switch: the window was never on screen")
+    window.contentView = nil
+    window.close()
   }
 }
