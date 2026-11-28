@@ -867,4 +867,20 @@ TEST_CASE("leadHundredths: the next chord after each candidate") {
         }
         CHECK(leadHundredths({}, kG, project, browsed).empty());
     }
+    // Applied scoring is kept: D7 is V7/V when browsing C Ionian (applied) and a palette cell when browsing G Ionian.
+    const Key gIonian = key('G', 0, Mode::Ionian);
+    const Chord d7 = chord(D, "7");
+    std::vector<int> results[2];
+    const Key browsings[2] = {kCIonian, gIonian};
+    for (int b = 0; b < 2; ++b) {
+        const std::vector<Chord> froms = suggestionPool(kCIonian, browsings[b]);
+        results[b] = leadHundredths(froms, d7, kCIonian, browsings[b]);
+        REQUIRE(results[b].size() == froms.size());
+        for (std::size_t i = 0; i < froms.size(); ++i) {
+            CAPTURE(b);
+            CAPTURE(i);
+            CHECK(results[b][i] == suggestionHundredths(&froms[i], {d7}, kCIonian, browsings[b])[0]);
+        }
+    }
+    CHECK(results[0] != results[1]);
 }

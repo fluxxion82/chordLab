@@ -18,6 +18,12 @@ struct FitNote {
     std::int64_t weight;
 };
 
+/// The greatest permitted sum of the weights handed to `fitHundredths`. `fitHundredths` multiplies each weight by a
+/// role value of up to 100 in magnitude and doubles that sum, so `2 * 100 * sum + sum` must not overflow a
+/// `std::int64_t`; this bound (INT64_MAX / 256) keeps it so. Weights made by `fitNotes` stay far below it: a track
+/// holds at most 1024 notes, each weighing at most `kMaxNoteTick` ticks times 3.
+constexpr std::int64_t kMaxFitWeightSum = INT64_MAX / 256;
+
 /// The notes of track `trackId` that count over chord `eventId` (F2), in the track's note order: the active notes
 /// whose sounding interval [start, start + length) overlaps the chord's span [boundary, next boundary) by at least
 /// one tick, a muted track's included. When `selection` is on this track and two or more of its notes (each
@@ -46,7 +52,8 @@ int fitOpening(const Document& doc, int trackId, const NoteSelection& selection,
 
 /// How well `notes` sit over the chord `guide` describes (fit design F4), -100..100: the weighted average of each
 /// note's role value (Root and ChordTone 100, on a Bass track ChordTone 50; Tension 40; Avoid -60; Outside -100),
-/// rounded half away from zero. 0 for no notes. Every pitch must be 0..127 and every weight positive (asserted).
+/// rounded half away from zero. 0 for no notes. Every pitch must be 0..127 and every weight positive, and the sum of
+/// the weights at most `kMaxFitWeightSum` (all asserted).
 int fitHundredths(const std::vector<FitNote>& notes, const Guide& guide, TrackRole role);
 
 /// One row of a fit list (fit design F6).
@@ -58,7 +65,7 @@ struct FitRow {
     int rank;                              ///< fit + context (F5)
     bool now;                              ///< the chord the target has
     bool fromNotes;                        ///< the chord the notes spell, when the pool does not list it
-    std::vector<std::string> reasonTexts;  ///< at most three sentences, ASCII accidentals
+    std::vector<std::string> reasonTexts;  ///< at most three sentences; the note sentences have ASCII accidentals, the context sentence is the suggestion's own text and may hold a non-ASCII arrow ("cadence (V7→I)")
 };
 
 /// A fit list (fit design F6, F9).

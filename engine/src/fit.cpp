@@ -232,6 +232,7 @@ int fitHundredths(const std::vector<FitNote>& notes, const Guide& guide, TrackRo
     for (const FitNote& note : notes) {
         assert(note.pitch >= 0 && note.pitch <= 127);
         assert(note.weight > 0);
+        assert(note.weight <= kMaxFitWeightSum && total <= kMaxFitWeightSum - note.weight);
         sum += note.weight * roleValue(guide.role[static_cast<std::size_t>(note.pitch % 12)], role);
         total += note.weight;
     }

@@ -4603,6 +4603,7 @@ void checkErrorRaw(DocumentStore& store, const std::string& text, const std::str
     CHECK(store.nextNoteId() == reference.nextNoteId());
     CHECK(store.selectedEventIds() == reference.selectedEventIds());
     CHECK(store.noteSelection() == reference.noteSelection());
+    CHECK(store.fitTarget() == reference.fitTarget());
     DocumentStore a = store;
     DocumentStore b = reference;
     CHECK(a.undo() == b.undo());
@@ -6929,7 +6930,9 @@ TEST_CASE("replaceChord: replaces in place") {
 }
 
 TEST_CASE("replaceChord: validation and no-ops") {
-    DocumentStore store = threeChords();
+    DocumentStore store = leadOverChord2();
+    store.setFitTarget(1, 3);  // a live target, so the refusals below prove they leave it alone
+    REQUIRE(store.fitTarget() == FitTarget{1, 3});
     checkError(store, {{"cmd", "replaceChord"}, {"root", 2}, {"type", "min"}}, "missing \"id\"");
     checkError(store, {{"cmd", "replaceChord"}, {"id", 2}, {"type", "min"}}, "missing \"root\"");
     checkError(store, {{"cmd", "replaceChord"}, {"id", 2}, {"root", 2}}, "missing \"type\"");

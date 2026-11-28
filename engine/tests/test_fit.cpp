@@ -400,10 +400,12 @@ TEST_CASE("chordsWithNotes") {
         const DocumentStore store = workedCheck();
         CHECK(chordsWithNotes(store.doc(), 1) == std::vector<int>{2});
     }
-    SUBCASE("a note held over the boundary adds chord 1") {
-        DocumentStore store = workedCheck();
-        addNote(store, 60, 1920, 3840);  // 1920..5760: chords 1 and 2
+    SUBCASE("a note anchored in chord 1 that crosses the boundary counts for chord 2 as well; ending on it, not") {
+        DocumentStore store = cAmG();  // an otherwise empty track; chord 1 spans 0..3840, chord 2 3840..7680
+        const int id = addNote(store, 60, 1920, 3840);  // 1920..5760: anchored in chord 1, sounding into chord 2
         CHECK(chordsWithNotes(store.doc(), 1) == std::vector<int>{1, 2});
+        REQUIRE(store.updateNotes(1, {NoteEdit{id, std::nullopt, std::nullopt, 1920, std::nullopt}}));  // 1920..3840
+        CHECK(chordsWithNotes(store.doc(), 1) == std::vector<int>{1});
     }
     SUBCASE("an empty track gives nothing") {
         const DocumentStore store = cAmG();
@@ -515,6 +517,14 @@ TEST_CASE("fitHundredths: on a Bass track the root counts double a chord tone") 
     // F: D Tension 40, A chord tone (Bass 50, Lead 100): Bass (40 + 50) / 2 = 45, Lead (40 + 100) / 2 = 70.
     CHECK(fitHundredths(notes, f, TrackRole::Bass) == 45);
     CHECK(fitHundredths(notes, f, TrackRole::Lead) == 70);
+}
+
+TEST_CASE("fitHundredths: the greatest permitted total of weights") {
+    const Guide c = harmonicGuide(chord(C, "maj"), kCIonian);
+    // One note of weight kMaxFitWeightSum: its role value is the whole average, whatever the weight's size.
+    // Root C (60): 100 * W / W = 100. Outside C# (61): -100 * W / W = -100.
+    CHECK(fitHundredths({{60, kMaxFitWeightSum}}, c, TrackRole::Lead) == 100);
+    CHECK(fitHundredths({{61, kMaxFitWeightSum}}, c, TrackRole::Lead) == -100);
 }
 
 TEST_CASE("fitHundredths: halves round away from zero") {
@@ -722,7 +732,17 @@ TEST_CASE("fitChords: the first, the last and an only chord") {
         const Chord am = chord(A, "min");
         const std::vector<int> follow = suggestionHundredths(&am, candidates, kCIonian, kCIonian);
         for (std::size_t i = 0; i < all.size(); ++i) CHECK(all[i].follow == follow[i]);
-        checkAgainstPlacements(store, 3);
+        const FitList list = checkAgainstPlacements(store, 3);
+        std::vector<std::string> labels;
+        for (const FitRow& row : list.rows) labels.push_back(row.label);
+        // The notes (F4, A4, C5 over chord 3, G) are all chord tones of F, so F and its F maj7 fit 100 each. Last chord:
+        // lead is 0 for everyone, so raw = follow - best follow. F follows Am best (230), so F: raw 0, context 0, rank
+        // 100 + 0 = 100. F maj7: follow 165, raw 165 - 230 = -65, context -65 x 20 / 100 = -13, rank 100 - 13 = 87. That
+        // puts F first and F maj7 second (Dm7 and Dm9 share fit 100 and rank 80; Dm7's raw -105 beats Dm9's -130).
+        // The current chord G (fit 15, rank 3) is not among the pool's first nine, so it is appended last.
+        const std::vector<std::string> expected{"F",  "F\xCE\x94" "7", "Dm7", "Dm9", "Bb",
+                                                "D#dim7", "G9", "Bm7b5", "G"};
+        CHECK(labels == expected);
     }
     SUBCASE("an only chord: both") {
         DocumentStore store = cMajorStore();

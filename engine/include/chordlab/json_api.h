@@ -337,7 +337,8 @@ struct SnapshotExtras {
 ///   empty when no note counts): `root` and `type` as everywhere, `symbol` the row's label (as the Next strip labels
 ///   it), `roman`, `function` `functionShortName(functionOf(chord, projectKey))`, `fit` -100..100, `now` (the
 ///   target's chord), `fromNotes` (the chord the notes spell, when the pool lacks it), `reasonTexts` (at most three
-///   ASCII sentences) and `voicing` the default `closeVoicing`, as the palette cells write those two. A row's rank is
+///   sentences: the note sentences have ASCII accidentals, the context sentence is the suggestion's own text and may
+///   hold a non-ASCII arrow, "cadence (V7→I)") and `voicing` the default `closeVoicing`, as the palette cells write those two. A row's rank is
 ///   not published.
 /// Allocates (compiles, ranks): the UI/message thread only.
 std::string snapshotJson(const Document& doc, const Palette& palette, int selectedEventId = -1,
@@ -599,7 +600,7 @@ bool applyCommandJson(DocumentStore& store, std::string_view json, std::string& 
 /// `nextId` is the store's id counter (`DocumentStore::nextId`), so that a reloaded document keeps
 /// handing out ids no saved event ever had, and `nextSectionId` the section counter likewise.
 /// `editorWidth` / `editorHeight` are the editor window size to remember; they are stored verbatim. The
-/// selection (`DocumentStore::selectedEventId`) is live state and is not written.
+/// selection (`DocumentStore::selectedEventId`) and the fit target are live state and are not written.
 /// `autoVoiceLead`, the events' `inversion`, `octave` and `manualVoicing`, `sections` and
 /// `nextSectionId` were added under schema 1 (Phase 2), `relationMode` (`relationModeName` of
 /// `Document::relationMode`, live state that is nonetheless saved with the set, R5) later, and
@@ -608,7 +609,7 @@ bool applyCommandJson(DocumentStore& store, std::string_view json, std::string& 
 /// missing, so states cross both ways. `tracks`, `chordsMuted`, `chordsSolo`, `nextTrackId` and `nextNoteId` (tracks
 /// design D7) came after all of them: the tracks in order with their live `mute` and `solo`, each note as stored
 /// (`anchor` its chord's id, `offset` and `length` in ticks, no derived start), and the two counters
-/// (`DocumentStore::nextTrackId` / `nextNoteId`) so ids stay unused after a reload; the note selection and the revision
+/// (`DocumentStore::nextTrackId` / `nextNoteId`) so ids stay unused after a reload; the note selection, the revision and the fit target
 /// are live and not written. A build from before tracks ignores these keys and drops the tracks on its next save.
 /// Size: the largest state the store can hold (`kMaxChords` chords, a section on each, every section and track name at
 /// its byte bound of control characters, which escape to six bytes each, `kMaxTracks` tracks of `kMaxNotesPerTrack`
@@ -647,7 +648,7 @@ std::string stateJson(const DocumentStore& store, int editorWidth = kDefaultEdit
 /// `nextSectionId` below 1 or not above every section id; a malformed track or note, or tracks that fail
 /// `validateTracks`, below) it returns false with a description in `error` and the store, its history, its selection and the
 /// out-params are untouched. Otherwise it replaces the store's document and its four id counters
-/// (`DocumentStore::replace`, which clears the undo/redo history and both selections and moves the revision), writes the editor
+/// (`DocumentStore::replace`, which clears the undo/redo history, both selections and the fit target, and moves the revision), writes the editor
 /// size into the out-params that are non-null, and returns true with `error` cleared.
 /// Lengths, velocities, inversions, octaves and section colours are clamped to the store's ranges
 /// rather than rejected (a mistyped value is still rejected). Optional, with their defaults: `editor`
