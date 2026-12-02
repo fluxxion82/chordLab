@@ -237,12 +237,12 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey);
 ///   `above(B, colour)` with the colour note of `colourTone(chord, doc.projectKey)`, always, whatever
 ///   `options.sevenths` says; `B + 12`. A hit with bar-restart index `k` plays entry `k % 4`. (C/G: 31 31 35 43, the
 ///   fifth in the bass repeating it; Cmaj7/B: 35 43 35 47.)
-/// - `Riff` (G5): take `v = variation mod 64` (mathematical), rhythm `riffRhythm(v % 8)`, shape `riffShape(v / 8)`.
-///   The candidate starts are `s` plus every bar's `motifSlotTick` of the rhythm's slots strictly inside the span
-///   (bars from `(s / bar) * bar`), sorted and deduplicated, as Motif's; the hits are `finalizeHits` of them, gated,
-///   with no gap cap (a note lasts nine tenths of its gap to the next hit, however long) and a lone short hit kept, as
-///   every bass pattern's. The riff tones, in this order, a duplicate of an earlier one dropped: `B`;
-///   `above(B, root + fifth)` when the type has a `structuralFifth`; `B + 12`; `above(B, colour)` with
+/// - `Riff` (G5): take `v = variation mod 64` (mathematical), rhythm `riffRhythm(v % 8)`, shape `riffShape(v / 8)`. The
+///   candidate starts are `s` plus every bar's `motifSlotTick` of the rhythm's slots strictly inside the span (bars
+///   from `(s / bar) * bar`), sorted and deduplicated, as Motif's; the hits are `finalizeHits` of them, gated, with no
+///   gap cap (a note lasts nine tenths of its gap to the next kept hit, or to `e` for the last one, however long) and a
+///   lone short hit kept, as every bass pattern's. The riff tones, in this order, a duplicate of an earlier one
+///   dropped: `B`; `above(B, root + fifth)` when the type has a `structuralFifth`; `B + 12`; `above(B, colour)` with
 ///   `colourTone(chord, doc.projectKey)` when the type has a seventh or sixth of its own or `options.sevenths` is on. A
 ///   hit with bar-restart index `k` plays the tone at `motifReflectIndex(n, 0, shape[k % 4])`, `n` the number of riff
 ///   tones, so every bar starts on `B`. (C, take 0: 36 36 48 36 on the pulses; C/G: tones 31 43, the fifth being the

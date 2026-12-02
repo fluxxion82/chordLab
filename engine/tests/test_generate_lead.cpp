@@ -850,7 +850,7 @@ TEST_CASE("Arpeggio broken: the figure is counted from the chord's first hit and
     // C held for six beats of 3/4, two bars of 2880: subdivision 480, twelve hits at 0, 480, ..., 5280, each gated
     // 480 * 9 / 10 = 432. W = 72 76 79 (every class of C has a member in [72, 83]), n = 3, order {0, 2, 1, 2}: hit k
     // plays W[order[k % 4]], 72 79 76 79 repeated three times. Hit 6 is at 2880, the second bar's start: k % 4 = 2, so
-    // 76; a figure restarted at the bar line would play 72 there (and hit 7, at 3360, 76 instead of 79).
+    // 76; a figure restarted at the bar line would play 72 there (and at hit 8, tick 3840, 76 instead of 72).
     // Velocities: 100 at each bar's start (0, 2880), 90 on the other pulses (960, 1920, 3840, 4800), 80 between.
     const Document doc = docOf({ev(1, kC, 6.0)}, {3, 4});
     const Ints v34{100, 80, 90, 80, 90, 80};
@@ -1054,7 +1054,8 @@ TEST_CASE("Pentatonic riff: the key's pentatonic, read from the key's own scale"
 
 TEST_CASE("Pentatonic riff: the raised seventh is in the pentatonic of A harmonic and melodic minor") {
     // Take 8: rhythm 0 = {0, 2, 4, 6}, contour 1 = {0, -1, -2, -1}. Over a lone Am (A C E) in either key the pentatonic
-    // is A C D E G# (the third is minor, so degrees 0, 2, 3, 4, 6 of A B C D E F G#, with the raised seventh G# = 8).
+    // is A C D E G# (the third is minor, so degrees 0, 2, 3, 4, 6 of A B C D E F G# and of A B C D E F# G#: the two
+    // scales differ only at the sixth degree, which the pentatonic leaves out; the raised seventh is G# = 8).
     // None of the five is Avoid over Am (G# lies below A, not a semitone above a chord note), so P over 60..84 is
     // 60 62 64 68 69 72 74 76 80 81 84 (C D E G# A, then the next octave). Chord notes A, C, E; the one nearest 72 is
     // 72 itself (index 5). Offsets 0, -1, -2, -1 give indices 5, 4, 3, 4: 72 69 68 69, G# (68) among them.
