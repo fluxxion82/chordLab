@@ -5442,13 +5442,17 @@ TEST_CASE("generateBass and generateLead: \"sevenths\" is a boolean, accepted wi
             CHECK(notesOfTrack(with) == notesOfTrack(plain));
         }
     }
-    // Both fields together on a lead command, with a take pattern that does not read sevenths (G8).
+    // Both fields together on a lead command, with a take pattern that does not read sevenths (G8): the take is
+    // still read (take 9 is not take 0) and the switch still changes nothing.
     DocumentStore plain = chordsAndNotes();
     REQUIRE(changes(plain, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "pentatonicRiff"}, {"variation", 9}}));
+    DocumentStore takeZero = chordsAndNotes();
+    REQUIRE(changes(takeZero, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "pentatonicRiff"}}));
     DocumentStore with = chordsAndNotes();
     CHECK(changes(with, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "pentatonicRiff"}, {"variation", 9},
                          {"sevenths", true}}));
     CHECK(notesOfTrack(with) == notesOfTrack(plain));
+    CHECK_FALSE(notesOfTrack(with) == notesOfTrack(takeZero));
 }
 
 TEST_CASE("updateNotes: absolute values, a moved start re-anchors, an absent field keeps the note's, no-ops accepted") {

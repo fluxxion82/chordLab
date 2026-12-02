@@ -383,10 +383,11 @@ int motifReflectIndex(int n, int base, int offset) noexcept;
 /// first chord).
 ///
 /// **Two rules replace D22's text** (decided 2026-11-16, after a probe on ordinary loops showed D22's Motif ratcheting
-/// to an edge of the register and its Follow feel following fifths low): every Motif fragment's base is the chord tone
-/// nearest `kLeadSeed`, not nearest the previous note; Follow feel plays the voicing's top note `kFollowFeelOctave` up,
-/// not its pitch class nearest the previous note (a review then showed that a 72..83 placement doubled the top note in
-/// unison, which playback merges into the chord's note, so the line could not be heard).
+/// to an edge of the register and its Follow feel following fifths low): every Motif fragment's base is the member of
+/// its tone list (T, or T' with `options.sevenths` on) nearest `kLeadSeed`, not nearest the previous note; Follow feel
+/// plays the voicing's top note `kFollowFeelOctave` up, not its pitch class nearest the previous note (a review then
+/// showed that a 72..83 placement doubled the top note in unison, which playback merges into the chord's note, so the
+/// line could not be heard).
 ///
 /// **Pitches.** Every pitch of every pattern but Follow feel lies in `kLeadLowest`..`kLeadHighest`; Follow feel's may
 /// leave it (its fallback, Held tone, does not). For each chord, from `harmonicGuide(chord,
@@ -404,11 +405,10 @@ int motifReflectIndex(int n, int base, int offset) noexcept;
 /// - `GuideTones`: `guideToneClasses` A and B and `guideToneSplit` t; with `options.sevenths` on and a chord whose type
 ///   has no seventh or sixth of its own, B is the colour note's class (`colourTone(chord, doc.projectKey)`, G9) when
 ///   it differs from A (C: E and B, not E and G); every other case keeps `guideToneClasses`' B (C6: E and G). With a
-///   split, of every ordered pair (a, b) in
-///   the register with one pitch of each class, in either order (pairs more than 7 semitones apart discarded when any
-///   pair is within 7), the least by (|a - previous|, |b - a|, -a, -b): (s, t - s, a, 100) and (t, e - t, b,
-///   accent(t)). Without a split, one full-span note at velocity 100 nearest the previous pitch among the pitches of
-///   classes A and B; without a B, of class A.
+///   split, of every ordered pair (a, b) in the register with one pitch of each class, in either order (pairs more
+///   than 7 semitones apart discarded when any pair is within 7), the least by (|a - previous|, |b - a|, -a, -b):
+///   (s, t - s, a, 100) and (t, e - t, b, accent(t)). Without a split, one full-span note at velocity 100 nearest the
+///   previous pitch among the pitches of classes A and B; without a B, of class A.
 /// - `Arpeggio`: `leadGridHits` on the subdivision. The first pitch is nearest(T', previous); the direction starts up
 ///   at every chord; each later hit takes the nearest member of T' strictly beyond the last pitch that way, reversing
 ///   (and keeping the new direction) at an edge, repeating the pitch when neither way has one.
@@ -460,9 +460,8 @@ int motifReflectIndex(int n, int base, int offset) noexcept;
 ///   this pattern leaves the key. `options.sevenths` never changes this pattern.
 /// `options.variation` is read by Motif and Pentatonic riff only and must be non-negative (the store refuses anything
 /// else; a negative value is reduced mathematically here); `options.sevenths` is read by the four arpeggios and Motif,
-/// through T', and by Guide tones. The result is
-/// baked: a later harmony, key, meter, feel, Loop or role change does not regenerate it. The document must satisfy the
-/// store's invariants (as for `compile`).
+/// through T', and by Guide tones. The result is baked: a later harmony, key, meter, feel, Loop or role change does not
+/// regenerate it. The document must satisfy the store's invariants (as for `compile`).
 std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern,
                                         const std::vector<int>& scopeEventIds, GenerateOptions options = {});
 

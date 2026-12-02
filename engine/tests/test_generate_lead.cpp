@@ -1076,6 +1076,7 @@ TEST_CASE("Pentatonic riff: 64 takes over C -> G -> Am -> F") {
                     CHECK(guide.role[static_cast<std::size_t>(p.pitch % 12)] != GuideRole::Avoid);
                 }
             }
+            REQUIRE_FALSE(from(pins, 3840 * c).empty());
             CHECK(from(pins, 3840 * c).front().start == 3840 * c);
         }
         for (const Pins& other : takes) {
