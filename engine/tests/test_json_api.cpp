@@ -5206,7 +5206,8 @@ TEST_CASE("generateLead: replaces the scope's notes in one undo step, every chor
     CHECK(changes(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "arpeggio"}, {"scope", json::array()}}));
     CHECK(notesOfTrack(store).size() == 24);
     // Every pattern name is accepted, with variation 0 spelled out or not; a baseRevision is not read.
-    for (const char* pattern : {"heldTone", "guideTones", "arpeggio", "stepwise", "motif", "followFeel"}) {
+    for (const char* pattern : {"heldTone", "guideTones", "arpeggio", "stepwise", "motif", "followFeel", "colourTone",
+                                "arpeggioDown", "arpeggioUpDown", "arpeggioBroken"}) {
         CAPTURE(pattern);
         CHECK(changes(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", pattern}, {"scope", {2}},
                               {"baseRevision", 1}}));
@@ -5237,7 +5238,8 @@ TEST_CASE("generateLead: Motif's variation, reduced modulo 64") {
     CHECK(changes(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "motif"}, {"variation", 0}}));
     CHECK_FALSE(pitchesAndOffsets(store) == nine);
     // Non-zero for another pattern: the store's refusal.
-    for (const char* pattern : {"heldTone", "guideTones", "arpeggio", "stepwise", "followFeel"}) {
+    for (const char* pattern : {"heldTone", "guideTones", "arpeggio", "stepwise", "followFeel", "colourTone",
+                                "arpeggioDown", "arpeggioUpDown", "arpeggioBroken"}) {
         CAPTURE(pattern);
         for (const json& v : {json(1), json(64), json(2147483647)}) {
             checkRefusedWith(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", pattern}, {"variation", v}},
@@ -5314,7 +5316,8 @@ TEST_CASE("generateLead: refusals by the store name the command and its reason")
 TEST_CASE("generateLead: every field's type and range error names the field") {
     DocumentStore store = chordsAndNotes();
     const std::string patterns =
-        "must be \"heldTone\", \"guideTones\", \"arpeggio\", \"stepwise\", \"motif\" or \"followFeel\"";
+        "must be \"heldTone\", \"guideTones\", \"arpeggio\", \"stepwise\", \"motif\", \"followFeel\", \"colourTone\", "
+        "\"arpeggioDown\", \"arpeggioUpDown\" or \"arpeggioBroken\"";
     const std::string variationRange = "\"variation\" must be an integer in 0..2147483647";
     checkError(store, {{"cmd", "generateLead"}, {"pattern", "motif"}}, "missing \"trackId\"");
     for (const json& v : {json("1"), json(1.5), json(nullptr), json(true), json(2147483648ll), json(-2147483649ll)}) {

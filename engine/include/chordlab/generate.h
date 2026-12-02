@@ -261,13 +261,27 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
 /// third and seventh (or their stand-ins), one per half of the chord (`GuideTones`); the chord tones up and down on the
 /// subdivisions (`Arpeggio`); a line stepping through the chord scale between chord tones on the pulses
 /// (`Stepwise`); a short rhythmic and melodic figure restated around C5 in every bar, one of 64 takes (`Motif`, the
-/// default); the voicing's top note an octave up wherever the document's feel plays its pitch class (`FollowFeel`).
+/// default); the voicing's top note an octave up wherever the document's feel plays its pitch class (`FollowFeel`);
+/// the chord's colour note held over it (`ColourTone`, generators design G6); the chord tones starting down
+/// (`ArpeggioDown`), up an octave and back (`ArpeggioUpDown`) or in a broken figure (`ArpeggioBroken`, all G7).
 /// `generateLead` says exactly what each writes. A separate enum from `BassPattern` on purpose: the two families are
-/// offered and validated apart.
-enum class LeadPattern { HeldTone, GuideTones, Arpeggio, Stepwise, Motif, FollowFeel };
+/// offered and validated apart. New enumerators go last: the names are the wire format, the integers only index the
+/// name table. (`LeadPattern::ColourTone` is a pattern; the struct `ColourTone` is the note `colourTone` names.)
+enum class LeadPattern {
+    HeldTone,
+    GuideTones,
+    Arpeggio,
+    Stepwise,
+    Motif,
+    FollowFeel,
+    ColourTone,
+    ArpeggioDown,
+    ArpeggioUpDown,
+    ArpeggioBroken
+};
 
 /// How many lead patterns there are: the enum's values are 0..kLeadPatternCount - 1.
-constexpr int kLeadPatternCount = 6;
+constexpr int kLeadPatternCount = 10;
 
 /// How many takes Motif has (D22): a variation is reduced modulo this, 8 rhythms times 8 contours.
 constexpr int kMotifVariationCount = 64;
@@ -275,8 +289,9 @@ constexpr int kMotifVariationCount = 64;
 /// Whether `pattern` has takes (reads `GenerateOptions::variation`).
 constexpr bool hasTakes(LeadPattern pattern) noexcept { return pattern == LeadPattern::Motif; }
 
-/// The wire and menu name of a lead pattern: "heldTone", "guideTones", "arpeggio", "stepwise", "motif" or
-/// "followFeel". The one table of lead pattern names: the `generateLead` command and its messages use it.
+/// The wire and menu name of a lead pattern: "heldTone", "guideTones", "arpeggio", "stepwise", "motif", "followFeel",
+/// "colourTone", "arpeggioDown", "arpeggioUpDown" or "arpeggioBroken". The one table of lead pattern names: the
+/// `generateLead` command and its messages use it.
 const char* leadPatternName(LeadPattern pattern) noexcept;
 
 /// The lead pattern named `name` exactly as `leadPatternName` spells it, or empty (case matters, no trimming).
@@ -357,9 +372,9 @@ int motifReflectIndex(int n, int base, int offset) noexcept;
 /// **Continuity.** One line is generated over the whole progression and then filtered by ownership: out-of-scope
 /// chords advance the previous pitch and Stepwise's direction exactly as if their notes were kept, so a
 /// non-contiguous scope never restarts the line. The previous pitch starts at `kLeadSeed` (72) and becomes each
-/// emitted note's pitch; a silent chord leaves it. Held tone, Guide tones, Arpeggio and Stepwise read it; Motif and
-/// Follow feel do not (their notes for a chord never depend on earlier chords), except that Follow feel's over-budget
-/// fallback, Held tone, does. Loop changes nothing (no approach to the first chord).
+/// emitted note's pitch; a silent chord leaves it. Held tone, Guide tones, the four arpeggios, Stepwise and Colour
+/// tone read it; Motif and Follow feel do not (their notes for a chord never depend on earlier chords), except that
+/// Follow feel's over-budget fallback, Held tone, does. Loop changes nothing (no approach to the first chord).
 ///
 /// **Two rules replace D22's text** (decided 2026-11-16, after a probe on ordinary loops showed D22's Motif ratcheting
 /// to an edge of the register and its Follow feel following fifths low): every Motif fragment's base is the chord tone
@@ -367,11 +382,14 @@ int motifReflectIndex(int n, int base, int offset) noexcept;
 /// not its pitch class nearest the previous note (a review then showed that a 72..83 placement doubled the top note in
 /// unison, which playback merges into the chord's note, so the line could not be heard).
 ///
-/// **Pitches.** Every pitch of the first five patterns lies in `kLeadLowest`..`kLeadHighest`; Follow feel's may leave
-/// it (its fallback, Held tone, does not). For each chord, from `harmonicGuide(chord,
+/// **Pitches.** Every pitch of every pattern but Follow feel lies in `kLeadLowest`..`kLeadHighest`; Follow feel's may
+/// leave it (its fallback, Held tone, does not). For each chord, from `harmonicGuide(chord,
 /// doc.projectKey)`: `T`, the pitches whose role is Root or ChordTone; `S`, the pitches whose class is in the chord
-/// scale (`scaleMask`) and whose role is not Outside. `nearest` is `nearestPitch`. Only Follow feel reads
-/// `voicings(doc)`, so inversion, octave and auto voice-leading change no other pattern.
+/// scale (`scaleMask`) and whose role is not Outside. `T'` (generators design G7, G9): `T` plus, when
+/// `options.sevenths` is on and the chord's type has no seventh or sixth of its own (`colourTone(chord,
+/// doc.projectKey).own` false), the register's pitches of the colour note's class; ascending, distinct; with the
+/// switch off it is `T`. `nearest` is `nearestPitch`. Only Follow feel reads `voicings(doc)`, so inversion, octave and
+/// auto voice-leading change no other pattern.
 ///
 /// **Timing.** A chord spans its canonical boundaries [s, e) (`chordBoundaryTicks`); no note passes `e`. Grid hits
 /// are `finalizeHits` (nine-tenths gate, the short-hit pruning, `gridAccent` velocities) with the lead's terminal
@@ -382,8 +400,8 @@ int motifReflectIndex(int n, int base, int offset) noexcept;
 ///   pair is within 7), the least by (|a - previous|, |b - a|, -a, -b): (s, t - s, a, 100) and (t, e - t, b,
 ///   accent(t)). Without a split, one full-span note at velocity 100 nearest the previous pitch among the pitches of
 ///   classes A and B; without a B, of class A.
-/// - `Arpeggio`: `leadGridHits` on the subdivision. The first pitch is nearest(T, previous); the direction starts up at
-///   every chord; each later hit takes the nearest member of T strictly beyond the last pitch that way, reversing
+/// - `Arpeggio`: `leadGridHits` on the subdivision. The first pitch is nearest(T', previous); the direction starts up
+///   at every chord; each later hit takes the nearest member of T' strictly beyond the last pitch that way, reversing
 ///   (and keeping the new direction) at an edge, repeating the pitch when neither way has one.
 /// - `Stepwise`: the same hits. The structural hits (the first, and every other one on an absolute pulse) take
 ///   nearest(T, previous), then Arpeggio's step with one direction for the whole progression (starting up, never
@@ -404,10 +422,24 @@ int motifReflectIndex(int n, int base, int offset) noexcept;
 ///   `kMinBassHitTicks`, at the raw start, end and velocity, at the voicing's top note + `kFollowFeelOctave`
 ///   (replacing D22's nearest-previous placement; at most 124 with the dictionary's voicings); one note per hit, strum
 ///   and humanise ignored; no qualifying hit means silence.
+/// - `ColourTone` (generators design G6): `leadSpanHit`, the pitch nearest(the register's pitches of the class of
+///   `colourTone(chord, doc.projectKey)`, previous), velocity 100: the colour note always, whatever `options.sevenths`
+///   says. (C -> G from 72: 71 then 77, F's 65 and 77 tying at 6 from 71 and the tie going up.)
+/// - `ArpeggioDown` (G7): `Arpeggio` with the direction starting down at every chord.
+/// - `ArpeggioUpDown` (G7): `leadGridHits` on the subdivision; `p0` = nearest(T', previous). When `p0 + 12` is at most
+///   `kLeadHighest` the window `W` is the members of T' in [p0, p0 + 12] and the direction starts up; otherwise `W` is
+///   the members in [p0 - 12, p0] and it starts down. The first hit plays `p0`, each later hit Arpeggio's step through
+///   `W` (turning at its ends).
+/// - `ArpeggioBroken` (G7): the same hits and `p0`; `m` is the number of distinct pitch classes of T'; `up` the members
+///   of T' in [p0, p0 + 11], ascending. When `up` holds `m` pitches (every chord note fits above the start inside the
+///   register) `W` is `up`; otherwise `W` is the members in [p0 - 11, p0], descending, which is then complete. With
+///   `n = |W|`, hit `k` of the chord (counted from each chord's first hit, not restarted at bar lines) plays
+///   `W[order[k % 4]]`, `order = {0, min(2, n - 1), min(1, n - 1), n - 1}`: 1-5-3-5 on a triad, 1-5-3-7 on a seventh
+///   chord. (Db in C major from 72: 73 80 77 80, the three notes fitting below 84 though an octave above 73 does not.)
 /// `options.variation` is read by Motif only and must be non-negative (the store refuses anything else; a negative
-/// value is reduced mathematically here); `options.sevenths` is read by no pattern yet. The result is baked: a later
-/// harmony, key, meter, feel, Loop or role change does not regenerate it. The document must satisfy the store's
-/// invariants (as for `compile`).
+/// value is reduced mathematically here); `options.sevenths` is read by the four arpeggios, through T'. The result is
+/// baked: a later harmony, key, meter, feel, Loop or role change does not regenerate it. The document must satisfy the
+/// store's invariants (as for `compile`).
 std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern,
                                         const std::vector<int>& scopeEventIds, GenerateOptions options = {});
 

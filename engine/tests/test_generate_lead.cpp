@@ -15,6 +15,7 @@
 #include <optional>
 #include <ostream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace chordlab;
@@ -177,15 +178,52 @@ Document sixTwoFiveOne() {
                   ev(4, chordOf(0, "maj7"), 4.0)});
 }
 
-const LeadPattern kAllLead[] = {LeadPattern::HeldTone, LeadPattern::GuideTones, LeadPattern::Arpeggio,
-                                LeadPattern::Stepwise, LeadPattern::Motif,      LeadPattern::FollowFeel};
+const LeadPattern kAllLead[] = {LeadPattern::HeldTone,     LeadPattern::GuideTones,     LeadPattern::Arpeggio,
+                                LeadPattern::Stepwise,     LeadPattern::Motif,          LeadPattern::FollowFeel,
+                                LeadPattern::ColourTone,   LeadPattern::ArpeggioDown,   LeadPattern::ArpeggioUpDown,
+                                LeadPattern::ArpeggioBroken};
+
+/// The four arpeggio patterns (generators design G7), the ones that read `T'`.
+const LeadPattern kArpeggios[] = {LeadPattern::Arpeggio, LeadPattern::ArpeggioDown, LeadPattern::ArpeggioUpDown,
+                                  LeadPattern::ArpeggioBroken};
+
+/// Pins on an even grid from tick 0: hit k starts at `step * k`, lasts `length` and has `velocities[k]`.
+Pins gridPins(const Ints& pitches, int step, int length, const Ints& velocities) {
+    REQUIRE(pitches.size() == velocities.size());
+    Pins pins;
+    for (std::size_t k = 0; k < pitches.size(); ++k) {
+        pins.push_back(Pin{step * static_cast<int>(k), length, pitches[k], velocities[k]});
+    }
+    return pins;
+}
+
+/// Pins on the 4/4 subdivision from tick 0, as "C -> G: Arpeggio" pins them: one every 480, lasting 432 (480 * 9 /
+/// 10), each four-beat chord's eight at 100 (its start), then 80 off the pulse and 90 on it: 100 80 90 80 90 80 90 80.
+Pins subdivisionPins44(const Ints& pitches) {
+    Ints velocities;
+    for (std::size_t k = 0; k < pitches.size(); ++k) {
+        velocities.push_back(k % 8 == 0 ? 100 : (k % 2 == 1 ? 80 : 90));
+    }
+    return gridPins(pitches, 480, 432, velocities);
+}
+
+/// `pitches` repeated `times` times, one after another.
+Ints repeated(const Ints& pitches, int times) {
+    Ints out;
+    for (int i = 0; i < times; ++i) {
+        out.insert(out.end(), pitches.begin(), pitches.end());
+    }
+    return out;
+}
 
 }  // namespace
 
 // --- names, constants and helpers ----------------------------------------------------------------
 
-TEST_CASE("leadPatternName / leadPatternFromName: one table, six names, exact spelling") {
-    const char* const names[] = {"heldTone", "guideTones", "arpeggio", "stepwise", "motif", "followFeel"};
+TEST_CASE("leadPatternName / leadPatternFromName: one table, ten names, exact spelling") {
+    const char* const names[] = {"heldTone",   "guideTones",   "arpeggio",       "stepwise",      "motif",
+                                 "followFeel", "colourTone",   "arpeggioDown",   "arpeggioUpDown", "arpeggioBroken"};
+    static_assert(kLeadPatternCount == 10, "ten lead patterns");
     static_assert(sizeof(names) / sizeof(names[0]) == kLeadPatternCount, "one name per pattern");
     for (int i = 0; i < kLeadPatternCount; ++i) {
         const auto pattern = static_cast<LeadPattern>(i);
@@ -572,7 +610,7 @@ TEST_CASE("Follow feel: the voicing decides the top pitch class") {
     // C root position against its inversions: the top note's class moves from G to C to E.
     REQUIRE(voicings(docOf({ev(1, kC, 4.0, 100, 2)})).front() == Ints{67, 72, 76});
     CHECK(lead(docOf({ev(1, kC, 4.0, 100, 2)}), LeadPattern::FollowFeel) == Pins{{0, 3840, 88, 100}});
-    // Only Follow feel reads the voicing: the other five patterns ignore inversion and auto voice-leading.
+    // Only Follow feel reads the voicing: the other patterns ignore inversion and auto voice-leading.
     Document plain = docOf({ev(1, kC, 4.0), ev(2, chordOf(5, "maj"), 4.0)});
     Document voiced = docOf({ev(1, kC, 4.0, 100, 2), ev(2, chordOf(5, "maj"), 4.0, 100, 1)});
     voiced.autoVoiceLead = true;
@@ -726,4 +764,164 @@ TEST_CASE("Stepwise: Avoid rejection - too long, and a repeated F ornament") {
     Document minor = docOf({ev(1, chordOf(9, "min"), 6.0)}, {6, 8});
     minor.projectKey = Key{{'A', 0}, Mode::HarmonicMinor};
     CHECK(pitchesOf(lead(minor, LeadPattern::Stepwise)) == Ints{72, 74, 74, 76, 76, 80, 81, 83, 83, 84, 84, 84});
+}
+
+// --- Colour tone and the arpeggio directions (generators design G6, G7; plan Task 5) ------------
+//
+// C -> G in C major, `sevenths` off unless said. C's T is 60 64 67 72 76 79 84, G's 62 67 71 74 79 83. `T'` is T plus,
+// with `sevenths` on and no colour of the chord's own, the register's pitches of the colour note (C gains B: 71, 83;
+// G gains F: 65, 77). `previous` starts at 72 and becomes the last note written.
+
+TEST_CASE("C -> G: Colour tone, the colour note nearest the previous pitch, whatever sevenths says") {
+    // C's colour is B: 71 and 83 lie in the register, 71 is nearest 72 (1 against 11). G's is F: 65 and 77 are both 6
+    // from 71, and a tie goes up: 77. Full span, velocity 100 (leadSpanHit).
+    const Pins expected{{0, 3840, 71, 100}, {3840, 3840, 77, 100}};
+    CHECK(lead(cThenG(), LeadPattern::ColourTone) == expected);
+    CHECK(lead(cThenG(), LeadPattern::ColourTone, {}, 0, true) == expected);
+}
+
+TEST_CASE("C -> G: Arpeggio down") {
+    // C from 72, direction down: 67 64 60; nothing below 60, so it turns: 64 67 72 76. G starts at 74, nearest 76
+    // among 62 67 71 74 79 83 (2 against 79's 3), down 71 67 62, turns: 67 71 74 79.
+    CHECK(lead(cThenG(), LeadPattern::ArpeggioDown) ==
+          subdivisionPins44({72, 67, 64, 60, 64, 67, 72, 76, 74, 71, 67, 62, 67, 71, 74, 79}));
+}
+
+TEST_CASE("C -> G: Arpeggio up and down") {
+    // C: p0 = 72; 72 + 12 = 84 <= 84, so W = T in [72, 84] = 72 76 79 84, starting up: 72 76 79 84, turn at 84 79 76
+    // 72, turn at 72 76. G: p0 = 74 (nearest 76); 74 + 12 = 86 > 84, so W = T in [62, 74] = 62 67 71 74, starting
+    // down: 74 71 67 62, turn 67 71 74, turn 71.
+    CHECK(lead(cThenG(), LeadPattern::ArpeggioUpDown) ==
+          subdivisionPins44({72, 76, 79, 84, 79, 76, 72, 76, 74, 71, 67, 62, 67, 71, 74, 71}));
+}
+
+TEST_CASE("C -> G: Arpeggio broken") {
+    // C: p0 = 72, m = 3 (C E G), up = T in [72, 83] = 72 76 79: three of three, W = up, n = 3, order {0, 2, 1, 2}:
+    // 72 79 76 79, twice. G: p0 = 79 (nearest the last note, 79), up = T in [79, 90] = 79 83: two of three, so W = T in
+    // [68, 79] descending = 79 74 71, order {0, 2, 1, 2}: 79 71 74 71, twice.
+    CHECK(lead(cThenG(), LeadPattern::ArpeggioBroken) ==
+          subdivisionPins44({72, 79, 76, 79, 72, 79, 76, 79, 79, 71, 74, 71, 79, 71, 74, 71}));
+}
+
+TEST_CASE("C -> G: Arpeggio broken with sevenths") {
+    // C: T' = 60 64 67 71 72 76 79 83 84, m = 4, p0 = 72, up = T' in [72, 83] = 72 76 79 83: four of four, n = 4,
+    // order {0, 2, 1, 3}: 72 79 76 83, twice. G: T' = 62 65 67 71 74 77 79 83, p0 = 83 (nearest the last note, 83),
+    // up = T' in [83, 94] = 83 alone, so W = T' in [72, 83] descending = 83 79 77 74, order {0, 2, 1, 3}: 83 77 79 74,
+    // twice.
+    CHECK(lead(cThenG(), LeadPattern::ArpeggioBroken, {}, 0, true) ==
+          subdivisionPins44({72, 79, 76, 83, 72, 79, 76, 83, 83, 77, 79, 74, 83, 77, 79, 74}));
+}
+
+TEST_CASE("Arpeggio broken: D-flat major runs upward because its three notes fit, not because an octave does") {
+    // Db in C major: T = 61 65 68 73 77 80. p0 = 73 (1 from 72, against 68's 4). up = T in [73, 84] = 73 77 80, all
+    // three classes: W = up, order {0, 2, 1, 2}: 73 80 77 80, twice. An octave above 73 (85) would not fit.
+    CHECK(pitchesOf(lead(docOf({ev(1, chordOf(1, "maj"), 4.0)}), LeadPattern::ArpeggioBroken)) ==
+          repeated({73, 80, 77, 80}, 2));
+}
+
+TEST_CASE("Arpeggio (up) with sevenths: C alone climbs through B and turns at 84") {
+    // T' = 60 64 67 71 72 76 79 83 84 from 72, up: 76 79 83 84, nothing above 84, turns: 83 79 76.
+    CHECK(pitchesOf(lead(docOf({ev(1, kC, 4.0)}), LeadPattern::Arpeggio, {}, 0, true)) ==
+          Ints{72, 76, 79, 83, 84, 83, 79, 76});
+}
+
+TEST_CASE("Arpeggio directions over chords of one, two and five notes") {
+    // A root alone: T = 60 72 84. Broken: p0 = 72, m = 1, up = 72, W = {72}, order {0, 0, 0, 0}. Up and down: 72 + 12
+    // = 84 fits, W = 72 84, starting up: 72 84, turn 72, turn 84, ...
+    const ChordType lone{"test-lone", "1", {0}, Family::Other};
+    const Document root = docOf({ev(1, Chord{0, &lone}, 4.0)});
+    CHECK(pitchesOf(lead(root, LeadPattern::ArpeggioBroken)) == repeated({72}, 8));
+    CHECK(pitchesOf(lead(root, LeadPattern::ArpeggioUpDown)) == repeated({72, 84}, 4));
+    // C5: T = 60 67 72 79 84, m = 2, up = 72 79, n = 2, order {0, min(2, 1), min(1, 1), 1} = {0, 1, 1, 1}.
+    CHECK(pitchesOf(lead(docOf({ev(1, chordOf(0, "5"), 4.0)}), LeadPattern::ArpeggioBroken)) ==
+          repeated({72, 79, 79, 79}, 2));
+    // C9 (C E G Bb D): m = 5, up = T in [72, 83] = 72 74 76 79 82, n = 5, order {0, 2, 1, 4}: 72 76 74 82 (the figure
+    // passes over the fifth: the first, third, second and last of five).
+    CHECK(pitchesOf(lead(docOf({ev(1, chordOf(0, "9"), 4.0)}), LeadPattern::ArpeggioBroken)) ==
+          repeated({72, 76, 74, 82}, 2));
+}
+
+TEST_CASE("Colour tone and the arpeggio directions in 3/4, 6/8 and 7/8, one bar of C from 72") {
+    // 3/4: bar 2880, pulse 960, subdivision 480: six hits every 480, lasting 432; 100 at the start, 90 on the pulses
+    // 960 and 1920, 80 between.
+    const Document threeFour = docOf({ev(1, kC, 3.0)}, {3, 4});
+    const Ints v34{100, 80, 90, 80, 90, 80};
+    // 6/8: bar 2880, pulse 1440, subdivision 480: the same starts; 90 only on the pulse 1440 (the file's "6/8 C").
+    const Document sixEight = docOf({ev(1, kC, 3.0)}, {6, 8});
+    const Ints v68{100, 80, 80, 90, 80, 80};
+    // 7/8: bar 3360, pulse 480, subdivision 240: fourteen hits every 240, lasting 216; 100, then 80 off the pulse and
+    // 90 on it.
+    const Document sevenEight = docOf({ev(1, kC, 3.5)}, {7, 8});
+    Ints v78{100};
+    for (int k = 1; k < 14; ++k) {
+        v78.push_back(k % 2 == 1 ? 80 : 90);
+    }
+    // Down from 72: 67 64 60, turns at 60: 64 67 72 76 79 84, turns at 84: 79 76 72 67.
+    const Ints down{72, 67, 64, 60, 64, 67, 72, 76, 79, 84, 79, 76, 72, 67};
+    // Up and down: W = 72 76 79 84, turning at both ends.
+    const Ints upDown{72, 76, 79, 84, 79, 76, 72, 76, 79, 84, 79, 76, 72, 76};
+    // Broken: W = 72 76 79, order {0, 2, 1, 2}: 72 79 76 79 round and round (three and a half times in 7/8).
+    const Ints broken = repeated({72, 79, 76, 79}, 4);
+    const auto firstOf = [](const Ints& pitches, std::size_t n) { return Ints(pitches.begin(), pitches.begin() + n); };
+    for (const auto& [doc, velocities, step, length] :
+         {std::tuple<Document, Ints, int, int>{threeFour, v34, 480, 432}, {sixEight, v68, 480, 432},
+          {sevenEight, v78, 240, 216}}) {
+        const std::size_t n = velocities.size();
+        CAPTURE(n);
+        CHECK(lead(doc, LeadPattern::ArpeggioDown) == gridPins(firstOf(down, n), step, length, velocities));
+        CHECK(lead(doc, LeadPattern::ArpeggioUpDown) == gridPins(firstOf(upDown, n), step, length, velocities));
+        CHECK(lead(doc, LeadPattern::ArpeggioBroken) == gridPins(firstOf(broken, n), step, length, velocities));
+        // Colour tone: one note over the whole span at B4 (71, nearest 72), velocity 100.
+        CHECK(lead(doc, LeadPattern::ColourTone) == Pins{{0, chordBoundaryTicks(doc).back(), 71, 100}});
+    }
+    REQUIRE(chordBoundaryTicks(threeFour).back() == 2880);
+    REQUIRE(chordBoundaryTicks(sevenEight).back() == 3360);
+}
+
+TEST_CASE("Colour tone and the arpeggio directions: a one-hit C of a quarter beat, [0, 240)") {
+    const Document doc = docOf({ev(1, kC, 0.25)});
+    // Colour tone: the whole span, B4. The arpeggios: one gated hit, 240 * 9 / 10 = 216, at the start note 72.
+    CHECK(lead(doc, LeadPattern::ColourTone) == Pins{{0, 240, 71, 100}});
+    for (LeadPattern pattern : {LeadPattern::ArpeggioDown, LeadPattern::ArpeggioUpDown, LeadPattern::ArpeggioBroken}) {
+        CAPTURE(leadPatternName(pattern));
+        CHECK(lead(doc, pattern) == Pins{{0, 216, 72, 100}});
+    }
+}
+
+TEST_CASE("Sevenths: the arpeggios are unchanged where every chord has a colour of its own; others ignore it") {
+    // Am7, Dm7, G7 and Cmaj7 each have their own seventh, so T' is T (G9).
+    for (LeadPattern pattern : kArpeggios) {
+        CAPTURE(leadPatternName(pattern));
+        CHECK(lead(sixTwoFiveOne(), pattern, {}, 0, true) == lead(sixTwoFiveOne(), pattern));
+    }
+    // Colour tone always plays the colour note; Held tone and Stepwise never read the switch (G9).
+    for (LeadPattern pattern : {LeadPattern::ColourTone, LeadPattern::HeldTone, LeadPattern::Stepwise}) {
+        CAPTURE(leadPatternName(pattern));
+        CHECK(lead(cThenG(), pattern, {}, 0, true) == lead(cThenG(), pattern));
+        CHECK(lead(sixTwoFiveOne(), pattern, {}, 0, true) == lead(sixTwoFiveOne(), pattern));
+    }
+    // Over C -> G (no colour of their own) every arpeggio direction changes with the switch.
+    for (LeadPattern pattern : kArpeggios) {
+        CAPTURE(leadPatternName(pattern));
+        CHECK_FALSE(lead(cThenG(), pattern, {}, 0, true) == lead(cThenG(), pattern));
+    }
+}
+
+TEST_CASE("Scope {3, 1} of C -> G -> Am: each new pattern keeps exactly chords 1 and 3 of the whole line") {
+    const Document doc = docOf({ev(1, kC, 4.0), ev(2, kG, 4.0), ev(3, chordOf(9, "min"), 4.0)});
+    for (bool sevenths : {false, true}) {
+        for (LeadPattern pattern : {LeadPattern::ColourTone, LeadPattern::ArpeggioDown, LeadPattern::ArpeggioUpDown,
+                                    LeadPattern::ArpeggioBroken}) {
+            CAPTURE(leadPatternName(pattern));
+            CAPTURE(sevenths);
+            Pins expected;
+            for (const Pin& p : lead(doc, pattern, {}, 0, sevenths)) {
+                if (p.start < 3840 || p.start >= 7680) {
+                    expected.push_back(p);
+                }
+            }
+            REQUIRE_FALSE(expected.empty());
+            CHECK(lead(doc, pattern, {3, 1}, 0, sevenths) == expected);
+        }
+    }
 }

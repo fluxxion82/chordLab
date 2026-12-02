@@ -20,7 +20,7 @@ static_assert(kMinBassHitTicks == kMinTrackNoteTicks, "every generated note fits
 static_assert(kBassHighest - kBassLowest == 11, "the bass register holds each pitch class exactly once");
 static_assert(static_cast<int>(BassPattern::Riff) == kBassPatternCount - 1,
               "the name table covers the enum");
-static_assert(static_cast<int>(LeadPattern::FollowFeel) == kLeadPatternCount - 1,
+static_assert(static_cast<int>(LeadPattern::ArpeggioBroken) == kLeadPatternCount - 1,
               "the lead name table covers the enum");
 static_assert(kLeadLowest <= kLeadSeed && kLeadSeed <= kLeadHighest, "the seed lies in the lead register");
 static_assert(kLeadHighest - kLeadLowest >= 11, "the lead register holds every pitch class");
@@ -32,7 +32,9 @@ constexpr const char* kPatternNames[] = {"roots",   "rootPulse", "rootFifth",   
 static_assert(sizeof(kPatternNames) / sizeof(kPatternNames[0]) == static_cast<std::size_t>(kBassPatternCount),
               "one name per pattern");
 
-constexpr const char* kLeadPatternNames[] = {"heldTone", "guideTones", "arpeggio", "stepwise", "motif", "followFeel"};
+constexpr const char* kLeadPatternNames[] = {"heldTone",     "guideTones",     "arpeggio",      "stepwise",
+                                             "motif",        "followFeel",     "colourTone",    "arpeggioDown",
+                                             "arpeggioUpDown", "arpeggioBroken"};
 static_assert(sizeof(kLeadPatternNames) / sizeof(kLeadPatternNames[0]) == static_cast<std::size_t>(kLeadPatternCount),
               "one name per lead pattern");
 
@@ -561,6 +563,26 @@ std::vector<int> leadPitchesOf(int pc) {
     return out;
 }
 
+/// `T'` beside `leadSets`' `T` (generators design G7, G9): `tones` plus, when `options.sevenths` is on and `chord` has
+/// no seventh or sixth of its own, the register's pitches of its colour note's class; ascending, distinct. With the
+/// switch off it is `tones` exactly, and `colourTone` is not consulted.
+std::vector<int> leadTonesWithColour(const std::vector<int>& tones, const Chord& chord, const Key& key,
+                                     const GenerateOptions& options) {
+    if (!options.sevenths) {
+        return tones;
+    }
+    const ColourTone colour = colourTone(chord, key);
+    if (colour.own) {
+        return tones;  // its own seventh or sixth is already a chord tone
+    }
+    std::vector<int> out = tones;
+    const std::vector<int> added = leadPitchesOf(colour.pitchClass);
+    out.insert(out.end(), added.begin(), added.end());
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
 /// Arpeggio's (and Stepwise's structural) step (D22): the nearest member of `tones` (ascending) strictly beyond `from`
 /// in `direction` (+1 up, -1 down); with none that way the direction reverses, and stays reversed, and the nearest the
 /// other way is taken; with none either way (two flips leave the direction as it was) `from` repeats.
@@ -589,6 +611,58 @@ struct LeadNote {
     int pitch;
     int velocity;
 };
+
+/// The members of `tones` (ascending) in [lo, hi], ascending.
+std::vector<int> tonesBetween(const std::vector<int>& tones, int lo, int hi) {
+    std::vector<int> out;
+    for (int p : tones) {
+        if (p >= lo && p <= hi) {
+            out.push_back(p);
+        }
+    }
+    return out;
+}
+
+/// Arpeggio up and down over one chord (generators design G7): from `p0`, the members of `tones` (T') within an octave
+/// above it, starting up, or, when that octave leaves the register, within an octave below it, starting down; each
+/// later hit steps through that window, turning at its ends.
+void arpeggioUpDownOf(const std::vector<int>& tones, const std::vector<GridHit>& hits, int p0,
+                      std::vector<LeadNote>& notes) {
+    const bool fitsAbove = p0 + 12 <= kLeadHighest;
+    const std::vector<int> window = fitsAbove ? tonesBetween(tones, p0, p0 + 12) : tonesBetween(tones, p0 - 12, p0);
+    int direction = fitsAbove ? 1 : -1;
+    int pitch = p0;
+    for (std::size_t k = 0; k < hits.size(); ++k) {
+        if (k > 0) {
+            pitch = stepThrough(window, pitch, direction);
+        }
+        notes.push_back(LeadNote{hits[k].start, hits[k].length, pitch, hits[k].velocity});
+    }
+}
+
+/// Arpeggio broken over one chord (generators design G7, plan clarification 7): the window `W` from `p0` upward when
+/// every pitch class of `tones` (T') has a member in [p0, p0 + 11], else from `p0` downward over [p0 - 11, p0] (then
+/// complete: `p0` is high enough for that octave to lie in the register); hit `k` of the chord plays
+/// `W[order[k % 4]]`, `order = {0, min(2, n - 1), min(1, n - 1), n - 1}`.
+void arpeggioBrokenOf(const std::vector<int>& tones, const std::vector<GridHit>& hits, int p0,
+                      std::vector<LeadNote>& notes) {
+    std::array<bool, 12> classes{};
+    for (int p : tones) {
+        classes[static_cast<std::size_t>(mod12(p))] = true;
+    }
+    const auto m = static_cast<std::size_t>(std::count(classes.begin(), classes.end(), true));
+    std::vector<int> window = tonesBetween(tones, p0, p0 + 11);
+    if (window.size() != m) {
+        window = tonesBetween(tones, p0 - 11, p0);
+        std::reverse(window.begin(), window.end());
+    }
+    assert(!window.empty() && window.front() == p0);
+    const std::size_t last = window.size() - 1;
+    const std::array<std::size_t, 4> order{0, std::min<std::size_t>(2, last), std::min<std::size_t>(1, last), last};
+    for (std::size_t k = 0; k < hits.size(); ++k) {
+        notes.push_back(LeadNote{hits[k].start, hits[k].length, window[order[k % order.size()]], hits[k].velocity});
+    }
+}
 
 /// Guide tones over one chord (D22), from `previous`.
 void guideTonesOf(const Chord& chord, Meter meter, int s, int e, int previous, std::vector<LeadNote>& notes) {
@@ -898,6 +972,11 @@ std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern
         const int s = timeline.boundaries[i];
         const int e = timeline.boundaries[i + 1];
         const LeadSets sets = leadSets(event.chord, doc.projectKey);
+        // T' (G7, G9): read by the four arpeggios only; with `sevenths` off it is T.
+        const bool readsColourTones = pattern == LeadPattern::Arpeggio || pattern == LeadPattern::ArpeggioDown ||
+                                      pattern == LeadPattern::ArpeggioUpDown || pattern == LeadPattern::ArpeggioBroken;
+        const std::vector<int> tonesWithColour =
+            readsColourTones ? leadTonesWithColour(sets.tones, event.chord, doc.projectKey, options) : sets.tones;
         notes.clear();
         switch (pattern) {
             case LeadPattern::HeldTone:
@@ -908,12 +987,15 @@ std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern
             case LeadPattern::GuideTones:
                 guideTonesOf(event.chord, meter, s, e, previous, notes);
                 break;
-            case LeadPattern::Arpeggio: {
-                int direction = 1;  // reset upward at every chord
+            case LeadPattern::Arpeggio:
+            case LeadPattern::ArpeggioDown: {
+                // Reset at every chord: upward for Arpeggio, downward for Arpeggio down (G7).
+                int direction = pattern == LeadPattern::Arpeggio ? 1 : -1;
                 int pitch = previous;
                 bool first = true;
                 for (const GridHit& h : leadGridHits(meter, s, e, subdivision)) {
-                    pitch = first ? nearestPitch(sets.tones, previous) : stepThrough(sets.tones, pitch, direction);
+                    pitch = first ? nearestPitch(tonesWithColour, previous)
+                                  : stepThrough(tonesWithColour, pitch, direction);
                     first = false;
                     notes.push_back(LeadNote{h.start, h.length, pitch, h.velocity});
                 }
@@ -977,9 +1059,26 @@ std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern
                 }
                 break;
             }
+            case LeadPattern::ColourTone: {
+                // The colour note always (G6), whatever `sevenths` says: nearest the previous pitch, held.
+                const int colourClass = colourTone(event.chord, doc.projectKey).pitchClass;
+                for (const GridHit& h : leadSpanHit(meter, s, e)) {
+                    notes.push_back(LeadNote{h.start, h.length, nearestPitch(leadPitchesOf(colourClass), previous),
+                                             kAccentStrong});
+                }
+                break;
+            }
+            case LeadPattern::ArpeggioUpDown:
+                arpeggioUpDownOf(tonesWithColour, leadGridHits(meter, s, e, subdivision),
+                                 nearestPitch(tonesWithColour, previous), notes);
+                break;
+            case LeadPattern::ArpeggioBroken:
+                arpeggioBrokenOf(tonesWithColour, leadGridHits(meter, s, e, subdivision),
+                                 nearestPitch(tonesWithColour, previous), notes);
+                break;
         }
-        // Held tone, Guide tones, Arpeggio and Stepwise read it; Motif and Follow feel ignore it (Follow feel's
-        // over-budget fallback is Held tone, which reads it).
+        // Held tone, Guide tones, the arpeggios, Stepwise and Colour tone read it; Motif and Follow feel ignore it
+        // (Follow feel's over-budget fallback is Held tone, which reads it).
         if (!notes.empty()) {
             previous = notes.back().pitch;
         }

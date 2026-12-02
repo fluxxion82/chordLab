@@ -516,9 +516,11 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 ///   - `generateLead {trackId, pattern, scope?, variation?, sevenths?}` (D22): `DocumentStore::generateLead`, ONE undo
 ///     step, the same transaction as `generateBass` with the lead line `pattern` gives (generate.h): the line runs over
 ///     the whole progression and the scope's chords keep their part of it. `pattern` is one of "heldTone",
-///     "guideTones", "arpeggio", "stepwise", "motif", "followFeel" (`leadPatternName`; missing is `missing "pattern"`,
-///     anything else, a bass pattern's name, a wrong case or type included, `"pattern" must be "heldTone",
-///     "guideTones", "arpeggio", "stepwise", "motif" or "followFeel"`). `scope` exactly as `generateBass`'s.
+///     "guideTones", "arpeggio", "stepwise", "motif", "followFeel", "colourTone", "arpeggioDown", "arpeggioUpDown",
+///     "arpeggioBroken" (`leadPatternName`; missing is `missing "pattern"`, anything else, a bass pattern's name, a
+///     wrong case or type included, `"pattern" must be "heldTone", "guideTones", "arpeggio", "stepwise", "motif",
+///     "followFeel", "colourTone", "arpeggioDown", "arpeggioUpDown" or "arpeggioBroken"`). `scope` exactly as
+///     `generateBass`'s.
 ///     `variation` is absent (0) or a JSON integer in 0..2147483647, read at 64 bits before narrowing: a negative,
 ///     boolean, null, string, fractional representation (`1.0` and `-0.0` included) or larger value is `"variation"
 ///     must be an integer in 0..2147483647`; `-0`, written without a fraction or exponent, is the JSON integer 0 and

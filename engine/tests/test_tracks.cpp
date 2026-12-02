@@ -3163,6 +3163,8 @@ TEST_CASE("generate: sevenths is never refused and changes only the patterns tha
     // hits over C and F are B, two chord tones below the colour note and the approach (C: 36 40 43 28; F: 29 33 36 30),
     // and Riff's take 0 (shape {0, 0, 2, 0}) never asks for the fourth riff tone, where the colour note goes. Both are
     // shown to differ elsewhere ("generateBass: Walking reads sevenths through the store"; test_generate.cpp).
+    // The four lead arpeggios read it too (T', G7) and differ here: C gains B (71, 83), so from 72 Up plays 72 76 79 83
+    // (not 84), Down 72 71 (not 67), Up and down 72 76 79 83 (W = 72 76 79 83 84), Broken 72 79 76 83 (not 79).
     for (int p = 0; p < kBassPatternCount; ++p) {
         const auto pattern = static_cast<BassPattern>(p);
         CAPTURE(bassPatternName(pattern));
@@ -3188,7 +3190,12 @@ TEST_CASE("generate: sevenths is never refused and changes only the patterns tha
         checkOneStep(off, [&](DocumentStore& s) { REQUIRE(s.generateLead(1, pattern, {}, GenerateOptions{0, false})); });
         checkOneStep(on, [&](DocumentStore& s) { REQUIRE(s.generateLead(1, pattern, {}, GenerateOptions{0, true}, &refusal)); });
         CHECK(refusal.empty());
-        CHECK(notesOf(on) == notesOf(off));
+        if (pattern == LeadPattern::Arpeggio || pattern == LeadPattern::ArpeggioDown ||
+            pattern == LeadPattern::ArpeggioUpDown || pattern == LeadPattern::ArpeggioBroken) {
+            CHECK_FALSE(notesOf(on) == notesOf(off));
+        } else {
+            CHECK(notesOf(on) == notesOf(off));
+        }
         CHECK(on.nextNoteId() == off.nextNoteId());
     }
 }
