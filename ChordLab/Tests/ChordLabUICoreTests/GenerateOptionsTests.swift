@@ -147,7 +147,7 @@ final class GenerateOptionsTests: XCTestCase {
     XCTAssertEqual(GenerateOptions.families(for: .other), [.lead, .bass], "both, lead first")
   }
 
-  // MARK: - Motif takes
+  // MARK: - Takes
 
   func testTakesWrapAt64() {
     XCTAssertEqual(GenerateOptions.takeCount, 64)
@@ -381,7 +381,7 @@ final class GenerateOptionsTests: XCTestCase {
   }
 
   func testEveryLeadPatternsCommandIsExactlyTheDocumentedJSON() throws {
-    // Every chord: no scope; variation only on Motif.
+    // Every chord: no scope; variation only on a take pattern (of the first six lead patterns, Motif).
     XCTAssertEqual(try json(GenerateOptions.command(trackId: 2, pattern: .motif, scope: .everyChord, take: 0)),
                    #"{"cmd":"generateLead","pattern":"motif","trackId":2,"variation":0}"#)
     XCTAssertEqual(try json(GenerateOptions.command(trackId: 2, pattern: .motif, scope: .chords([1, 3]), take: 9)),
@@ -650,6 +650,12 @@ final class GenerateOptionsTests: XCTestCase {
     for group in try menu(try fixture(role("other", of: 2)), trackId: 2).groups {
       XCTAssertEqual(Set(group.sections.map(\.id)).count, 2)
     }
+    // Items too (an entry or a submenu each): per group 8 of the lead family (two take submenus, the Arpeggio
+    // submenu and five entries) and 9 of the bass family (eight entries and the Riff submenu).
+    let items = try menu(try fixture(role("other", of: 2)), trackId: 2).groups
+      .flatMap { $0.sections.flatMap { $0.items.map(\.id) } }
+    XCTAssertEqual(items.count, 34)
+    XCTAssertEqual(Set(items).count, 34)
   }
 
   func testEntriesCarryTheTrackAndLineage() throws {
