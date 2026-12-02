@@ -90,6 +90,27 @@ enum GeneratePattern: Hashable {
     case .lead(let pattern): return pattern.title
     }
   }
+
+  /// Whether the pattern has takes (a `variation` the track keeps, `GenerateTakes`): Motif only, for now.
+  var hasTakes: Bool { self == .lead(.motif) }
+}
+
+/// One take number per take pattern (`GeneratePattern.hasTakes`) of one track, 0...63, all 0 at first. Stored sparsely
+/// (a take of 0 is no entry, so equal takes are equal values) and keyed by pattern, so a new take pattern needs only
+/// `hasTakes` to say yes: no caller changes.
+struct GenerateTakes: Equatable {
+  private var byPattern: [GeneratePattern: Int] = [:]
+
+  /// The take of `pattern`: 0 for a pattern that has none.
+  func take(for pattern: GeneratePattern) -> Int { byPattern[pattern] ?? 0 }
+
+  /// Makes `take` (reduced into 0...63 with `GenerateOptions.take`) the take of `pattern`; nothing for a pattern without
+  /// takes.
+  mutating func set(_ take: Int, for pattern: GeneratePattern) {
+    guard pattern.hasTakes else { return }
+    let reduced = GenerateOptions.take(take)
+    byPattern[pattern] = reduced == 0 ? nil : reduced
+  }
 }
 
 /// Which chords a generate command writes: every chord of the progression, or the given chord ids in strip order.
@@ -108,8 +129,8 @@ enum GenerateScope: Equatable {
 }
 
 /// One entry of the Generate menu: a pattern for a scope on one track, and the command choosing it sends. What
-/// identifies it, so the click-time check (`GenerateOptions.command(for:in:take:lineage:)`) can tell whether the menu
-/// current at the click still offers it: the pattern (and so the family), the scope, `take` (the Motif take it writes,
+/// identifies it, so the click-time check (`GenerateOptions.command(for:in:takes:lineage:)`) can tell whether the menu
+/// current at the click still offers it: the pattern (and so the family), the scope, `take` (the take it writes,
 /// nil for every other pattern), whether it is "Motif, another take", the track and `lineage`, the document it was
 /// offered for (the state's clipboard token, which a state load renews: "every chord" and reused chord ids look the
 /// same in any document).
@@ -117,7 +138,7 @@ struct GenerateEntry: Equatable, Identifiable {
   let pattern: GeneratePattern
   let scope: GenerateScope
   let trackId: Int
-  /// The Motif take this entry writes (the command's `variation`), 0…63; nil for every other pattern.
+  /// The take this entry writes (the command's `variation`), 0…63; nil for every other pattern.
   let take: Int?
   /// "Motif, next take": writes the take after the track's current one and makes it the track's take
   /// (`GenerateOutcome.takeToStore(for:)`).
@@ -226,10 +247,10 @@ struct GenerateMenu: Equatable {
 /// in the shape engine/include/chordlab/json_api.h documents, the menu model and the click-time check. Pure; the
 /// engine does all the music. The role limits only what the menu offers: every command still takes any track (D2, D22).
 ///
-/// **Motif takes:** each track has a take number 0…63 (`RollViewState.motifTake`, UI-only, default 0). The lead
-/// family offers "Motif, take N of 64", which rewrites the current take, and "Motif, next take (N+1 of 64)", which
+/// **Takes:** each track has a take number 0…63 per pattern that has takes, Motif for now (`RollViewState.takes`, UI-only,
+/// default 0). The lead family offers "Motif, take N of 64", which rewrites the current take, and "Motif, next take (N+1 of 64)", which
 /// writes the next one (63 wraps to 0) and, once sent and answered by the same document (applied or refused), makes
-/// it the track's take (`GenerateOutcome`). A loaded document starts every track at take 0 (`RollViewStates.resetMotifTakes`).
+/// it the track's take (`GenerateOutcome`). A loaded document starts every track at take 0 (`RollViewStates.resetTakes`).
 ///
 /// One command per choice, ONE undo step, no confirmation: the engine replaces the notes the scope's chords own in
 /// the track and leaves every other note alone; a refusal ("Add chords first", the track limits) comes back as any
@@ -245,7 +266,7 @@ enum GenerateOptions {
   /// The lead family's patterns, in menu order (Motif first).
   static let leadPatterns: [LeadPattern] = LeadPattern.allCases
 
-  /// How many Motif takes there are (the engine reduces `variation` modulo 64).
+  /// How many takes a pattern has (the engine reduces `variation` modulo 64).
   static let takeCount = 64
 
   /// Why nothing can be generated on an empty progression: the engine's own refusal text.
@@ -331,10 +352,10 @@ enum GenerateOptions {
       : "Loop is off now, so Walking lets the last chord walk on"
   }
 
-  /// The entries of `family` for `scope` on track `trackId` whose Motif take is `take`: the six bass patterns; or the
+  /// The entries of `family` for `scope` on track `trackId` whose takes are `takes`: the six bass patterns; or the
   /// lead patterns with Motif as two entries, "Motif, take N of 64" (the current take) and "Motif, next take (N+1 of
   /// 64)".
-  static func entries(_ family: GenerateFamily, scope: GenerateScope, trackId: Int, take: Int,
+  static func entries(_ family: GenerateFamily, scope: GenerateScope, trackId: Int, takes: GenerateTakes,
                       lineage: String) -> [GenerateEntry] {
     switch family {
     case .bass:
@@ -344,22 +365,22 @@ enum GenerateOptions {
         guard pattern == .motif else {
           return [GenerateEntry(pattern: .lead(pattern), scope: scope, trackId: trackId, lineage: lineage)]
         }
-        return [GenerateEntry(pattern: .lead(.motif), scope: scope, trackId: trackId, take: self.take(take),
-                              lineage: lineage),
+        let take = takes.take(for: .lead(.motif))
+        return [GenerateEntry(pattern: .lead(.motif), scope: scope, trackId: trackId, take: take, lineage: lineage),
                 GenerateEntry(pattern: .lead(.motif), scope: scope, trackId: trackId, take: nextTake(after: take),
                               isAnotherTake: true, lineage: lineage)]
       }
     }
   }
 
-  /// The menu of track `trackId`, whose role is `role` and Motif take `take`, for `snapshot`: disabled with
+  /// The menu of track `trackId`, whose role is `role` and takes `takes`, for `snapshot`: disabled with
   /// `unavailableReason` on an empty progression; otherwise the scope's group, plus every chord's when the scope is a
   /// selection (a click on the strip usually leaves a chord selected, so the whole progression stays one choice away
   /// without deselecting first), each with a section per family the role offers; the Walking note when bass patterns
   /// are offered (at the end of a flat menu, as the last item of each Bass line submenu of a nested one); the tooltip
   /// naming the kind of line. Every entry carries the track and `lineage`, the document it is
   /// offered for (`ChordLabState.clipboardToken`; the default is for tests that load no second document).
-  static func menu(_ snapshot: Snapshot, trackId: Int, role: TrackRole, take: Int,
+  static func menu(_ snapshot: Snapshot, trackId: Int, role: TrackRole, takes: GenerateTakes,
                    lineage: String = "") -> GenerateMenu {
     let families = families(for: role)
     guard isAvailable(snapshot) else {
@@ -371,7 +392,7 @@ enum GenerateOptions {
     let nests = families.count > 1
     func group(_ scope: GenerateScope) -> GenerateMenu.Group {
       GenerateMenu.Group(title: scopeTitle(scope, chordCount: snapshot.events.count), sections: families.map {
-        GenerateMenu.Section(family: $0, entries: entries($0, scope: scope, trackId: trackId, take: take,
+        GenerateMenu.Section(family: $0, entries: entries($0, scope: scope, trackId: trackId, takes: takes,
                                                           lineage: lineage),
                              note: nests && $0 == .bass ? note : nil)
       })
@@ -385,16 +406,16 @@ enum GenerateOptions {
 
   /// The click-time check: the command choosing `entry` sends, or nil when the menu CURRENT now no longer offers it.
   /// That menu is rebuilt for the entry's track from `snapshot` (the track's role there, its chords and selection),
-  /// `take` (the track's Motif take now) and `lineage` (the document now). An open menu keeps the entries it was drawn
+  /// `takes` (the track's takes now) and `lineage` (the document now). An open menu keeps the entries it was drawn
   /// with, so a click is dropped when meanwhile the track changed role so its family is no longer offered (a Lead
   /// track became Bass), its take changed (a Motif entry would no longer write the take its title named), the
   /// selection changed, a host state load replaced the document (another lineage: not even "every chord", which any
   /// progression offers, or chord ids the new document happens to reuse, is sent), or the track was removed. A dropped
   /// click does nothing: the reopened menu shows the current choices. Nothing is resolved again at the click: that
   /// would write something the entry the user just read did not describe.
-  static func command(for entry: GenerateEntry, in snapshot: Snapshot, take: Int, lineage: String) -> [String: Any]? {
+  static func command(for entry: GenerateEntry, in snapshot: Snapshot, takes: GenerateTakes, lineage: String) -> [String: Any]? {
     guard let track = snapshot.track(id: entry.trackId) else { return nil }
-    let current = menu(snapshot, trackId: track.id, role: track.role, take: take, lineage: lineage)
+    let current = menu(snapshot, trackId: track.id, role: track.role, takes: takes, lineage: lineage)
     return current.groups.contains { $0.entries.contains(entry) } ? entry.command : nil
   }
 }

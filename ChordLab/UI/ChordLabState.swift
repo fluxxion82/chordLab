@@ -491,14 +491,14 @@ class ChordLabState: NSObject, ObservableObject {
   /// tracks are not its answer), the pending key change (a stale `setKey`; a loaded document already in the target key
   /// would otherwise show a hint built from the old tonic and write `setKeyHintSeen` into it) and the row under the key
   /// bar (the hint and the moved note belong to the old document) go now, before the loaded snapshot is applied.
-  /// Every track's Motif take starts at 0 again (`RollViewStates.resetMotifTakes`): the loaded document's lead lines
+  /// Every track's takes start at 0 again (`RollViewStates.resetTakes`): the loaded document's lead lines
   /// were not written from this editor's takes.
   private func lineageChanged() {
     laneOpener.refused()
     pendingKeyChange = nil
     if keyRow != nil { keyRow = nil }
     var states = rolls.states
-    states.resetMotifTakes()
+    states.resetTakes()
     publishRolls(states)
   }
 
@@ -781,7 +781,7 @@ class ChordLabState: NSObject, ObservableObject {
   /// The toolbar's Generate menu (`GenerateOptions`): the chosen entry's one command for its track, `generateBass`
   /// or `generateLead` (its pattern, the chord ids it was offered for or none for every chord, and for Motif the take
   /// as `variation`): one undo step, no confirmation. Nothing when the menu current now no longer offers the entry
-  /// (`GenerateOptions.command(for:in:take:lineage:)`, rebuilt from the snapshot, the track's role and Motif take and
+  /// (`GenerateOptions.command(for:in:take:lineage:)`, rebuilt from the snapshot, the track's role and takes and
   /// the document lineage `clipboardToken` current now): the menu was drawn for another selection or take, for a role
   /// that no longer offers the entry's family (a Lead track made Bass; Lead to Other keeps the lead entries), or for
   /// the document a state load has since replaced. A refusal ("Add chords first", the track limits) comes back as any
@@ -796,7 +796,7 @@ class ChordLabState: NSObject, ObservableObject {
   @MainActor func generate(_ entry: GenerateEntry) {
     let trackId = entry.trackId
     guard let snapshot,
-          let command = GenerateOptions.command(for: entry, in: snapshot, take: rolls.states[trackId].motifTake,
+          let command = GenerateOptions.command(for: entry, in: snapshot, takes: rolls.states[trackId].takes,
                                                 lineage: clipboardToken) else { return }
     let errors = errorSerial
     let snapshots = snapshotSerial
@@ -805,7 +805,7 @@ class ChordLabState: NSObject, ObservableObject {
     let outcome = GenerateOutcome(errorsBefore: errors, errorsAfter: errorSerial, snapshotsBefore: snapshots,
                                   snapshotsAfter: snapshotSerial, lineageBefore: lineage, lineageAfter: clipboardToken)
     if let take = outcome.takeToStore(for: entry) {
-      editRoll(trackId: trackId) { state, _, _ in state.motifTake = take }
+      editRoll(trackId: trackId) { state, _, _ in state.takes.set(take, for: entry.pattern) }
     }
     guard outcome.reveals, let written = self.snapshot?.track(id: trackId),
           let span = RollNoteSpan(notes: written.notes, anchors: entry.scope.chordIds) else { return }

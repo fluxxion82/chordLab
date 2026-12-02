@@ -49,7 +49,14 @@ final class GenerateOptionsTests: XCTestCase {
   /// The menu of track `trackId` in `snapshot` with its role from the snapshot.
   private func menu(_ snapshot: Snapshot, trackId: Int, take: Int = 0, lineage: String = "") throws -> GenerateMenu {
     let track = try XCTUnwrap(snapshot.track(id: trackId))
-    return GenerateOptions.menu(snapshot, trackId: trackId, role: track.role, take: take, lineage: lineage)
+    return GenerateOptions.menu(snapshot, trackId: trackId, role: track.role, takes: takes(take), lineage: lineage)
+  }
+
+  /// A `GenerateTakes` whose Motif take is `motif` (the only take pattern so far).
+  private func takes(_ motif: Int) -> GenerateTakes {
+    var takes = GenerateTakes()
+    takes.set(motif, for: .lead(.motif))
+    return takes
   }
 
   private func assertCommand(_ command: [String: Any], _ expected: [String: Any],
@@ -122,19 +129,48 @@ final class GenerateOptionsTests: XCTestCase {
 
   func testATracksTakeLivesInItsRollViewStateDefaultZero() {
     var state = RollViewState()
-    XCTAssertEqual(state.motifTake, 0)
-    state.motifTake = 63
-    XCTAssertEqual(state.motifTake, 63)
-    state.motifTake = 64
-    XCTAssertEqual(state.motifTake, 0, "kept in 0…63")
-    state.motifTake = -1
-    XCTAssertEqual(state.motifTake, 63)
+    XCTAssertEqual(state.takes.take(for: .lead(.motif)), 0)
+    state.takes.set(63, for: .lead(.motif))
+    XCTAssertEqual(state.takes.take(for: .lead(.motif)), 63)
+    state.takes.set(64, for: .lead(.motif))
+    XCTAssertEqual(state.takes.take(for: .lead(.motif)), 0, "kept in 0…63")
+    state.takes.set(-1, for: .lead(.motif))
+    XCTAssertEqual(state.takes.take(for: .lead(.motif)), 63)
     var states = RollViewStates()
-    XCTAssertEqual(states[2].motifTake, 0, "a track without an entry reads take 0")
+    XCTAssertEqual(states[2].takes.take(for: .lead(.motif)), 0, "a track without an entry reads take 0")
     let timing = RollTiming(ticksPerBeat: 960, barTicks: 3840, endTick: 15360, minNoteTicks: 30)
-    states.edit(trackId: 2, timing: timing) { state, _, _ in state.motifTake = 5 }
-    XCTAssertEqual(states[2].motifTake, 5)
-    XCTAssertEqual(states[1].motifTake, 0, "per track")
+    states.edit(trackId: 2, timing: timing) { state, _, _ in state.takes.set(5, for: .lead(.motif)) }
+    XCTAssertEqual(states[2].takes.take(for: .lead(.motif)), 5)
+    XCTAssertEqual(states[1].takes.take(for: .lead(.motif)), 0, "per track")
+  }
+
+  func testGenerateTakesStartAtZeroAndKeepEveryTakeIn0To63() {
+    var takes = GenerateTakes()
+    XCTAssertEqual(takes.take(for: .lead(.motif)), 0, "all take patterns start at 0")
+    XCTAssertEqual(takes, GenerateTakes())
+    takes.set(63, for: .lead(.motif))
+    XCTAssertEqual(takes.take(for: .lead(.motif)), 63)
+    takes.set(64, for: .lead(.motif))
+    XCTAssertEqual(takes.take(for: .lead(.motif)), 0, "64 reduces to 0")
+    takes.set(-1, for: .lead(.motif))
+    XCTAssertEqual(takes.take(for: .lead(.motif)), 63, "-1 reduces to 63")
+    takes.set(0, for: .lead(.motif))
+    XCTAssertEqual(takes, GenerateTakes(), "a take of 0 is the same value as never set")
+  }
+
+  func testAPatternWithoutTakesReadsZeroAndASetForItChangesNothing() {
+    XCTAssertTrue(GeneratePattern.lead(.motif).hasTakes)
+    var takes = GenerateTakes()
+    takes.set(5, for: .lead(.motif))
+    let before = takes
+    for pattern in BassPattern.allCases.map(GeneratePattern.bass)
+      + LeadPattern.allCases.filter({ $0 != .motif }).map(GeneratePattern.lead) {
+      XCTAssertFalse(pattern.hasTakes, pattern.title)
+      XCTAssertEqual(takes.take(for: pattern), 0, pattern.title)
+      takes.set(7, for: pattern)
+      XCTAssertEqual(takes.take(for: pattern), 0, "\(pattern.title): a set changes nothing")
+      XCTAssertEqual(takes, before, pattern.title)
+    }
   }
 
   func testTheMotifEntriesShowTheTakeTheyWrite() throws {
@@ -443,16 +479,16 @@ final class GenerateOptionsTests: XCTestCase {
   func testAnEntryTheCurrentMenuOffersGivesItsCommand() throws {
     let snapshot = try fixture()
     let bass = try menu(snapshot, trackId: 1)
-    XCTAssertEqual(try json(GenerateOptions.command(for: bass.groups[0].entries[5], in: snapshot, take: 0, lineage: "")),
+    XCTAssertEqual(try json(GenerateOptions.command(for: bass.groups[0].entries[5], in: snapshot, takes: takes(0), lineage: "")),
                    #"{"cmd":"generateBass","pattern":"walking","scope":[2,3],"trackId":1}"#)
-    XCTAssertEqual(try json(GenerateOptions.command(for: bass.groups[1].entries[0], in: snapshot, take: 0, lineage: "")),
+    XCTAssertEqual(try json(GenerateOptions.command(for: bass.groups[1].entries[0], in: snapshot, takes: takes(0), lineage: "")),
                    #"{"cmd":"generateBass","pattern":"roots","trackId":1}"#)
     let lead = try menu(snapshot, trackId: 2, take: 5)
-    XCTAssertEqual(try json(GenerateOptions.command(for: lead.groups[0].entries[0], in: snapshot, take: 5, lineage: "")),
+    XCTAssertEqual(try json(GenerateOptions.command(for: lead.groups[0].entries[0], in: snapshot, takes: takes(5), lineage: "")),
                    #"{"cmd":"generateLead","pattern":"motif","scope":[2,3],"trackId":2,"variation":5}"#)
-    XCTAssertEqual(try json(GenerateOptions.command(for: lead.groups[1].entries[1], in: snapshot, take: 5, lineage: "")),
+    XCTAssertEqual(try json(GenerateOptions.command(for: lead.groups[1].entries[1], in: snapshot, takes: takes(5), lineage: "")),
                    #"{"cmd":"generateLead","pattern":"motif","trackId":2,"variation":6}"#)
-    XCTAssertEqual(try json(GenerateOptions.command(for: lead.groups[1].entries[4], in: snapshot, take: 5, lineage: "")),
+    XCTAssertEqual(try json(GenerateOptions.command(for: lead.groups[1].entries[4], in: snapshot, takes: takes(5), lineage: "")),
                    #"{"cmd":"generateLead","pattern":"arpeggio","trackId":2}"#)
   }
 
@@ -462,28 +498,28 @@ final class GenerateOptionsTests: XCTestCase {
     let lead = try menu(asLead, trackId: 2)
     let asBass = try fixture(role("bass", of: 2))
     for entry in lead.groups.flatMap(\.entries) {
-      XCTAssertNotNil(GenerateOptions.command(for: entry, in: asLead, take: 0, lineage: ""), entry.title)
-      XCTAssertNil(GenerateOptions.command(for: entry, in: asBass, take: 0, lineage: ""),
+      XCTAssertNotNil(GenerateOptions.command(for: entry, in: asLead, takes: takes(0), lineage: ""), entry.title)
+      XCTAssertNil(GenerateOptions.command(for: entry, in: asBass, takes: takes(0), lineage: ""),
                    "\(entry.title): a lead entry on a track that is Bass now sends nothing")
     }
     // A Bass track's entries once it is Lead.
     let bass = try menu(asLead, trackId: 1)
     let bassNowLead = try fixture(role("lead", of: 1))
     for entry in bass.groups.flatMap(\.entries) {
-      XCTAssertNil(GenerateOptions.command(for: entry, in: bassNowLead, take: 0, lineage: ""), entry.title)
+      XCTAssertNil(GenerateOptions.command(for: entry, in: bassNowLead, takes: takes(0), lineage: ""), entry.title)
     }
     // An Other track's bass entries once it is Lead, its lead entries once it is Bass.
     let other = try menu(try fixture(role("other", of: 2)), trackId: 2)
     let otherBass = other.groups[0].sections[1].entries, otherLead = other.groups[0].sections[0].entries
-    XCTAssertTrue(otherBass.allSatisfy { GenerateOptions.command(for: $0, in: asLead, take: 0, lineage: "") == nil })
-    XCTAssertTrue(otherLead.allSatisfy { GenerateOptions.command(for: $0, in: asBass, take: 0, lineage: "") == nil })
+    XCTAssertTrue(otherBass.allSatisfy { GenerateOptions.command(for: $0, in: asLead, takes: takes(0), lineage: "") == nil })
+    XCTAssertTrue(otherLead.allSatisfy { GenerateOptions.command(for: $0, in: asBass, takes: takes(0), lineage: "") == nil })
     // Other to Lead keeps the lead family offered: an Other menu's lead entry still sends exactly what it said.
-    XCTAssertTrue(otherLead.allSatisfy { GenerateOptions.command(for: $0, in: asLead, take: 0, lineage: "") != nil },
+    XCTAssertTrue(otherLead.allSatisfy { GenerateOptions.command(for: $0, in: asLead, takes: takes(0), lineage: "") != nil },
                   "Other to Lead: the lead family is still offered, the lead entry sends")
     // Lead to Other likewise: a Lead menu's entry clicked after the role became Other is still sent.
     let asOther = try fixture(role("other", of: 2))
     for entry in lead.groups.flatMap(\.entries) {
-      XCTAssertNotNil(GenerateOptions.command(for: entry, in: asOther, take: 0, lineage: ""),
+      XCTAssertNotNil(GenerateOptions.command(for: entry, in: asOther, takes: takes(0), lineage: ""),
                       "Lead to Other: \(entry.title) is still offered")
     }
   }
@@ -491,14 +527,14 @@ final class GenerateOptionsTests: XCTestCase {
   func testATakeChangeWhileTheMenuIsOpenDropsTheMotifEntries() throws {
     let snapshot = try fixture(selecting([]))
     let entries = try menu(snapshot, trackId: 2, take: 3).groups[0].entries
-    XCTAssertNotNil(GenerateOptions.command(for: entries[0], in: snapshot, take: 3, lineage: ""))
-    XCTAssertNotNil(GenerateOptions.command(for: entries[1], in: snapshot, take: 3, lineage: ""))
-    XCTAssertNil(GenerateOptions.command(for: entries[0], in: snapshot, take: 4, lineage: ""),
+    XCTAssertNotNil(GenerateOptions.command(for: entries[0], in: snapshot, takes: takes(3), lineage: ""))
+    XCTAssertNotNil(GenerateOptions.command(for: entries[1], in: snapshot, takes: takes(3), lineage: ""))
+    XCTAssertNil(GenerateOptions.command(for: entries[0], in: snapshot, takes: takes(4), lineage: ""),
                  "Motif, take 4 after the take became 5 elsewhere: the entry no longer describes it")
-    XCTAssertNil(GenerateOptions.command(for: entries[1], in: snapshot, take: 4, lineage: ""),
+    XCTAssertNil(GenerateOptions.command(for: entries[1], in: snapshot, takes: takes(4), lineage: ""),
                  "another take would write take 5 again")
     for entry in entries.dropFirst(2) {
-      XCTAssertNotNil(GenerateOptions.command(for: entry, in: snapshot, take: 4, lineage: ""),
+      XCTAssertNotNil(GenerateOptions.command(for: entry, in: snapshot, takes: takes(4), lineage: ""),
                       "\(entry.title) does not depend on the take")
     }
   }
@@ -511,9 +547,9 @@ final class GenerateOptionsTests: XCTestCase {
       tracks.removeAll { ($0["id"] as? Int) == 2 }
       object["tracks"] = tracks
     }
-    XCTAssertNil(GenerateOptions.command(for: lead, in: gone, take: 0, lineage: ""), "the track was removed")
+    XCTAssertNil(GenerateOptions.command(for: lead, in: gone, takes: takes(0), lineage: ""), "the track was removed")
     let forged = GenerateEntry(pattern: .lead(.heldTone), scope: .chords([2, 3]), trackId: 1)
-    XCTAssertNil(GenerateOptions.command(for: forged, in: snapshot, take: 0, lineage: ""),
+    XCTAssertNil(GenerateOptions.command(for: forged, in: snapshot, takes: takes(0), lineage: ""),
                  "track 1 is Bass: no lead entry is offered for it")
   }
 
@@ -526,8 +562,8 @@ final class GenerateOptionsTests: XCTestCase {
       let offeredForA = try menu(snapshot, trackId: trackId, lineage: "A").groups[0].entries[0]
       XCTAssertEqual(offeredForA.scope, .everyChord)
       XCTAssertEqual(offeredForA.lineage, "A")
-      XCTAssertNotNil(GenerateOptions.command(for: offeredForA, in: snapshot, take: 0, lineage: "A"))
-      XCTAssertNil(GenerateOptions.command(for: offeredForA, in: snapshot, take: 0, lineage: "B"),
+      XCTAssertNotNil(GenerateOptions.command(for: offeredForA, in: snapshot, takes: takes(0), lineage: "A"))
+      XCTAssertNil(GenerateOptions.command(for: offeredForA, in: snapshot, takes: takes(0), lineage: "B"),
                    "the same ids in another document: nothing is replaced there")
       XCTAssertNotEqual(try menu(snapshot, trackId: trackId, lineage: "A"), try menu(snapshot, trackId: trackId, lineage: "B"),
                         "a loaded document redraws the toolbar's menu")
@@ -535,7 +571,7 @@ final class GenerateOptionsTests: XCTestCase {
     let selected = try fixture()
     let walking = try menu(selected, trackId: 1, lineage: "A").groups[0].entries[5]
     XCTAssertEqual(walking.scope, .chords([2, 3]))
-    XCTAssertNil(GenerateOptions.command(for: walking, in: selected, take: 0, lineage: "B"))
+    XCTAssertNil(GenerateOptions.command(for: walking, in: selected, takes: takes(0), lineage: "B"))
   }
 
   func testAnEntryFromAnOlderSelectionSendsNothing() throws {
@@ -543,18 +579,18 @@ final class GenerateOptionsTests: XCTestCase {
     // entry's ids may name other chords now, so it is dropped: the reopened menu shows the new scope.
     for (trackId, pattern) in [(1, GeneratePattern.bass(.walking)), (2, .lead(.stepwise))] {
       let stale = GenerateEntry(pattern: pattern, scope: .chords([2, 3]), trackId: trackId)
-      XCTAssertNotNil(GenerateOptions.command(for: stale, in: try fixture(), take: 0, lineage: ""))
-      XCTAssertNil(GenerateOptions.command(for: stale, in: try fixture(selecting([])), take: 0, lineage: ""),
+      XCTAssertNotNil(GenerateOptions.command(for: stale, in: try fixture(), takes: takes(0), lineage: ""))
+      XCTAssertNil(GenerateOptions.command(for: stale, in: try fixture(selecting([])), takes: takes(0), lineage: ""),
                    "nothing selected any more")
-      XCTAssertNil(GenerateOptions.command(for: stale, in: try fixture(selecting([2])), take: 0, lineage: ""),
+      XCTAssertNil(GenerateOptions.command(for: stale, in: try fixture(selecting([2])), takes: takes(0), lineage: ""),
                    "another selection")
-      XCTAssertNil(GenerateOptions.command(for: stale, in: try fixture { $0["events"] = [Any]() }, take: 0, lineage: ""),
+      XCTAssertNil(GenerateOptions.command(for: stale, in: try fixture { $0["events"] = [Any]() }, takes: takes(0), lineage: ""),
                    "no chords left")
       let everyChord = GenerateEntry(pattern: pattern, scope: .everyChord, trackId: trackId)
-      XCTAssertNotNil(GenerateOptions.command(for: everyChord, in: try fixture(selecting([])), take: 0, lineage: ""))
-      XCTAssertNotNil(GenerateOptions.command(for: everyChord, in: try fixture(selecting([1])), take: 0, lineage: ""),
+      XCTAssertNotNil(GenerateOptions.command(for: everyChord, in: try fixture(selecting([])), takes: takes(0), lineage: ""))
+      XCTAssertNotNil(GenerateOptions.command(for: everyChord, in: try fixture(selecting([1])), takes: takes(0), lineage: ""),
                       "every chord is offered under any selection")
-      XCTAssertNil(GenerateOptions.command(for: everyChord, in: try fixture(emptyProgression), take: 0, lineage: ""),
+      XCTAssertNil(GenerateOptions.command(for: everyChord, in: try fixture(emptyProgression), takes: takes(0), lineage: ""),
                    "an empty progression offers nothing")
     }
   }
@@ -595,15 +631,15 @@ final class GenerateOptionsTests: XCTestCase {
     let timing = RollTiming(snapshot: snapshot)
     var states = RollViewStates()
     states.setViewport(CGSize(width: 600, height: 300), trackId: 2, role: .lead, timing: timing)
-    states.edit(trackId: 2, timing: timing) { state, _, _ in state.motifTake = 7 }
-    let before = GenerateOptions.menu(snapshot, trackId: 2, role: .lead, take: states[2].motifTake)
+    states.edit(trackId: 2, timing: timing) { state, _, _ in state.takes.set(7, for: .lead(.motif)) }
+    let before = GenerateOptions.menu(snapshot, trackId: 2, role: .lead, takes: states[2].takes)
     states.edit(trackId: 2, timing: timing) { state, viewport, timing in
       state.scroll(by: CGSize(width: 200, height: 150), viewport: viewport, timing: timing)
       state.zoomIn(viewport: viewport, timing: timing)
       state.grid = .sixteenthTriplet
     }
-    XCTAssertEqual(GenerateOptions.menu(snapshot, trackId: 2, role: .lead, take: states[2].motifTake), before)
-    XCTAssertEqual(states[2].motifTake, 7)
+    XCTAssertEqual(GenerateOptions.menu(snapshot, trackId: 2, role: .lead, takes: states[2].takes), before)
+    XCTAssertEqual(states[2].takes.take(for: .lead(.motif)), 7)
   }
 
   // MARK: - What happened to a sent generate, and which take the track keeps
@@ -653,15 +689,15 @@ final class GenerateOptionsTests: XCTestCase {
   func testALoadedDocumentStartsEveryTrackAtTake1() {
     let timing = RollTiming(ticksPerBeat: 960, barTicks: 3840, endTick: 15360, minNoteTicks: 30)
     var states = RollViewStates()
-    states.edit(trackId: 1, timing: timing) { state, _, _ in state.motifTake = 9; state.grid = .sixteenthTriplet }
-    states.edit(trackId: 2, timing: timing) { state, _, _ in state.motifTake = 63 }
-    states.resetMotifTakes()
-    XCTAssertEqual(states[1].motifTake, 0)
-    XCTAssertEqual(states[2].motifTake, 0)
+    states.edit(trackId: 1, timing: timing) { state, _, _ in state.takes.set(9, for: .lead(.motif)); state.grid = .sixteenthTriplet }
+    states.edit(trackId: 2, timing: timing) { state, _, _ in state.takes.set(63, for: .lead(.motif)) }
+    states.resetTakes()
+    XCTAssertEqual(states[1].takes.take(for: .lead(.motif)), 0)
+    XCTAssertEqual(states[2].takes.take(for: .lead(.motif)), 0)
     XCTAssertEqual(states[1].grid, .sixteenthTriplet, "only the takes are reset")
     XCTAssertEqual(states.trackIds, [1, 2])
     var untouched = RollViewStates()
-    untouched.resetMotifTakes()
+    untouched.resetTakes()
     XCTAssertEqual(untouched, RollViewStates(), "no entry is made")
   }
 

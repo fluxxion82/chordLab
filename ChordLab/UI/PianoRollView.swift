@@ -62,7 +62,7 @@ struct PianoRollView: View {
                     showsOtherTracks: view.showsOtherTracks, guides: state.guideDisplay, canZoomIn: geometry.canZoomIn,
                     canZoomOut: geometry.canZoomOut,
                     nudges: RollNudge.availability(trackId: track.id, snapshot: snapshot, timing: timing, grid: view.grid),
-                    generate: GenerateOptions.menu(snapshot, trackId: track.id, role: track.role, take: view.motifTake,
+                    generate: GenerateOptions.menu(snapshot, trackId: track.id, role: track.role, takes: view.takes,
                                                    lineage: state.clipboardToken),
                     fitAvailable: FitModel.isAvailable(track: track), fitHelp: FitModel.help(track: track),
                     fitShowing: fitShowing,
@@ -164,7 +164,7 @@ struct RollToolbarActions {
 /// The roll's toolbar (tracks design D14; see `PianoRollView`): plain values and an actions struct, no observed
 /// object, and `Equatable` over the values (the actions are the same setters of the same track, `trackId`), so
 /// with `.equatable()` it re-renders only when a value changes: never on a scroll or a transport push. The Generate
-/// menu's model is one of the values (built from the track's role and Motif take, the selection, Loop and the document
+/// menu's model is one of the values (built from the track's role and takes, the selection, Loop and the document
 /// lineage), so a role, take, selection, Loop (where the Walking note shows) or lineage change updates the menu; the
 /// View menu's values are the guide display and Other tracks, so a choice there updates its checkmarks.
 ///
@@ -191,7 +191,7 @@ struct RollToolbar: View, Equatable {
   let canZoomOut: Bool
   /// Which nudge buttons are enabled (`RollNudge.availability`).
   let nudges: RollNudgeAvailability
-  /// The Generate menu (`GenerateOptions.menu` for this track's role and Motif take): its groups and families, the
+  /// The Generate menu (`GenerateOptions.menu` for this track's role and takes): its groups and families, the
   /// Walking note, whether it is enabled, value and help.
   let generate: GenerateMenu
   /// Whether Fit can open (`FitModel.isAvailable`: the track has an active note; fit design F1).
