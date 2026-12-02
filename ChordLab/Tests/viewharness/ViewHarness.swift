@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// The editor's render harness (per-track instruments plan M3, Task 11.6). Compiles with the editor's SwiftUI views
@@ -617,6 +618,9 @@ struct Scenario {
     .custom(name: "fit-popover", sizes: [ViewHarness.sizes[0]]) { h, _ in h.checkFitPopover() },
     // The roll toolbar with Fit at both sizes, default and widest titles, and an open list across a row switch.
     .custom(name: "roll-toolbar") { h, size in h.checkRollToolbar(size: size) },
+    // The Generate menu's state (generators plan Task 10; generators design G11): the takes and Add sevenths, no
+    // render, one size.
+    .custom(name: "generate-state", sizes: [ViewHarness.sizes[0]]) { h, _ in h.checkGenerateState() },
   ]
 }
 
@@ -1792,5 +1796,430 @@ extension Harness {
     check(window.isVisible == false, "switch: the window was never on screen")
     window.contentView = nil
     window.close()
+  }
+}
+
+// MARK: - The Generate menu's state (generators plan Task 10)
+
+/// How the stub shell answers a generate command in the `generate-state` checks (generators design G11), inside the
+/// send as the plug-in does.
+enum GenerateAnswer {
+  /// The new snapshot, in the same document: the generate was applied.
+  case snapshot
+  /// An error, in the same document: the generate was refused (a track limit, say).
+  case error
+  /// Another document's token, then its snapshot: a host state load replaced the document, so the command was stale.
+  case otherLineage
+  /// Nothing: no plug-in answering.
+  case none
+}
+
+/// What the stub shell answers a generate command with; a check may change it between clicks.
+final class GenerateAnswerBox {
+  var answer: GenerateAnswer = .snapshot
+}
+
+extension Harness {
+  /// The three take patterns (generators design G11) and the track each is clicked on: Riff on Bass (1), Motif on
+  /// Lead (2), Pentatonic riff on the Other track (3, whose menu nests the families).
+  static let takePatterns: [(pattern: GeneratePattern, trackId: Int)] = [
+    (.bass(.riff), 1), (.lead(.motif), 2), (.lead(.pentatonicRiff), 3),
+  ]
+
+  /// The tracks of `generateSnapshot()`.
+  static let generateTrackIds = [1, 2, 3]
+
+  /// The key of track `trackId`'s take of `pattern` in `generateTakes`.
+  static func takeKey(_ trackId: Int, _ pattern: GeneratePattern) -> String { "\(trackId)/\(pattern.wireName)" }
+
+  /// Whether `message` is a generate command (`generateBass` or `generateLead`).
+  static func isGenerate(_ message: ShellStub.Message) -> Bool {
+    guard message.tag == kMsgTagCommand, let cmd = message.json?["cmd"] as? String else { return false }
+    return cmd == "generateBass" || cmd == "generateLead"
+  }
+
+  /// `snapshot-tracks.json` with a third track, Other (id 3, a copy of Lead): Bass 1, Lead 2, Other 3; four chords,
+  /// chords 2 and 3 selected, so every menu's first group is the selection's (`scope` [2, 3]).
+  func generateSnapshot() -> Data {
+    json("snapshot-tracks.json") { object in
+      var tracks = object["tracks"] as! [[String: Any]]
+      var other = tracks[1]
+      other["id"] = 3
+      other["name"] = "Other"
+      other["role"] = "other"
+      tracks.append(other)
+      object["tracks"] = tracks
+    }
+  }
+
+  /// A state on `defaults` (lineage "doc-1") fed `generateSnapshot()`, whose stub shell answers a generate command
+  /// inside the send as `box` says: the snapshot again, an error, another document ("doc-2") and its snapshot, or
+  /// nothing. Other commands get no answer.
+  func generateState(defaults: UserDefaults = MemoryDefaults(),
+                     box: GenerateAnswerBox = GenerateAnswerBox()) -> (ChordLabState, ShellStub) {
+    let shell = ShellStub()
+    let state = ChordLabState(sendCommand: { tag, data in shell.receive(tag: tag, data: data) },
+                              mouseButtonsDown: { false }, clipboardToken: "doc-1", defaults: defaults,
+                              followDismissals: FollowDismissals())
+    shell.onCommand = { [weak state, unowned self] message in
+      guard let state, Self.isGenerate(message) else { return }
+      switch box.answer {
+      case .snapshot: state.applySnapshot(json: generateSnapshot())
+      case .error: state.applyError(json: Data(#"{"schema":1,"error":"a track holds at most 1024 notes"}"#.utf8))
+      case .otherLineage:
+        state.clipboardToken = "doc-2"
+        state.applySnapshot(json: generateSnapshot())
+      case .none: break
+      }
+    }
+    state.applySnapshot(json: generateSnapshot())
+    return (state, shell)
+  }
+
+  /// Every take of the three take patterns on tracks 1–3, keyed by `takeKey`.
+  func generateTakes(_ state: ChordLabState) -> [String: Int] {
+    var takes: [String: Int] = [:]
+    for trackId in Self.generateTrackIds {
+      for (pattern, _) in Self.takePatterns {
+        takes[Self.takeKey(trackId, pattern)] = state.rolls.states[trackId].takes.take(for: pattern)
+      }
+    }
+    return takes
+  }
+
+  /// Gives every track a distinct take of each take pattern, none 0 and none 63 (so no next take wraps to 0, the value
+  /// a reset leaves): track t's take of the n-th pattern of `takePatterns` (n from 1) is 10 t + n.
+  func seedTakes(_ state: ChordLabState) {
+    guard let timing = state.rollTiming else {
+      check(false, "seed: the state has a roll timing after its first snapshot")
+      return
+    }
+    var states = state.rolls.states
+    for trackId in Self.generateTrackIds {
+      for (index, entry) in Self.takePatterns.enumerated() {
+        states.edit(trackId: trackId, timing: timing) { roll, _, _ in
+          roll.takes.set(10 * trackId + index + 1, for: entry.pattern)
+        }
+      }
+    }
+    state.rolls.states = states
+  }
+
+  /// Track `trackId`'s Generate menu as the roll draws it now (`PianoRollView`: the track's role and takes, the
+  /// switch, the lineage); nil for a track the snapshot lacks.
+  func generateMenu(_ state: ChordLabState, trackId: Int) -> GenerateMenu? {
+    guard let snapshot = state.snapshot, let track = snapshot.track(id: trackId) else { return nil }
+    return GenerateOptions.menu(snapshot, trackId: trackId, role: track.role, takes: state.rolls.states[trackId].takes,
+                                sevenths: state.generateSevenths, lineage: state.clipboardToken)
+  }
+
+  /// The entries of `pattern` in the first group (the selection's) of track `trackId`'s menu drawn now: for a take
+  /// pattern its submenu's next take then current take, for any other pattern its one entry.
+  func drawnEntries(_ state: ChordLabState, trackId: Int, pattern: GeneratePattern) -> [GenerateEntry] {
+    generateMenu(state, trackId: trackId)?.groups.first?.entries.filter { $0.pattern == pattern } ?? []
+  }
+
+  /// Every message `shell` received while `body` ran, whatever its tag.
+  func messages(_ shell: ShellStub, _ body: () -> Void) -> [ShellStub.Message] {
+    let before = shell.sent.count
+    body()
+    return Array(shell.sent.dropFirst(before))
+  }
+
+  /// `object` as JSON text with sorted keys, as the stub received it: a JSON boolean prints `true`, a number `1`, so
+  /// two objects are the same message exactly when their texts are equal.
+  static func canonical(_ object: [String: Any]?) -> String {
+    guard let object, let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else {
+      return "<no JSON object>"
+    }
+    return String(decoding: data, as: UTF8.self)
+  }
+
+  /// `messages` on one line: each one's tag and JSON text (for a check's message).
+  static func describe(_ messages: [ShellStub.Message]) -> String {
+    messages.isEmpty ? "nothing sent" : messages.map { "tag \($0.tag) \(canonical($0.json))" }.joined(separator: ", ")
+  }
+
+  /// The whole generate command the editor sends for `pattern` on track `trackId` for the selection (chords 2 and 3),
+  /// as `ChordLabState.send(command:)` stamps it (generators design G12; `CommandLineage`): `cmd`, `trackId`,
+  /// `pattern`, `scope`, `variation` `take` for a take pattern (nil `take`: no key), `"sevenths": true` when
+  /// `sevenths` (no key otherwise), `lineage` the document the menu was drawn for, and `"schema": 1`.
+  static func expectedGenerate(_ pattern: GeneratePattern, trackId: Int, take: Int?, sevenths: Bool,
+                               lineage: String) -> [String: Any] {
+    var command: [String: Any] = ["cmd": pattern.family == .bass ? "generateBass" : "generateLead",
+                                  "trackId": trackId, "pattern": pattern.wireName, "scope": [2, 3],
+                                  "lineage": lineage, "schema": 1]
+    if let take { command["variation"] = take }
+    if sevenths { command["sevenths"] = true }
+    return command
+  }
+
+  /// Whether `sent` is exactly one message, a command (`kMsgTagCommand`) whose JSON is `expected` as a whole (the
+  /// same keys and values, JSON booleans as booleans), and whose `sevenths`, when present, is a JSON boolean
+  /// (`CFBoolean`), not the number 1.
+  static func isOnly(_ sent: [ShellStub.Message], _ expected: [String: Any]) -> Bool {
+    guard sent.count == 1, sent[0].tag == kMsgTagCommand, let json = sent[0].json else { return false }
+    if let sevenths = json["sevenths"], CFGetTypeID(sevenths as CFTypeRef) != CFBooleanGetTypeID() { return false }
+    return canonical(json) == canonical(expected)
+  }
+
+  /// The `generate-state` mode (generators plan Task 10; generators design G11): the takes of each take pattern, the
+  /// three take patterns on one track, the Add sevenths switch, and a lineage change, on states whose stub shell
+  /// answers generate commands itself.
+  func checkGenerateState() {
+    for (pattern, trackId) in Self.takePatterns { checkGenerateTakes(pattern, trackId: trackId) }
+    checkGenerateOneTrack()
+    checkGenerateSevenths()
+    checkGenerateLineageReset()
+  }
+
+  /// The takes of `pattern` clicked on track `trackId`, every other take seeded (`seedTakes`): Next take sends the
+  /// next take and stores it on that track and pattern only, whether the same document applies or refuses it; the
+  /// current take, another document's answer and no answer store nothing; an entry drawn before the take changed sends
+  /// nothing. Every click is checked against all it sent: one message, the whole command, or none.
+  func checkGenerateTakes(_ pattern: GeneratePattern, trackId: Int) {
+    let name = "\(pattern.title) on track \(trackId)"
+    let key = Self.takeKey(trackId, pattern)
+    print("  -- \(name)")
+    // a, b. Next take answered by the same document: applied (a new snapshot), then refused (an error).
+    for answer in [GenerateAnswer.snapshot, .error] {
+      let label = answer == .snapshot ? "a (applied)" : "b (refused)"
+      let box = GenerateAnswerBox()
+      box.answer = answer
+      let (state, shell) = generateState(box: box)
+      seedTakes(state)
+      let before = generateTakes(state)
+      let seeded = before[key] ?? -1
+      let next = GenerateOptions.nextTake(after: seeded)
+      let lineage = state.clipboardToken
+      let drawn = drawnEntries(state, trackId: trackId, pattern: pattern)
+      guard drawn.count == 2, drawn[0].isAnotherTake, drawn[0].take == next, drawn[1].take == seeded else {
+        check(false, "\(name) \(label): the submenu holds Next take (\(next)) then the current take (\(seeded))")
+        continue
+      }
+      let errors = state.errorSerial
+      let sent = messages(shell) { state.generate(drawn[0]) }
+      check(Self.isOnly(sent, Self.expectedGenerate(pattern, trackId: trackId, take: next, sevenths: false,
+                                                    lineage: lineage)),
+            "\(name) \(label): Next take sends one message, the command with variation \(next), lineage \(lineage) "
+              + "and no sevenths (\(Self.describe(sent)))")
+      check(answer == .snapshot ? state.errorSerial == errors : state.errorSerial == errors + 1,
+            "\(name) \(label): the stub answered as asked (errors \(errors) -> \(state.errorSerial))")
+      var expected = before
+      expected[key] = next
+      let after = generateTakes(state)
+      check(after == expected,
+            "\(name) \(label): the take advanced \(seeded) -> \(after[key] ?? -1) on this track and pattern only; "
+              + "every other take stayed")
+    }
+    // c, d, e. The current take (applied), and Next take answered by another document or by nothing: no take stored.
+    for answer in [GenerateAnswer.snapshot, .otherLineage, .none] {
+      let current = answer == .snapshot
+      let label = current ? "c (current take)" : answer == .otherLineage ? "d (another lineage)" : "e (no answer)"
+      let box = GenerateAnswerBox()
+      box.answer = answer
+      let (state, shell) = generateState(box: box)
+      seedTakes(state)
+      let before = generateTakes(state)
+      let seeded = before[key] ?? -1
+      let lineage = state.clipboardToken
+      let drawn = drawnEntries(state, trackId: trackId, pattern: pattern)
+      guard drawn.count == 2 else {
+        check(false, "\(name) \(label): the submenu holds two entries (\(drawn.count))")
+        continue
+      }
+      let entry = current ? drawn[1] : drawn[0]
+      let take = current ? seeded : GenerateOptions.nextTake(after: seeded)
+      let sent = messages(shell) { state.generate(entry) }
+      check(Self.isOnly(sent, Self.expectedGenerate(pattern, trackId: trackId, take: take, sevenths: false,
+                                                    lineage: lineage)),
+            "\(name) \(label): one message, the command with variation \(take) and lineage \(lineage) "
+              + "(\(Self.describe(sent)))")
+      let after = generateTakes(state)
+      if answer == .otherLineage {
+        // The loaded document resets every take (`lineageChanged`) inside the send; the next take is not stored on top.
+        check(state.clipboardToken == "doc-2", "\(name) \(label): the answer came from another document")
+        check(after.values.allSatisfy { $0 == 0 },
+              "\(name) \(label): no take stored; the loaded document left every take at 0 (\(after[key] ?? -1) here)")
+      } else {
+        check(after == before, "\(name) \(label): every take stayed (\(seeded) here, now \(after[key] ?? -1))")
+      }
+    }
+    // f. A stale entry: drawn before the take changed, clicked after.
+    do {
+      let (state, shell) = generateState()
+      seedTakes(state)
+      let seeded = generateTakes(state)[key] ?? -1
+      let next = GenerateOptions.nextTake(after: seeded)
+      let stale = drawnEntries(state, trackId: trackId, pattern: pattern)
+      guard stale.count == 2 else {
+        check(false, "\(name) f (stale): the submenu holds two entries (\(stale.count))")
+        return
+      }
+      state.generate(stale[0])
+      check(generateTakes(state)[key] == next, "\(name) f (stale): the first click advanced the take to \(next)")
+      let before = generateTakes(state)
+      let sentStale = messages(shell) {
+        state.generate(stale[0])
+        state.generate(stale[1])
+      }
+      check(sentStale.isEmpty && generateTakes(state) == before,
+            "\(name) f (stale): Next take and the current take drawn before the take changed send no message at all "
+              + "and store nothing (\(Self.describe(sentStale)))")
+      let lineage = state.clipboardToken
+      let fresh = drawnEntries(state, trackId: trackId, pattern: pattern)
+      let sentFresh = messages(shell) { if let entry = fresh.first { state.generate(entry) } }
+      let nextAgain = GenerateOptions.nextTake(after: next)
+      check(Self.isOnly(sentFresh, Self.expectedGenerate(pattern, trackId: trackId, take: nextAgain, sevenths: false,
+                                                         lineage: lineage)),
+            "\(name) f (stale): Next take of the menu drawn now sends one message, the command with variation "
+              + "\(nextAgain) (\(Self.describe(sentFresh)))")
+    }
+  }
+
+  /// The three take patterns clicked one after another on the one track that offers them all (Other, track 3), every
+  /// take seeded: each Next take sends its whole command, and after each answer exactly that pattern's take on that
+  /// track has advanced, so the take is stored under the clicked entry's pattern, not one read from the track.
+  func checkGenerateOneTrack() {
+    print("  -- the three take patterns on the Other track")
+    let (state, shell) = generateState()
+    seedTakes(state)
+    var expected = generateTakes(state)
+    for (pattern, _) in Self.takePatterns {
+      let key = Self.takeKey(3, pattern)
+      let next = GenerateOptions.nextTake(after: expected[key] ?? -1)
+      let lineage = state.clipboardToken
+      let entry = drawnEntries(state, trackId: 3, pattern: pattern).first
+      let sent = messages(shell) { if let entry { state.generate(entry) } }
+      check(entry?.isAnotherTake == true
+              && Self.isOnly(sent, Self.expectedGenerate(pattern, trackId: 3, take: next, sevenths: false,
+                                                         lineage: lineage)),
+            "one track: \(pattern.title)'s Next take sends one message, the command with variation \(next) "
+              + "(\(Self.describe(sent)))")
+      expected[key] = next
+      let after = generateTakes(state)
+      check(after == expected,
+            "one track: after \(pattern.title), only its take on track 3 advanced (now \(after[key] ?? -1)); the "
+              + "other eight takes are as expected")
+    }
+  }
+
+  /// The Add sevenths switch (generators design G11): off on empty defaults; set on, it publishes once, stores and
+  /// sends nothing, and set on again publishes nothing; a second state on the same defaults starts on; the other
+  /// state's change reaches the first through its defaults observer, once for two notifications; a notification from
+  /// another defaults object is ignored even when the first state's own store disagrees with it; an entry drawn
+  /// before the switch flipped sends nothing; the command carries `"sevenths": true` only with the switch on.
+  func checkGenerateSevenths() {
+    print("  -- Add sevenths")
+    let defaults = MemoryDefaults()
+    let (first, firstShell) = generateState(defaults: defaults)
+    let firstBase = firstShell.sent.count
+    check(!first.generateSevenths, "switch 1: a state made on empty defaults reads Add sevenths off")
+    var published: [Bool] = []
+    let subscription = first.$generateSevenths.dropFirst().sink { published.append($0) }
+    defer { subscription.cancel() }
+    first.setGenerateSevenths(true)
+    check(first.generateSevenths && published == [true],
+          "switch 2: setGenerateSevenths(true) publishes on once (published \(published))")
+    check(defaults.object(forKey: GenerateSevenths.storageKey) as? Bool == true,
+          "switch 2: it is stored as true under \(GenerateSevenths.storageKey)")
+    first.setGenerateSevenths(true)
+    check(first.generateSevenths && published == [true],
+          "switch 2: setGenerateSevenths(true) again publishes nothing (published \(published))")
+    check(firstShell.sent.count == firstBase,
+          "switch 2: setting it twice sent no message (\(Self.describe(Array(firstShell.sent.dropFirst(firstBase)))))")
+
+    // 3, 4. A second editor on the same defaults; its change reaches the first through the observer. `MemoryDefaults`
+    // posts nothing, so the check posts what a real `UserDefaults` posts after a write.
+    let (second, secondShell) = generateState(defaults: defaults)
+    let secondBase = secondShell.sent.count
+    check(second.generateSevenths, "switch 3: a second state made on the same defaults reads on")
+    second.setGenerateSevenths(false)
+    check(first.generateSevenths && defaults.object(forKey: GenerateSevenths.storageKey) as? Bool == false,
+          "switch 4: the second state's change is stored; the first still reads on before any notification")
+    NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: defaults)
+    NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: defaults)
+    drainMainQueue("the defaults observer")
+    check(!first.generateSevenths && published == [true, false],
+          "switch 4: the change reaches the first state through its observer, published once for two notifications "
+            + "(published \(published))")
+    // The first state's own store now disagrees with it (written without a notification): a notification from
+    // another defaults object must not make it re-read; one from its own store must.
+    defaults.set(true, forKey: GenerateSevenths.storageKey)
+    NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: MemoryDefaults())
+    drainMainQueue("the defaults observer")
+    check(!first.generateSevenths && published == [true, false],
+          "switch 4: with its store now on, another defaults object's notification is ignored (published \(published))")
+    NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: defaults)
+    drainMainQueue("the defaults observer")
+    check(first.generateSevenths && published == [true, false, true],
+          "switch 4: its own store's notification makes it re-read on (published \(published))")
+    check(firstShell.sent.count == firstBase && secondShell.sent.count == secondBase,
+          "switch 4: neither state sent any message (\(firstShell.sent.count - firstBase) and "
+            + "\(secondShell.sent.count - secondBase))")
+
+    // 5. Entries drawn before the switch flipped, either way: a take pattern's two and a plain pattern's one.
+    for drawnOn in [false, true] {
+      first.setGenerateSevenths(drawnOn)
+      let drawn = drawnEntries(first, trackId: 1, pattern: .bass(.riff))
+        + drawnEntries(first, trackId: 1, pattern: .bass(.roots))
+      let before = generateTakes(first)
+      first.setGenerateSevenths(!drawnOn)
+      let sent = messages(firstShell) { for entry in drawn { first.generate(entry) } }
+      check(drawn.count == 3 && drawn.allSatisfy { $0.sevenths == drawnOn } && sent.isEmpty
+              && generateTakes(first) == before,
+            "switch 5: Riff's two entries and Roots drawn with the switch \(drawnOn ? "on" : "off") send no message "
+              + "once it is \(drawnOn ? "off" : "on") (\(Self.describe(sent)))")
+    }
+
+    // 6. The command with the switch on and off: each take pattern's Next take, and a plain pattern (Roots).
+    for on in [true, false] {
+      let (state, shell) = generateState(defaults: MemoryDefaults())
+      state.setGenerateSevenths(on)
+      let word = on ? "on" : "off"
+      for (pattern, trackId) in Self.takePatterns {
+        let key = Self.takeKey(trackId, pattern)
+        let next = GenerateOptions.nextTake(after: generateTakes(state)[key] ?? -1)
+        let lineage = state.clipboardToken
+        let entry = drawnEntries(state, trackId: trackId, pattern: pattern).first
+        let sent = messages(shell) { if let entry { state.generate(entry) } }
+        check(Self.isOnly(sent, Self.expectedGenerate(pattern, trackId: trackId, take: next, sevenths: on,
+                                                      lineage: lineage))
+                && generateTakes(state)[key] == next,
+              "switch 6: with the switch \(word), \(pattern.title)'s Next take sends one message, variation \(next) "
+                + (on ? "with \"sevenths\": true" : "and no sevenths key") + ", and advances (\(Self.describe(sent)))")
+      }
+      let lineage = state.clipboardToken
+      let roots = drawnEntries(state, trackId: 1, pattern: .bass(.roots)).first
+      let sent = messages(shell) { if let roots { state.generate(roots) } }
+      check(Self.isOnly(sent, Self.expectedGenerate(.bass(.roots), trackId: 1, take: nil, sevenths: on,
+                                                    lineage: lineage)),
+            "switch 6: with the switch \(word), Roots sends one message, no variation and "
+              + (on ? "\"sevenths\": true" : "no sevenths key") + " (\(Self.describe(sent)))")
+    }
+  }
+
+  /// A lineage change (a host state load, `lineageChanged`) resets every track's three takes to 0 and leaves the Add
+  /// sevenths switch and its stored value, also after the loaded document's snapshot.
+  func checkGenerateLineageReset() {
+    print("  -- lineage change")
+    let defaults = MemoryDefaults()
+    let (state, shell) = generateState(defaults: defaults)
+    seedTakes(state)
+    state.setGenerateSevenths(true)
+    let base = shell.sent.count
+    let seeded = generateTakes(state)
+    check(seeded.values.allSatisfy { $0 != 0 }, "lineage: every take was seeded non-zero (\(seeded.count) takes)")
+    state.clipboardToken = "doc-2"
+    let reset = generateTakes(state)
+    check(reset.count == 9 && reset.values.allSatisfy { $0 == 0 },
+          "lineage: another lineage resets the nine takes to 0")
+    check(state.generateSevenths && defaults.object(forKey: GenerateSevenths.storageKey) as? Bool == true,
+          "lineage: Add sevenths stays on, and stored")
+    state.applySnapshot(json: generateSnapshot())
+    check(generateTakes(state).values.allSatisfy { $0 == 0 } && state.generateSevenths,
+          "lineage: after the loaded document's snapshot the takes are still 0 and the switch still on")
+    check(shell.sent.count == base,
+          "lineage: no message was sent (\(Self.describe(Array(shell.sent.dropFirst(base)))))")
   }
 }
