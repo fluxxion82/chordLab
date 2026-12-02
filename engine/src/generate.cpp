@@ -501,8 +501,9 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
                 break;
             }
             case BassPattern::Riff: {
-                // Motif's starts, but a bass's hits: gated with no gap cap (the note rings until the next one), and a
-                // lone short hit kept as every bass pattern keeps it (no omitShortLoneHit).
+                // Motif's starts, but a bass's hits: gated with no gap cap (a note lasts nine tenths of its gap to the
+                // next hit, however long), and a lone short hit kept as every bass pattern keeps it (no
+                // omitShortLoneHit).
                 const std::vector<int> tones = riffTones(event.chord, bass, doc.projectKey, options);
                 const std::array<int, 4>& shape = riffShape(take / 8);
                 const std::vector<BassHit> hits =

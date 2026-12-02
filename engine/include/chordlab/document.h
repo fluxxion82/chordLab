@@ -734,9 +734,11 @@ public:
     /// exactly as `generateBass` writes a bass line: the same single transaction (ownership removal of active and
     /// inactive notes anchored to the scope's chords, insertion of `generateLead(doc, pattern, scopeEventIds,
     /// options)`'s notes with fresh increasing ids in the generator's order, re-sorting, whole validation), the same
-    /// refusals in the same order with the same words, the same no-op rule, one undo step, any role, and the generated
-    /// notes are not selected. The line is computed over the whole progression and filtered by ownership, so chords
-    /// outside the scope still steer it (generate.h); the capacity limits apply to the replacement actually written.
+    /// refusals in the same order, the same no-op rule, one undo step, any role, and the generated notes are not
+    /// selected. The track, scope, id and validation refusals share their wording with `generateBass`'s; the variation
+    /// refusal for a pattern without takes is family-specific (below). The line is computed over the whole progression
+    /// and filtered by ownership, so chords outside the scope still steer it (generate.h); the capacity limits apply to
+    /// the replacement actually written.
     /// `options.variation` is a take pattern's take (Motif's or Pentatonic riff's, reduced modulo
     /// `kMotifVariationCount` by the generator); it is checked before anything else, on the value as given: a negative
     /// value is refused ("variation must not be negative"), and so is a non-zero one for a pattern without takes

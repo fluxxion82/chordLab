@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <array>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -869,11 +870,18 @@ Pins riff(const Document& doc, int take, bool sevenths = false) {
 TEST_CASE("Riff: the tables keep the promises the takes rely on") {
     // Generators design G5 and Task 4: whatever values the tables hold, every take must start each bar on B, have at
     // least three hits a bar, and the 64 takes over three riff tones must differ.
+    // The plan's Task 4 values, row by row: the take numbering (rhythm v % 8, shape v / 8) is published, so a swapped
+    // pair of rows must fail here even where the promises below still hold.
+    const std::vector<int> planRhythms[8] = {{0, 2, 4, 6}, {0, 3, 6},    {0, 3, 4, 6}, {0, 2, 3, 6},
+                                             {0, 4, 6},    {0, 3, 4, 7}, {0, 1, 4, 5}, {0, 2, 3, 4, 6, 7}};
+    const std::array<int, 4> planShapes[8] = {{0, 0, 2, 0}, {0, 1, 0, 1}, {0, 2, 1, 0}, {0, 0, 0, 0},
+                                              {0, 1, 2, 1}, {0, 2, 0, 3}, {0, 0, 1, 0}, {0, 2, 2, 3}};
     std::vector<std::vector<int>> rhythms;
     for (int r = 0; r < 8; ++r) {
         CAPTURE(r);
         const std::vector<int>& rhythm = riffRhythm(r);
-        CHECK(rhythm.size() >= 3);
+        CHECK(rhythm == planRhythms[r]);
+        REQUIRE(rhythm.size() >= 3);
         CHECK(rhythm.front() == 0);
         CHECK(rhythm.back() <= 7);
         CHECK(std::adjacent_find(rhythm.begin(), rhythm.end(), [](int a, int b) { return a >= b; }) == rhythm.end());
@@ -886,6 +894,7 @@ TEST_CASE("Riff: the tables keep the promises the takes rely on") {
     for (int s = 0; s < 8; ++s) {
         CAPTURE(s);
         const std::array<int, 4>& shape = riffShape(s);
+        CHECK(shape == planShapes[s]);
         CHECK(shape[0] == 0);
         for (int offset : shape) {
             CHECK(offset >= 0);
@@ -951,6 +960,32 @@ TEST_CASE("Riff: takes wrap at 64, and a second bar repeats the first") {
     CHECK(pitchesOf(two) == Ints{36, 36, 48, 36, 36, 36, 48, 36});
 }
 
+TEST_CASE("Riff: the shape restarts at each bar when the bar has an odd number of hits") {
+    // Take 9: 9 % 8 = 1, rhythm {0, 3, 6}, three hits a bar; 9 / 8 = 1, shape {0, 1, 0, 1}. Eight beats of C: slots at
+    // 0, 1440, 2880 and, a bar (3840) on, 3840, 5280, 6720. Tones 36, 43, 48 (n = 3). Bar one: hit indices 0, 1, 2 take
+    // shape entries 0, 1, 0: 36 43 36. Bar two restarts at index 0 and repeats it: 36 43 36. A counter that kept going
+    // would give the fourth hit (tick 3840) index 3, entry shape[3] = 1, and play 43 there, then 36 and 43 again.
+    const Pins nine = riff(docOf({ev(1, kC, 8.0)}), 9);
+    CHECK(startsOf(nine) == Ints{0, 1440, 2880, 3840, 5280, 6720});
+    CHECK(pitchesOf(nine) == Ints{36, 43, 36, 36, 43, 36});
+    // Gaps 1440, 1440, 960 (2880 to 3840), 1440, 1440, 960 (6720 to 7680): lengths 1296, 1296, 864, 1296, 1296, 864;
+    // 100 at each bar's start, 80 at 1440 and 5280 (no pulse), 90 at 2880 and 6720 (pulses).
+    CHECK(lengthsOf(nine) == Ints{1296, 1296, 864, 1296, 1296, 864});
+    CHECK(velocitiesOf(nine) == Ints{100, 80, 90, 100, 80, 90});
+}
+
+TEST_CASE("Riff: a negative take is reduced mathematically by the generator itself") {
+    // The store refuses a negative variation, so only the pure generator sees one. -1 mod 64 = ((-1 % 64) + 64) % 64 =
+    // (-1 + 64) % 64 = 63; INT_MIN = -2^31 = -2^25 * 64 leaves remainder 0, so it is take 0, with no negation of it.
+    const Document doc = docOf({ev(1, kC, 4.0), ev(2, kG, 4.0)});
+    const auto notes = [&](int variation) {
+        return generateBass(doc, BassPattern::Riff, {}, GenerateOptions{variation, false});
+    };
+    CHECK(notes(-1) == notes(63));
+    CHECK(notes(INT_MIN) == notes(0));
+    CHECK_FALSE(notes(63) == notes(0));  // the pair is not vacuous: takes 63 and 0 differ
+}
+
 TEST_CASE("Riff: takes 0 and 1 over one bar of C in 3/4, 6/8, 7/8, 2/2 and 5/4") {
     // Slot j falls at floor(j * M / 8) * subdivision, M the subdivisions in a bar (motifSlotTick). Take 0 plays slots
     // 0, 2, 4, 6 and take 1 slots 0, 3, 6, both with shape {0, 0, 2, 0}: 36 36 48 36 and 36 36 48. Lengths are nine
@@ -1012,18 +1047,24 @@ TEST_CASE("Riff: 64 takes") {
             CAPTURE(take);
             const Pins pins = riff(doc, take, sevenths);
             CHECK(pins == riff(doc, take, sevenths));  // the same call gives the same notes
-            int bar = -1;
+            REQUIRE_FALSE(pins.empty());
             for (const Pin& p : pins) {
                 CHECK(p.pitch >= kBassLowest);
                 CHECK(p.pitch <= kBassHighest + 12);
-                if (p.start / 3840 != bar) {
-                    // The first note of a bar (and of its chord): at the bar's start, on the chord's B.
-                    bar = p.start / 3840;
-                    CHECK(p.start == bar * 3840);
-                    CHECK(p.pitch == bassOfBar[static_cast<std::size_t>(bar)]);
-                }
+                CHECK(p.start >= 0);
+                CHECK(p.start < 2 * 3840);  // nothing beyond the two bars
             }
-            CHECK(bar == 1);
+            // Each bar is one chord, checked on its own: its first note is at the bar's start (a hit at tick 0 and at
+            // tick 3840), and plays the chord's B.
+            for (std::size_t bar = 0; bar < bassOfBar.size(); ++bar) {
+                CAPTURE(bar);
+                const int barStart = static_cast<int>(bar) * 3840;
+                const auto first =
+                    std::find_if(pins.begin(), pins.end(), [&](const Pin& p) { return p.start >= barStart; });
+                REQUIRE(first != pins.end());
+                CHECK(first->start == barStart);
+                CHECK(first->pitch == bassOfBar[bar]);
+            }
             takes.push_back(pins);
         }
         int equalPairs = 0;
@@ -1033,6 +1074,17 @@ TEST_CASE("Riff: 64 takes") {
             }
         }
         CHECK(equalPairs == 0);
+    }
+}
+
+TEST_CASE("Arpeggio, Root-fifth-seventh and Riff: a one-hit C of a quarter beat, [0, 240)") {
+    // The chord spans 240 ticks: one start (0), one gap of 240, gated 240 * 9 / 10 = 216, no gap cap in play; the
+    // chord's start accents 100. B is 36 and the first entry of each pattern's cycle is B (Arpeggio's P[0],
+    // Root-fifth-seventh's entry 0, Riff's tone 0, every shape starting at offset 0).
+    const Document doc = docOf({ev(1, kC, 0.25)});
+    for (BassPattern pattern : {BassPattern::Arpeggio, BassPattern::RootFifthSeventh, BassPattern::Riff}) {
+        CAPTURE(bassPatternName(pattern));
+        CHECK(generated(doc, pattern) == Pins{{0, 216, 36, 100}});
     }
 }
 

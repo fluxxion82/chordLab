@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -533,6 +534,26 @@ TEST_CASE("Motif in 3/4, 2/2 and 5/4") {
           Pins{{0, 864, 72, 100}, {960, 864, 76, 90}, {2400, 864, 79, 80}, {3360, 864, 76, 80}});
 }
 
+TEST_CASE("Motif and Pentatonic riff: the contour restarts at every bar, take 6 over two bars of C") {
+    // Take 6: rhythm 6 = {0, 4, 6}, three hits a bar (motifRhythm(6)), contour 0 = {0, 1, 2, 1}. Eight beats of C in
+    // 4/4: slots at 0, 1920, 2880 and 3840, 5760, 6720. Every gap is capped at the 960 pulse (0 -> 1920 and 3840 ->
+    // 5760 are 1920 long) or is 960 (1920 -> 2880, 2880 -> 3840, 5760 -> 6720, 6720 -> 7680): gated 960 * 9 / 10 = 864
+    // each. Velocities: 100 at the chord start and the bar start 3840, 90 on the pulses 1920, 2880, 5760 and 6720.
+    // Motif over C: T = 60 64 67 72 76 79 84, base 72 (index 3); the fragment's hits take offsets 0, 1, 2: 72 76 79,
+    // and the second bar restarts at offset 0: 72 76 79. (A contour that ran on would give the fourth hit, tick 3840,
+    // offset contour[3] = 1: 76.) Pentatonic riff: P = 60 62 64 67 69 72 74 76 79 81 84, base 72 (index 5): 72 74 76
+    // twice; a contour that ran on would give 74 at tick 3840.
+    REQUIRE(motifRhythm(6) == Ints{0, 4, 6});
+    REQUIRE(motifContour(0) == std::array<int, 4>{0, 1, 2, 1});
+    const Document doc = docOf({ev(1, kC, 8.0)});
+    CHECK(lead(doc, LeadPattern::Motif, {}, 6) ==
+          Pins{{0, 864, 72, 100}, {1920, 864, 76, 90}, {2880, 864, 79, 90},
+               {3840, 864, 72, 100}, {5760, 864, 76, 90}, {6720, 864, 79, 90}});
+    CHECK(lead(doc, LeadPattern::PentatonicRiff, {}, 6) ==
+          Pins{{0, 864, 72, 100}, {1920, 864, 74, 90}, {2880, 864, 76, 90},
+               {3840, 864, 72, 100}, {5760, 864, 74, 90}, {6720, 864, 76, 90}});
+}
+
 TEST_CASE("3/4 C: Guide tones") {
     CHECK(lead(docOf({ev(1, kC, 3.0)}, {3, 4}), LeadPattern::GuideTones) ==
           Pins{{0, 1920, 76, 100}, {1920, 960, 79, 90}});
@@ -825,6 +846,23 @@ TEST_CASE("Arpeggio broken: D-flat major runs upward because its three notes fit
           repeated({73, 80, 77, 80}, 2));
 }
 
+TEST_CASE("Arpeggio broken: the figure is counted from the chord's first hit and does not restart at bars") {
+    // C held for six beats of 3/4, two bars of 2880: subdivision 480, twelve hits at 0, 480, ..., 5280, each gated
+    // 480 * 9 / 10 = 432. W = 72 76 79 (every class of C has a member in [72, 83]), n = 3, order {0, 2, 1, 2}: hit k
+    // plays W[order[k % 4]], 72 79 76 79 repeated three times. Hit 6 is at 2880, the second bar's start: k % 4 = 2, so
+    // 76; a figure restarted at the bar line would play 72 there (and hit 7, at 3360, 76 instead of 79).
+    // Velocities: 100 at each bar's start (0, 2880), 90 on the other pulses (960, 1920, 3840, 4800), 80 between.
+    const Document doc = docOf({ev(1, kC, 6.0)}, {3, 4});
+    const Ints v34{100, 80, 90, 80, 90, 80};
+    Ints velocities = v34;
+    velocities.insert(velocities.end(), v34.begin(), v34.end());
+    const Pins expected = gridPins(repeated({72, 79, 76, 79}, 3), 480, 432, velocities);
+    CHECK(lead(doc, LeadPattern::ArpeggioBroken) == expected);
+    REQUIRE(expected.size() == 12);
+    CHECK(expected[6].start == 2880);
+    CHECK(expected[6].pitch == 76);
+}
+
 TEST_CASE("Arpeggio (up) with sevenths: C alone climbs through B and turns at 84") {
     // T' = 60 64 67 71 72 76 79 83 84 from 72, up: 76 79 83 84, nothing above 84, turns: 83 79 76.
     CHECK(pitchesOf(lead(docOf({ev(1, kC, 4.0)}), LeadPattern::Arpeggio, {}, 0, true)) ==
@@ -1012,6 +1050,32 @@ TEST_CASE("Pentatonic riff: the key's pentatonic, read from the key's own scale"
     // 72 74 76 79 81 84, base 72 (index 5): 72 74 76 74.
     CHECK(pitchesOf(lead(inKey(docOf({ev(1, chordOf(9, "min"), 4.0)}), Key{Tonic{'A', 0}, Mode::Aeolian}),
                          LeadPattern::PentatonicRiff)) == Ints{72, 74, 76, 74});
+}
+
+TEST_CASE("Pentatonic riff: the raised seventh is in the pentatonic of A harmonic and melodic minor") {
+    // Take 8: rhythm 0 = {0, 2, 4, 6}, contour 1 = {0, -1, -2, -1}. Over a lone Am (A C E) in either key the pentatonic
+    // is A C D E G# (the third is minor, so degrees 0, 2, 3, 4, 6 of A B C D E F G#, with the raised seventh G# = 8).
+    // None of the five is Avoid over Am (G# lies below A, not a semitone above a chord note), so P over 60..84 is
+    // 60 62 64 68 69 72 74 76 80 81 84 (C D E G# A, then the next octave). Chord notes A, C, E; the one nearest 72 is
+    // 72 itself (index 5). Offsets 0, -1, -2, -1 give indices 5, 4, 3, 4: 72 69 68 69, G# (68) among them.
+    for (Mode mode : {Mode::HarmonicMinor, Mode::MelodicMinor}) {
+        CAPTURE(static_cast<int>(mode));
+        const Document doc = inKey(docOf({ev(1, chordOf(9, "min"), 4.0)}), Key{Tonic{'A', 0}, mode});
+        CHECK(pitchesOf(lead(doc, LeadPattern::PentatonicRiff, {}, 8)) == Ints{72, 69, 68, 69});
+    }
+}
+
+TEST_CASE("Motif and Pentatonic riff: a negative take is reduced mathematically by the generator itself") {
+    // The store refuses a negative variation, so only the pure generator sees one. -1 mod 64 = ((-1 % 64) + 64) % 64 =
+    // 63; INT_MIN = -2^31 = -2^25 * 64 leaves remainder 0, so it is take 0, with no negation of it.
+    for (LeadPattern pattern : {LeadPattern::Motif, LeadPattern::PentatonicRiff}) {
+        CAPTURE(leadPatternName(pattern));
+        const Document doc = cThenG();
+        const auto notes = [&](int variation) { return generateLead(doc, pattern, {}, GenerateOptions{variation}); };
+        CHECK(notes(-1) == notes(63));
+        CHECK(notes(INT_MIN) == notes(0));
+        CHECK_FALSE(notes(63) == notes(0));  // the pair is not vacuous: takes 63 and 0 differ
+    }
 }
 
 TEST_CASE("Pentatonic riff in 3/4, 6/8 and 7/8: Motif take 0's hits, pitches 72 74 76 74") {

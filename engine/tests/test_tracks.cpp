@@ -3294,9 +3294,9 @@ TEST_CASE("generate: each new pattern writes into a track in one undo step, and 
     }
 }
 
-TEST_CASE("generateBass: Arpeggio at the 1024-note limit is accepted, one note more is refused") {
+TEST_CASE("generateBass: Arpeggio at the 1024-note limit is accepted, a ninth chord of 128 more notes is refused") {
     // A 64-beat chord in 4/4 is 61440 ticks, 128 subdivisions of 480: Arpeggio rides Octaves' hits, one note each.
-    // 8 chords * 128 = 1024 = kMaxNotesPerTrack; a ninth chord asks for 1152.
+    // 8 chords * 128 = 1024 = kMaxNotesPerTrack; a ninth chord of 64 beats asks for 1152.
     const auto build = [](int chords) {
         DocumentStore store;
         for (int i = 0; i < chords; ++i) {
@@ -3316,6 +3316,24 @@ TEST_CASE("generateBass: Arpeggio at the 1024-note limit is accepted, one note m
     CHECK_FALSE(over.generateBass(1, BassPattern::Arpeggio, {}, {}, &refusal));
     CHECK(refusal == "At most 1024 notes per track");
     checkRefused(over, reference);
+}
+
+TEST_CASE("generateBass: Arpeggio one note over the 1024-note limit is refused, the store untouched") {
+    // Eight 64-beat C chords make 8 * 128 = 1024 Arpeggio hits; a ninth chord of a quarter beat (240 ticks, one start
+    // at its own start, a gap of 240 gated to 216) adds exactly one more: 1025.
+    DocumentStore store;
+    for (int i = 0; i < 8; ++i) {
+        REQUIRE(store.appendChord(kC, kMaxLengthBeats) == i + 1);
+    }
+    REQUIRE(store.appendChord(kC, 0.25) == 9);
+    REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+    const std::vector<GeneratedNote> wanted = generateBass(store.doc(), BassPattern::Arpeggio, {});
+    REQUIRE(wanted.size() == static_cast<std::size_t>(kMaxNotesPerTrack) + 1);
+    const DocumentStore reference = store;
+    std::string refusal = "stale";
+    CHECK_FALSE(store.generateBass(1, BassPattern::Arpeggio, {}, {}, &refusal));
+    CHECK(refusal == "At most 1024 notes per track");
+    checkRefused(store, reference);
 }
 
 TEST_CASE("generateBass: a non-contiguous scope keeps exactly the whole line's notes of chords 1 and 3") {
