@@ -226,10 +226,6 @@ std::string colourOf(const Chord& chord, const Key& key) {
     return std::to_string(tone.pitchClass) + (tone.own ? " own" : " key");
 }
 
-int mod12Test(int value) {
-    return ((value % 12) + 12) % 12;
-}
-
 }  // namespace
 
 TEST_CASE("colourTone: the chord's own seventh or sixth") {
@@ -239,11 +235,11 @@ TEST_CASE("colourTone: the chord's own seventh or sixth") {
     CHECK(colourOf(chordOf(0, "m7"), kCMajorKey) == "10 own");    // 10, Bb
     CHECK(colourOf(chordOf(0, "dim7"), kCMajorKey) == "9 own");   // 9 beside a b5 is lettered a seventh: Bbb
     CHECK(colourOf(chordOf(0, "m7b5"), kCMajorKey) == "10 own");  // 10, Bb
+    CHECK(colourOf(chordOf(0, "9"), kCMajorKey) == "10 own");     // 10, Bb (14 is the ninth, degree 1)
     // Step 2, no seventh: the interval below 12 lettered a sixth (chordToneDegree 5).
     CHECK(colourOf(chordOf(0, "6"), kCMajorKey) == "9 own");   // 9, A
     CHECK(colourOf(chordOf(0, "m6"), kCMajorKey) == "9 own");  // 9, A
     CHECK(colourOf(chordOf(0, "69"), kCMajorKey) == "9 own");  // 9, A (14 is the ninth, degree 1)
-    CHECK(colourOf(chordOf(0, "9"), kCMajorKey) == "10 own");  // step 1: 10, Bb (14 is degree 1)
 }
 
 TEST_CASE("colourTone: from the key, C major") {
@@ -253,7 +249,7 @@ TEST_CASE("colourTone: from the key, C major") {
     CHECK(colourOf(chordOf(2, "min"), kCMajorKey) == "0 key");   // D -> C: C = 0, 10 above D, Tension
     CHECK(colourOf(chordOf(4, "min"), kCMajorKey) == "2 key");   // E -> D: D = 2, 10 above E, Tension
     CHECK(colourOf(chordOf(5, "maj"), kCMajorKey) == "4 key");   // F -> E: E = 4, 11 above F, Tension
-    CHECK(colourOf(chordOf(7, "maj"), kCMajorKey) == "5 key");   // G -> F: F = 5, 10 above G, Tension (not above B/D)
+    CHECK(colourOf(chordOf(7, "maj"), kCMajorKey) == "5 key");   // G -> F: F = 5, 10 above G, Tension (E is no chord note)
     CHECK(colourOf(chordOf(9, "min"), kCMajorKey) == "7 key");   // A -> G: G = 7, 10 above A, Tension
     CHECK(colourOf(chordOf(11, "dim"), kCMajorKey) == "9 key");  // B -> A: A = 9, 10 above B, Tension
     CHECK(colourOf(chordOf(0, "sus4"), kCMajorKey) == "11 key");  // C -> B: 11; B is not a semitone above C F G
@@ -319,22 +315,27 @@ TEST_CASE("colourTone: a sweep") {
                 for (const ChordType& type : allChordTypes()) {
                     const Chord chord{root, &type};
                     const ColourTone tone = colourTone(chord, key);
-                    const int interval = mod12Test(tone.pitchClass - root);
+                    const int interval = pitchClassOf(tone.pitchClass - root);
                     bool hasSeventh = false;
                     bool hasSixth = false;
-                    bool holds = false;
                     for (int i : type.intervals) {
                         hasSeventh = hasSeventh || chordToneDegree(type, i) == 6;
                         hasSixth = hasSixth || (i < 12 && chordToneDegree(type, i) == 5);
-                        holds = holds || mod12Test(i) == interval;
                     }
-                    // Not own: 9, 10 or 11 above the root and never Avoid (canonical keys only). Own: a chord tone.
-                    bool bad = tone.pitchClass < 0 || tone.pitchClass > 11 || tone.own != (hasSeventh || hasSixth);
+                    // Every colour note lies 9, 10 or 11 above the root. Own: the type's interval of that size is its
+                    // seventh (degree 6), or its sixth (degree 5) when it has no seventh. Not own: never Avoid
+                    // (canonical keys only).
+                    bool bad = tone.pitchClass < 0 || tone.pitchClass > 11 || interval < 9 ||
+                               tone.own != (hasSeventh || hasSixth);
                     if (!bad && tone.own) {
-                        bad = !holds;
+                        bool held = false;
+                        for (int i : type.intervals) {
+                            held = held || (i == interval && chordToneDegree(type, i) == (hasSeventh ? 6 : 5));
+                        }
+                        bad = !held;
                     } else if (!bad) {
                         const Guide guide = harmonicGuide(chord, key);
-                        bad = interval < 9 || guide.role[static_cast<std::size_t>(tone.pitchClass)] == GuideRole::Avoid;
+                        bad = guide.role[static_cast<std::size_t>(tone.pitchClass)] == GuideRole::Avoid;
                     }
                     if (bad) {
                         CAPTURE(pc);

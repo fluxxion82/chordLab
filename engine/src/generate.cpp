@@ -203,6 +203,7 @@ std::vector<BassHit> bassGridHits(Meter meter, int s, int e, int step, bool full
 
 ColourTone colourTone(const Chord& chord, const Key& projectKey) {
     assert(chord.type != nullptr);
+    assert(chord.root >= 0 && chord.root < 12);
     const ChordType& type = *chord.type;
     // Steps 1 and 2 (generators design G1): the type's own seventh, else its own sixth below the octave.
     std::optional<int> seventh;
