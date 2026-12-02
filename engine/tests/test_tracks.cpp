@@ -3032,18 +3032,43 @@ TEST_CASE("generateLead: Motif's variation; non-zero variation refused for the o
         CHECK_FALSE(store.generateLead(1, pattern, {}, GenerateOptions{INT_MIN}, &refusal));
         CHECK(refusal == "variation must not be negative");
         checkRefused(store, reference);
-        if (pattern != LeadPattern::Motif) {
+        if (!hasTakes(pattern)) {
             for (int variation : {1, 64, INT_MAX}) {
                 CHECK_FALSE(store.generateLead(1, pattern, {}, GenerateOptions{variation}, &refusal));
-                CHECK(refusal == "variation is only supported for motif");
+                CHECK(refusal == "variation is only supported for motif and pentatonicRiff");
                 checkRefused(store, reference);
             }
         }
     }
     // The arguments are checked first: a bad variation is reported even for an unknown track.
     CHECK_FALSE(store.generateLead(9, LeadPattern::HeldTone, {}, GenerateOptions{1}, &refusal));
-    CHECK(refusal == "variation is only supported for motif");
+    CHECK(refusal == "variation is only supported for motif and pentatonicRiff");
     checkRefused(store, reference);
+}
+
+TEST_CASE("generateLead: the take patterns accept any non-negative variation") {
+    // Motif and Pentatonic riff (generators design G8, G12): 1, 64 and INT_MAX are accepted, each a step writing the
+    // pure generator's notes for that variation.
+    for (LeadPattern pattern : {LeadPattern::Motif, LeadPattern::PentatonicRiff}) {
+        CAPTURE(leadPatternName(pattern));
+        REQUIRE(hasTakes(pattern));
+        for (int variation : {1, 64, INT_MAX}) {
+            CAPTURE(variation);
+            DocumentStore store = threeChordsAndLead();
+            const std::vector<GeneratedNote> expected =
+                generateLead(store.doc(), pattern, {}, GenerateOptions{variation});
+            std::string refusal = "stale";
+            checkOneStep(store, [&](DocumentStore& s) {
+                REQUIRE(s.generateLead(1, pattern, {}, GenerateOptions{variation}, &refusal));
+            });
+            CHECK(refusal.empty());
+            REQUIRE(notesOf(store).size() == expected.size());
+            for (std::size_t i = 0; i < expected.size(); ++i) {
+                const TrackNote& n = notesOf(store)[i];
+                CHECK(GeneratedNote{n.anchorEventId, n.offsetTick, n.lengthTicks, n.pitch, n.velocity} == expected[i]);
+            }
+        }
+    }
 }
 
 TEST_CASE("generateLead: refused for an unknown track, no chords, an unknown scope id, exhausted ids") {
@@ -3165,6 +3190,9 @@ TEST_CASE("generate: sevenths is never refused and changes only the patterns tha
     // shown to differ elsewhere ("generateBass: Walking reads sevenths through the store"; test_generate.cpp).
     // The four lead arpeggios read it too (T', G7) and differ here: C gains B (71, 83), so from 72 Up plays 72 76 79 83
     // (not 84), Down 72 71 (not 67), Up and down 72 76 79 83 (W = 72 76 79 83 84), Broken 72 79 76 83 (not 79).
+    // Motif and Guide tones read it (G9) and differ here too. Motif, take 0: F gains its colour E, T' = 60 64 65 69 72
+    // 76 77 81 84, base 72 (index 4): 72 76 77 76, where T gives 72 77 81 77. Guide tones: over C, B becomes the
+    // colour B, (71, 76) from 72 instead of (76, 79). Pentatonic riff never reads it (G8) and stays equal.
     for (int p = 0; p < kBassPatternCount; ++p) {
         const auto pattern = static_cast<BassPattern>(p);
         CAPTURE(bassPatternName(pattern));
@@ -3191,7 +3219,8 @@ TEST_CASE("generate: sevenths is never refused and changes only the patterns tha
         checkOneStep(on, [&](DocumentStore& s) { REQUIRE(s.generateLead(1, pattern, {}, GenerateOptions{0, true}, &refusal)); });
         CHECK(refusal.empty());
         if (pattern == LeadPattern::Arpeggio || pattern == LeadPattern::ArpeggioDown ||
-            pattern == LeadPattern::ArpeggioUpDown || pattern == LeadPattern::ArpeggioBroken) {
+            pattern == LeadPattern::ArpeggioUpDown || pattern == LeadPattern::ArpeggioBroken ||
+            pattern == LeadPattern::Motif || pattern == LeadPattern::GuideTones) {
             CHECK_FALSE(notesOf(on) == notesOf(off));
         } else {
             CHECK(notesOf(on) == notesOf(off));

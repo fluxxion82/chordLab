@@ -5207,7 +5207,7 @@ TEST_CASE("generateLead: replaces the scope's notes in one undo step, every chor
     CHECK(notesOfTrack(store).size() == 24);
     // Every pattern name is accepted, with variation 0 spelled out or not; a baseRevision is not read.
     for (const char* pattern : {"heldTone", "guideTones", "arpeggio", "stepwise", "motif", "followFeel", "colourTone",
-                                "arpeggioDown", "arpeggioUpDown", "arpeggioBroken"}) {
+                                "arpeggioDown", "arpeggioUpDown", "arpeggioBroken", "pentatonicRiff"}) {
         CAPTURE(pattern);
         CHECK(changes(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", pattern}, {"scope", {2}},
                               {"baseRevision", 1}}));
@@ -5243,9 +5243,64 @@ TEST_CASE("generateLead: Motif's variation, reduced modulo 64") {
         CAPTURE(pattern);
         for (const json& v : {json(1), json(64), json(2147483647)}) {
             checkRefusedWith(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", pattern}, {"variation", v}},
-                             "generateLead", "variation is only supported for motif");
+                             "generateLead", "variation is only supported for motif and pentatonicRiff");
         }
     }
+}
+
+TEST_CASE("generateLead: Pentatonic riff's variation, reduced modulo 64") {
+    // C, F, G7 in C major, take 9: rhythm 1 (offsets 0, 1440, 1920, 2880 in each four-beat chord), contour
+    // {0, -1, -2, -1}, through P (the pentatonic C D E G A, Avoid notes dropped). C and F: no pentatonic note is
+    // Avoid, P = 60 62 64 67 69 72 74 76 79 81 84, base 72 (index 5): 72 69 67 69. G7: C is Avoid (a semitone above
+    // B), P = 62 64 67 69 74 76 79 81, base 74 (index 4; D and G are its chord notes): 74 69 67 69.
+    const auto offsetsAndPitches = [](const DocumentStore& s) {
+        std::vector<std::pair<int, int>> out;
+        for (const TrackNote& n : notesOfTrack(s)) {
+            out.emplace_back(n.offsetTick, n.pitch);
+        }
+        return out;
+    };
+    std::vector<std::pair<int, int>> nine;
+    for (int chordIndex : {0, 1, 2}) {
+        const int base = chordIndex == 2 ? 74 : 72;  // C, F; G7
+        nine.insert(nine.end(), {{0, base}, {1440, 69}, {1920, 67}, {2880, 69}});
+    }
+    DocumentStore store = chordsAndNotes();
+    CHECK(changes(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "pentatonicRiff"}, {"variation", 9}}));
+    CHECK(offsetsAndPitches(store) == nine);
+    std::vector<std::pair<int, int>> expected;
+    for (const GeneratedNote& g : generateLead(store.doc(), LeadPattern::PentatonicRiff, {}, GenerateOptions{9})) {
+        expected.emplace_back(g.offsetTick, g.pitch);
+    }
+    CHECK(nine == expected);
+    CHECK(changes(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "pentatonicRiff"}, {"variation", 73}}));
+    CHECK(offsetsAndPitches(store) == nine);
+    CHECK(changes(store,
+                  {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "pentatonicRiff"}, {"variation", 2147483647}}));
+    CHECK(changes(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "pentatonicRiff"}}));
+    CHECK_FALSE(offsetsAndPitches(store) == nine);
+}
+
+TEST_CASE("generateLead: sevenths reaches the generator") {
+    // One 4-beat Dm in C major on a Lead track, Motif take 0. Without the switch T = 62 65 69 74 77 81, base 74: 74 77
+    // 81 77. With it Dm gains its colour C (60 72 84), base 72: 72 74 77 74.
+    const auto pitchesWith = [](const json& sevenths) {
+        DocumentStore store;
+        REQUIRE(store.appendChord(chord(2, "min"), 4.0) == 1);
+        REQUIRE(store.addTrack(TrackRole::Lead) == 1);
+        json cmd = {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "motif"}};
+        if (!sevenths.is_null()) {
+            cmd["sevenths"] = sevenths;
+        }
+        CHECK(changes(store, cmd));
+        std::vector<int> pitches;
+        for (const TrackNote& n : notesOfTrack(store)) {
+            pitches.push_back(n.pitch);
+        }
+        return pitches;
+    };
+    CHECK(pitchesWith(true) == std::vector<int>{72, 74, 77, 74});
+    CHECK(pitchesWith(nullptr) == std::vector<int>{74, 77, 81, 77});
 }
 
 TEST_CASE("generateLead: \"variation\": -0 is the JSON integer 0, accepted for every pattern") {
@@ -5317,7 +5372,7 @@ TEST_CASE("generateLead: every field's type and range error names the field") {
     DocumentStore store = chordsAndNotes();
     const std::string patterns =
         "must be \"heldTone\", \"guideTones\", \"arpeggio\", \"stepwise\", \"motif\", \"followFeel\", \"colourTone\", "
-        "\"arpeggioDown\", \"arpeggioUpDown\" or \"arpeggioBroken\"";
+        "\"arpeggioDown\", \"arpeggioUpDown\", \"arpeggioBroken\" or \"pentatonicRiff\"";
     const std::string variationRange = "\"variation\" must be an integer in 0..2147483647";
     checkError(store, {{"cmd", "generateLead"}, {"pattern", "motif"}}, "missing \"trackId\"");
     for (const json& v : {json("1"), json(1.5), json(nullptr), json(true), json(2147483648ll), json(-2147483649ll)}) {
@@ -5387,11 +5442,12 @@ TEST_CASE("generateBass and generateLead: \"sevenths\" is a boolean, accepted wi
             CHECK(notesOfTrack(with) == notesOfTrack(plain));
         }
     }
-    // Both fields together on a lead command, and with a pattern that does not read either.
+    // Both fields together on a lead command, with a take pattern that does not read sevenths (G8).
     DocumentStore plain = chordsAndNotes();
-    REQUIRE(changes(plain, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "motif"}, {"variation", 9}}));
+    REQUIRE(changes(plain, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "pentatonicRiff"}, {"variation", 9}}));
     DocumentStore with = chordsAndNotes();
-    CHECK(changes(with, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "motif"}, {"variation", 9}, {"sevenths", true}}));
+    CHECK(changes(with, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "pentatonicRiff"}, {"variation", 9},
+                         {"sevenths", true}}));
     CHECK(notesOfTrack(with) == notesOfTrack(plain));
 }
 

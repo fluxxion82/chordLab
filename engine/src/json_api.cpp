@@ -1646,12 +1646,12 @@ bool parseGenerateBass(Fields& fields, Command& out, std::vector<int>& ids, std:
 }
 
 /// `generateLead {trackId, pattern, scope?, variation?, sevenths?}`: `pattern` one of the `leadPatternName` names (missing is
-/// "missing \"pattern\"", anything else one message listing the ten); `scope` as `generateBass`'s; `variation` absent
-/// (0) or a JSON integer in 0..INT_MAX, read at 64 bits before narrowing (a negative, fractional, boolean, null,
-/// string or larger value is an error naming the field). Whether a non-zero variation suits the pattern is the store's
-/// call (`DocumentStore::generateLead` refuses it for every pattern without takes). `sevenths` absent (false) or a JSON
-/// boolean (anything else is `"sevenths" must be true or false`), accepted with every pattern and ignored where the
-/// pattern does not read it (generators design G9). No `baseRevision`: not a drag.
+/// "missing \"pattern\"", anything else one message listing the eleven); `scope` as `generateBass`'s; `variation`
+/// absent (0) or a JSON integer in 0..INT_MAX, read at 64 bits before narrowing (a negative, fractional, boolean,
+/// null, string or larger value is an error naming the field). Whether a non-zero variation suits the pattern is the
+/// store's call (`DocumentStore::generateLead` refuses it for every pattern without takes). `sevenths` absent (false)
+/// or a JSON boolean (anything else is `"sevenths" must be true or false`), accepted with every pattern and ignored
+/// where the pattern does not read it (generators design G9). No `baseRevision`: not a drag.
 bool parseGenerateLead(Fields& fields, Command& out, std::vector<int>& ids, std::string& error) {
     out.kind = Command::Kind::GenerateLead;
     if (!fields.getInt("trackId", out.id)) {

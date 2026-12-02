@@ -6,9 +6,11 @@
 #include "chordlab/compiler.h"
 #include "chordlab/document.h"
 #include "chordlab/feel.h"
+#include "chordlab/guide.h"
 #include "chordlab/meter.h"
 #include "chordlab/tracks.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -181,7 +183,7 @@ Document sixTwoFiveOne() {
 const LeadPattern kAllLead[] = {LeadPattern::HeldTone,     LeadPattern::GuideTones,     LeadPattern::Arpeggio,
                                 LeadPattern::Stepwise,     LeadPattern::Motif,          LeadPattern::FollowFeel,
                                 LeadPattern::ColourTone,   LeadPattern::ArpeggioDown,   LeadPattern::ArpeggioUpDown,
-                                LeadPattern::ArpeggioBroken};
+                                LeadPattern::ArpeggioBroken, LeadPattern::PentatonicRiff};
 
 /// The four arpeggio patterns (generators design G7), the ones that read `T'`.
 const LeadPattern kArpeggios[] = {LeadPattern::Arpeggio, LeadPattern::ArpeggioDown, LeadPattern::ArpeggioUpDown,
@@ -220,10 +222,11 @@ Ints repeated(const Ints& pitches, int times) {
 
 // --- names, constants and helpers ----------------------------------------------------------------
 
-TEST_CASE("leadPatternName / leadPatternFromName: one table, ten names, exact spelling") {
-    const char* const names[] = {"heldTone",   "guideTones",   "arpeggio",       "stepwise",      "motif",
-                                 "followFeel", "colourTone",   "arpeggioDown",   "arpeggioUpDown", "arpeggioBroken"};
-    static_assert(kLeadPatternCount == 10, "ten lead patterns");
+TEST_CASE("leadPatternName / leadPatternFromName: one table, eleven names, exact spelling") {
+    const char* const names[] = {"heldTone",   "guideTones",   "arpeggio",       "stepwise",       "motif",
+                                 "followFeel", "colourTone",   "arpeggioDown",   "arpeggioUpDown", "arpeggioBroken",
+                                 "pentatonicRiff"};
+    static_assert(kLeadPatternCount == 11, "eleven lead patterns");
     static_assert(sizeof(names) / sizeof(names[0]) == kLeadPatternCount, "one name per pattern");
     for (int i = 0; i < kLeadPatternCount; ++i) {
         const auto pattern = static_cast<LeadPattern>(i);
@@ -428,9 +431,11 @@ TEST_CASE("C -> G: Motif, variation 9 (rhythm 1, contour 1); 73 equals 9") {
     CHECK(lead(cThenG(), LeadPattern::Motif, {}, 64) == lead(cThenG(), LeadPattern::Motif, {}, 0));
 }
 
-TEST_CASE("variation is read by Motif only") {
+TEST_CASE("variation is read by the take patterns only") {
+    CHECK(hasTakes(LeadPattern::Motif));
+    CHECK(hasTakes(LeadPattern::PentatonicRiff));
     for (LeadPattern pattern : kAllLead) {
-        if (pattern != LeadPattern::Motif) {
+        if (!hasTakes(pattern)) {
             CHECK(rawPins(cThenG(), pattern, {}, GenerateOptions{9}) == rawPins(cThenG(), pattern, {}, GenerateOptions{}));
         }
     }
@@ -924,4 +929,208 @@ TEST_CASE("Scope {3, 1} of C -> G -> Am: each new pattern keeps exactly chords 1
             CHECK(lead(doc, pattern, {3, 1}, 0, sevenths) == expected);
         }
     }
+}
+
+// --- Pentatonic riff (generators design G8); Motif and Guide tones with sevenths (G9) ------------------------------
+
+namespace {
+
+/// `doc` heard in `key`.
+Document inKey(Document doc, Key key) {
+    doc.projectKey = key;
+    return doc;
+}
+
+}  // namespace
+
+TEST_CASE("C -> G: Pentatonic riff, take 0") {
+    // Take 0 is Motif's: rhythm {0, 2, 4, 6} (the four pulses, gaps of 960 capped at the 960 pulse, gated 864),
+    // contour {0, 1, 2, 1}. C major's pentatonic is C D E G A (E lies 4 above C: degrees 0, 1, 2, 4, 5).
+    // C: none of the five is Avoid over C, P = 60 62 64 67 69 72 74 76 79 81 84; the chord notes nearest 72 is 72
+    // (index 5): 72 74 76 74. G: C is Avoid over G (a semitone above B) and drops out, P = 62 64 67 69 74 76 79 81;
+    // of the chord notes D and G, 74 is nearest 72 (index 4): 74 76 79 76.
+    const Pins expected{{0, 864, 72, 100},    {960, 864, 74, 90},  {1920, 864, 76, 90}, {2880, 864, 74, 90},
+                        {3840, 864, 74, 100}, {4800, 864, 76, 90}, {5760, 864, 79, 90}, {6720, 864, 76, 90}};
+    CHECK(lead(cThenG(), LeadPattern::PentatonicRiff) == expected);
+    CHECK(lead(cThenG(), LeadPattern::PentatonicRiff, {}, 64) == expected);  // 64 is take 0
+}
+
+TEST_CASE("Pentatonic riff: take 9 over C") {
+    // Take 9: rhythm 1 (slots 0, 3, 4, 6 at 0, 1440, 1920, 2880; gaps 1440 -> 960 cap, 480, 960, 960; gated 864,
+    // 432, 864, 864; 1440 is off the pulse, 80) and contour 1 {0, -1, -2, -1}: from P[5] = 72, P[4] = 69, P[3] = 67.
+    const Pins expected{{0, 864, 72, 100}, {1440, 432, 69, 80}, {1920, 864, 67, 90}, {2880, 864, 69, 90}};
+    CHECK(lead(docOf({ev(1, kC, 4.0)}), LeadPattern::PentatonicRiff, {}, 9) == expected);
+    CHECK(lead(docOf({ev(1, kC, 4.0)}), LeadPattern::PentatonicRiff, {}, 73) == expected);  // 73 is take 9
+    // The same notes open C -> G.
+    Pins first;
+    for (const Pin& p : lead(cThenG(), LeadPattern::PentatonicRiff, {}, 9)) {
+        if (p.start < 3840) {
+            first.push_back(p);
+        }
+    }
+    CHECK(first == expected);
+}
+
+TEST_CASE("Pentatonic riff: E7 keeps G, a Tension by the dominant exception, though G-sharp replaced it") {
+    // E7 in C major: E Root, D a ChordTone, C and G Tensions (b13 and #9, the dominant exception), A Avoid (a
+    // semitone above G#). P = the classes C D E G: 60 62 64 67 72 74 76 79 84. The chord notes in P are D and E; 74
+    // is nearest 72 (index 5): 74 76 79 76. G is in P though the chord scale (C D E F G# A B) has no G.
+    const Document doc = docOf({ev(1, chordOf(4, "7"), 4.0)});
+    CHECK(pitchesOf(lead(doc, LeadPattern::PentatonicRiff)) == Ints{74, 76, 79, 76});
+}
+
+TEST_CASE("Pentatonic riff: the key's pentatonic, read from the key's own scale") {
+    // Third major (scale[2] 4 above the tonic): degrees 0, 1, 2, 4, 5; else 0, 2, 3, 4, 6.
+    struct Case {
+        Key key;
+        Chord tonic;
+        std::array<int, 5> pentatonic;
+    };
+    const Case cases[] = {
+        {Key{Tonic{'A', 0}, Mode::Aeolian}, chordOf(9, "min"), {9, 0, 2, 4, 7}},         // A C D E G
+        {Key{Tonic{'D', 0}, Mode::Dorian}, chordOf(2, "min"), {2, 5, 7, 9, 0}},          // D F G A C
+        {Key{Tonic{'C', 0}, Mode::Lydian}, chordOf(0, "maj"), {0, 2, 4, 7, 9}},          // C D E G A
+        {Key{Tonic{'B', 0}, Mode::Locrian}, chordOf(11, "dim"), {11, 2, 4, 5, 9}},       // B D E F A
+        {Key{Tonic{'A', 0}, Mode::HarmonicMinor}, chordOf(9, "min"), {9, 0, 2, 4, 8}},   // A C D E G#
+        {Key{Tonic{'A', 0}, Mode::MelodicMinor}, chordOf(9, "min"), {9, 0, 2, 4, 8}},    // A C D E G#
+    };
+    for (const Case& c : cases) {
+        CAPTURE(c.tonic.root);
+        CAPTURE(static_cast<int>(c.key.mode));
+        const Document doc = inKey(docOf({ev(1, c.tonic, 4.0)}), c.key);
+        for (int v = 0; v < kMotifVariationCount; ++v) {
+            CAPTURE(v);
+            const Pins pins = lead(doc, LeadPattern::PentatonicRiff, {}, v);
+            REQUIRE_FALSE(pins.empty());
+            for (const Pin& p : pins) {
+                CHECK(std::find(c.pentatonic.begin(), c.pentatonic.end(), p.pitch % 12) != c.pentatonic.end());
+            }
+        }
+    }
+    // Am in A minor, take 0: B and F are not in the pentatonic, none of A C D E G is Avoid over Am, P = 60 62 64 67 69
+    // 72 74 76 79 81 84, base 72 (index 5): 72 74 76 74.
+    CHECK(pitchesOf(lead(inKey(docOf({ev(1, chordOf(9, "min"), 4.0)}), Key{Tonic{'A', 0}, Mode::Aeolian}),
+                         LeadPattern::PentatonicRiff)) == Ints{72, 74, 76, 74});
+}
+
+TEST_CASE("Pentatonic riff in 3/4, 6/8 and 7/8: Motif take 0's hits, pitches 72 74 76 74") {
+    // 3/4: M = 6, slots 0, 2, 4, 6 at 0, 480 (floor(12 / 8) = 1 subdivision), 1440 (3), 1920 (4); gaps 480, 960, 480,
+    // 960 (to 2880), capped at the 960 pulse, gated 432, 864, 432, 864; 480 and 1440 are off the pulse (80), 1920 on
+    // it (90).
+    const Document threeFour = docOf({ev(1, kC, 3.0)}, {3, 4});
+    CHECK(lead(threeFour, LeadPattern::PentatonicRiff) ==
+          Pins{{0, 432, 72, 100}, {480, 864, 74, 80}, {1440, 432, 76, 80}, {1920, 864, 74, 90}});
+    // 6/8 and 7/8: the hits of the file's "6/8 C" and "7/8 C" Motif pins, with P's pitches.
+    CHECK(lead(docOf({ev(1, kC, 3.0)}, {6, 8}), LeadPattern::PentatonicRiff) ==
+          Pins{{0, 432, 72, 100}, {480, 864, 74, 80}, {1440, 432, 76, 90}, {1920, 864, 74, 80}});
+    CHECK(lead(docOf({ev(1, kC, 3.5)}, {7, 8}), LeadPattern::PentatonicRiff) ==
+          Pins{{0, 432, 72, 100}, {720, 432, 74, 80}, {1680, 432, 76, 80}, {2400, 432, 74, 90}});
+    // In each meter the hits are Motif's own.
+    for (const Document& doc : {threeFour, docOf({ev(1, kC, 3.0)}, {6, 8}), docOf({ev(1, kC, 3.5)}, {7, 8})}) {
+        const Pins riff = lead(doc, LeadPattern::PentatonicRiff);
+        const Pins motif = lead(doc, LeadPattern::Motif);
+        REQUIRE(riff.size() == motif.size());
+        for (std::size_t k = 0; k < riff.size(); ++k) {
+            CHECK(riff[k].start == motif[k].start);
+            CHECK(riff[k].length == motif[k].length);
+            CHECK(riff[k].velocity == motif[k].velocity);
+        }
+    }
+}
+
+TEST_CASE("Pentatonic riff: a one-hit C of a quarter beat, [0, 240)") {
+    // One start; the gap 240 under the 960 cap, gated 216; the base 72.
+    CHECK(lead(docOf({ev(1, kC, 0.25)}), LeadPattern::PentatonicRiff) == Pins{{0, 216, 72, 100}});
+}
+
+TEST_CASE("Pentatonic riff: a chord with no pentatonic chord note plays Motif's notes, sevenths off") {
+    // D-flat major in C major: none of Db, F, Ab is in C D E G A, so no member of P is a Root or ChordTone.
+    const Document doc = docOf({ev(1, chordOf(1, "maj"), 4.0)});
+    for (int v = 0; v < kMotifVariationCount; ++v) {
+        CAPTURE(v);
+        const Pins motif = lead(doc, LeadPattern::Motif, {}, v, false);
+        REQUIRE_FALSE(motif.empty());
+        CHECK(lead(doc, LeadPattern::PentatonicRiff, {}, v, false) == motif);
+        CHECK(lead(doc, LeadPattern::PentatonicRiff, {}, v, true) == motif);
+    }
+    // With the switch on Motif itself reads T' (Db gains its colour C), so the fallback is not Motif-with-the-switch.
+    CHECK_FALSE(lead(doc, LeadPattern::Motif, {}, 0, true) == lead(doc, LeadPattern::Motif, {}, 0, false));
+}
+
+TEST_CASE("Pentatonic riff: 64 takes over C -> G -> Am -> F") {
+    const Chord chords[] = {kC, kG, chordOf(9, "min"), chordOf(5, "maj")};
+    const Document doc = docOf({ev(1, chords[0], 4.0), ev(2, chords[1], 4.0), ev(3, chords[2], 4.0),
+                                ev(4, chords[3], 4.0)});
+    std::vector<Pins> takes;
+    for (int v = 0; v < kMotifVariationCount; ++v) {
+        CAPTURE(v);
+        const Pins pins = lead(doc, LeadPattern::PentatonicRiff, {}, v);
+        REQUIRE_FALSE(pins.empty());
+        for (int c = 0; c < 4; ++c) {
+            const Guide guide = harmonicGuide(chords[c], doc.projectKey);
+            for (const Pin& p : pins) {
+                if (p.start >= 3840 * c && p.start < 3840 * (c + 1)) {
+                    CHECK(p.pitch >= kLeadLowest);
+                    CHECK(p.pitch <= kLeadHighest);
+                    CHECK(guide.role[static_cast<std::size_t>(p.pitch % 12)] != GuideRole::Avoid);
+                }
+            }
+            CHECK(from(pins, 3840 * c).front().start == 3840 * c);
+        }
+        for (const Pins& other : takes) {
+            CHECK_FALSE(other == pins);
+        }
+        CHECK(lead(doc, LeadPattern::PentatonicRiff, {}, v) == pins);
+        CHECK(lead(doc, LeadPattern::PentatonicRiff, {}, v, true) == pins);
+        takes.push_back(pins);
+    }
+}
+
+TEST_CASE("Pentatonic riff: scope {3, 1} of C -> G -> Am keeps exactly chords 1 and 3 of the whole line") {
+    const Document doc = docOf({ev(1, kC, 4.0), ev(2, kG, 4.0), ev(3, chordOf(9, "min"), 4.0)});
+    for (int v : {0, 9, 63}) {
+        CAPTURE(v);
+        Pins expected;
+        for (const Pin& p : lead(doc, LeadPattern::PentatonicRiff, {}, v)) {
+            if (p.start < 3840 || p.start >= 7680) {
+                expected.push_back(p);
+            }
+        }
+        REQUIRE_FALSE(expected.empty());
+        CHECK(lead(doc, LeadPattern::PentatonicRiff, {3, 1}, v) == expected);
+    }
+}
+
+TEST_CASE("Motif with sevenths, C -> G, take 0") {
+    // C: T' = 60 64 67 71 72 76 79 83 84 (B added), base 72 (index 4): 72 76 79 76, as without the switch (71 lies
+    // below the base and contour {0, 1, 2, 1} never goes below it). G: T' = 62 65 67 71 74 77 79 83 (F added), base 71
+    // (index 3): 71 74 77 74; off, T = 62 67 71 74 79 83, base 71 (index 2): 71 74 79 74.
+    CHECK(lead(cThenG(), LeadPattern::Motif, {}, 0, true) ==
+          Pins{{0, 864, 72, 100},    {960, 864, 76, 90},  {1920, 864, 79, 90}, {2880, 864, 76, 90},
+               {3840, 864, 71, 100}, {4800, 864, 74, 90}, {5760, 864, 77, 90}, {6720, 864, 74, 90}});
+}
+
+TEST_CASE("Motif with sevenths: Dm alone, take 0") {
+    // Off: T = 62 65 69 74 77 81, base 74 (index 3; 69 is 3 away, 74 2): 74 77 81 77. On: the colour C adds 60 72 84,
+    // T' = 60 62 65 69 72 74 77 81 84, base 72 (index 4): 72 74 77 74.
+    const Document doc = docOf({ev(1, chordOf(2, "min"), 4.0)});
+    CHECK(pitchesOf(lead(doc, LeadPattern::Motif)) == Ints{74, 77, 81, 77});
+    CHECK(pitchesOf(lead(doc, LeadPattern::Motif, {}, 0, true)) == Ints{72, 74, 77, 74});
+}
+
+TEST_CASE("Guide tones with sevenths, C -> G") {
+    // C: A = E, B = the colour B (not G). Pairs within 7 semitones of E and B pitches; from 72 the least by
+    // (|a - 72|, |b - a|, -a, -b) is (71, 76): (1, 5). G: A = B, B = the colour F; from 76, a = 77 is nearest (1 away);
+    // (77, 71) and (77, 83) tie on (1, 6, -77) and -83 < -71 picks 83.
+    CHECK(lead(cThenG(), LeadPattern::GuideTones, {}, 0, true) ==
+          Pins{{0, 1920, 71, 100}, {1920, 1920, 76, 90}, {3840, 1920, 77, 100}, {5760, 1920, 83, 90}});
+}
+
+TEST_CASE("Guide tones with sevenths: a chord with a colour of its own is unchanged") {
+    // Am7, Dm7, G7 and Cmaj7 have their own sevenths; C6 its own sixth (E and G either way).
+    CHECK(lead(sixTwoFiveOne(), LeadPattern::GuideTones, {}, 0, true) ==
+          lead(sixTwoFiveOne(), LeadPattern::GuideTones));
+    const Document six = docOf({ev(1, chordOf(0, "6"), 4.0)});
+    CHECK(lead(six, LeadPattern::GuideTones, {}, 0, true) == lead(six, LeadPattern::GuideTones));
+    CHECK(lead(six, LeadPattern::GuideTones) == Pins{{0, 1920, 76, 100}, {1920, 1920, 79, 90}});
 }

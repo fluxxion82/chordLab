@@ -4,6 +4,7 @@
 #include "chordlab/document.h"
 #include "chordlab/feel.h"
 #include "chordlab/guide.h"
+#include "chordlab/scale.h"
 #include "chordlab/symbol.h"
 #include "chordlab/tracks.h"
 
@@ -20,7 +21,7 @@ static_assert(kMinBassHitTicks == kMinTrackNoteTicks, "every generated note fits
 static_assert(kBassHighest - kBassLowest == 11, "the bass register holds each pitch class exactly once");
 static_assert(static_cast<int>(BassPattern::Riff) == kBassPatternCount - 1,
               "the name table covers the enum");
-static_assert(static_cast<int>(LeadPattern::ArpeggioBroken) == kLeadPatternCount - 1,
+static_assert(static_cast<int>(LeadPattern::PentatonicRiff) == kLeadPatternCount - 1,
               "the lead name table covers the enum");
 static_assert(kLeadLowest <= kLeadSeed && kLeadSeed <= kLeadHighest, "the seed lies in the lead register");
 static_assert(kLeadHighest - kLeadLowest >= 11, "the lead register holds every pitch class");
@@ -32,9 +33,9 @@ constexpr const char* kPatternNames[] = {"roots",   "rootPulse", "rootFifth",   
 static_assert(sizeof(kPatternNames) / sizeof(kPatternNames[0]) == static_cast<std::size_t>(kBassPatternCount),
               "one name per pattern");
 
-constexpr const char* kLeadPatternNames[] = {"heldTone",     "guideTones",     "arpeggio",      "stepwise",
-                                             "motif",        "followFeel",     "colourTone",    "arpeggioDown",
-                                             "arpeggioUpDown", "arpeggioBroken"};
+constexpr const char* kLeadPatternNames[] = {"heldTone",       "guideTones",     "arpeggio",       "stepwise",
+                                             "motif",          "followFeel",     "colourTone",     "arpeggioDown",
+                                             "arpeggioUpDown", "arpeggioBroken", "pentatonicRiff"};
 static_assert(sizeof(kLeadPatternNames) / sizeof(kLeadPatternNames[0]) == static_cast<std::size_t>(kLeadPatternCount),
               "one name per lead pattern");
 
@@ -664,9 +665,14 @@ void arpeggioBrokenOf(const std::vector<int>& tones, const std::vector<GridHit>&
     }
 }
 
-/// Guide tones over one chord (D22), from `previous`.
-void guideTonesOf(const Chord& chord, Meter meter, int s, int e, int previous, std::vector<LeadNote>& notes) {
-    const std::pair<int, std::optional<int>> classes = guideToneClasses(chord);
+/// Guide tones over one chord (D22), from `previous`. `colourClass`, when given, replaces `guideToneClasses`' B
+/// unless it equals A (the colour note of a chord without one of its own under `sevenths`, generators design G9).
+void guideTonesOf(const Chord& chord, std::optional<int> colourClass, Meter meter, int s, int e, int previous,
+                  std::vector<LeadNote>& notes) {
+    std::pair<int, std::optional<int>> classes = guideToneClasses(chord);
+    if (colourClass && mod12(*colourClass) != classes.first) {
+        classes.second = mod12(*colourClass);
+    }
     const std::vector<int> as = leadPitchesOf(classes.first);
     if (!classes.second) {
         for (const GridHit& h : leadSpanHit(meter, s, e)) {
@@ -801,6 +807,46 @@ void stepwiseOf(const LeadSets& sets, Meter meter, int s, int e, int previous, i
     }
     for (std::size_t k = 0; k < n; ++k) {
         notes.push_back(LeadNote{hits[k].start, hits[k].length, pitches[k], hits[k].velocity});
+    }
+}
+
+/// The key's pentatonic (generators design G8), by absolute pitch class: of `scalePitchClasses` in degree order, the
+/// degrees 0, 1, 2, 4, 5 when the third degree lies 4 semitones above the tonic, else the degrees 0, 2, 3, 4, 6.
+std::array<bool, 12> keyPentatonic(const Key& key) {
+    const PitchClass tonic = key.tonicPc();
+    const std::array<PitchClass, 7> scale = scalePitchClasses(tonic, key.mode);
+    const bool majorThird = mod12(scale[2] - tonic) == 4;
+    const std::array<std::size_t, 5> degrees =
+        majorThird ? std::array<std::size_t, 5>{0, 1, 2, 4, 5} : std::array<std::size_t, 5>{0, 2, 3, 4, 6};
+    std::array<bool, 12> in{};
+    for (std::size_t d : degrees) {
+        in[static_cast<std::size_t>(mod12(scale[d]))] = true;
+    }
+    return in;
+}
+
+/// Motif's figure over one chord's `hits` (D22, and Pentatonic riff's, generators design G8): one fragment per
+/// chord/bar intersection, whose first kept hit sets the base, the member of `bases` nearest `kLeadSeed`, and restarts
+/// the contour; hit k of a fragment plays `tones[motifReflectIndex(|tones|, index of base, contour[k % 4])]`.
+/// `tones` is ascending; `bases` is a non-empty subset of it.
+void motifOf(const std::vector<int>& tones, const std::vector<int>& bases, const std::vector<GridHit>& hits, int bar,
+             const std::array<int, 4>& contour, std::vector<LeadNote>& notes) {
+    // The base is the tone nearest the seed, never the previous note (replaces D22's rule, which ratcheted the line
+    // to an edge of the register): no state is carried between fragments.
+    const int base = nearestPitch(bases, kLeadSeed);
+    const auto found = std::lower_bound(tones.begin(), tones.end(), base);
+    assert(found != tones.end() && *found == base);
+    const int baseIndex = static_cast<int>(found - tones.begin());
+    int fragmentBar = -1;
+    std::size_t k = 0;
+    for (const GridHit& h : hits) {
+        if (h.start / bar != fragmentBar) {
+            fragmentBar = h.start / bar;
+            k = 0;
+        }
+        const int index = motifReflectIndex(static_cast<int>(tones.size()), baseIndex, contour[k % contour.size()]);
+        notes.push_back(LeadNote{h.start, h.length, tones[static_cast<std::size_t>(index)], h.velocity});
+        ++k;
     }
 }
 
@@ -972,9 +1018,10 @@ std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern
         const int s = timeline.boundaries[i];
         const int e = timeline.boundaries[i + 1];
         const LeadSets sets = leadSets(event.chord, doc.projectKey);
-        // T' (G7, G9): read by the four arpeggios only; with `sevenths` off it is T.
+        // T' (G7, G9): read by the four arpeggios and Motif; with `sevenths` off it is T.
         const bool readsColourTones = pattern == LeadPattern::Arpeggio || pattern == LeadPattern::ArpeggioDown ||
-                                      pattern == LeadPattern::ArpeggioUpDown || pattern == LeadPattern::ArpeggioBroken;
+                                      pattern == LeadPattern::ArpeggioUpDown ||
+                                      pattern == LeadPattern::ArpeggioBroken || pattern == LeadPattern::Motif;
         const std::vector<int> tonesWithColour =
             readsColourTones ? leadTonesWithColour(sets.tones, event.chord, doc.projectKey, options) : sets.tones;
         notes.clear();
@@ -984,9 +1031,18 @@ std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern
                     notes.push_back(LeadNote{h.start, h.length, nearestPitch(sets.tones, previous), kAccentStrong});
                 }
                 break;
-            case LeadPattern::GuideTones:
-                guideTonesOf(event.chord, meter, s, e, previous, notes);
+            case LeadPattern::GuideTones: {
+                // With `sevenths`, a chord without a colour of its own takes its colour note as B (G9).
+                std::optional<int> colourClass;
+                if (options.sevenths) {
+                    const ColourTone colour = colourTone(event.chord, doc.projectKey);
+                    if (!colour.own) {
+                        colourClass = colour.pitchClass;
+                    }
+                }
+                guideTonesOf(event.chord, colourClass, meter, s, e, previous, notes);
                 break;
+            }
             case LeadPattern::Arpeggio:
             case LeadPattern::ArpeggioDown: {
                 // Reset at every chord: upward for Arpeggio, downward for Arpeggio down (G7).
@@ -1004,30 +1060,35 @@ std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern
             case LeadPattern::Stepwise:
                 stepwiseOf(sets, meter, s, e, previous, stepDirection, notes);
                 break;
-            case LeadPattern::Motif: {
+            case LeadPattern::Motif:
+            case LeadPattern::PentatonicRiff: {
                 // The chord's start plus every bar's rhythm slots strictly inside it, absolute bar phase kept; gated
                 // with the one-pulse cap, and the lead's terminal rule.
                 const std::vector<GridHit> hits =
                     omitShortLoneHit(finalizeHits(meter, slotStarts(meter, s, e, rhythm), e, HitGate::Gated, pulse));
-                // One fragment per chord/bar intersection: its first kept hit sets the base, the contour restarts.
-                // The base is the chord tone nearest the seed, never the previous note (replaces D22's rule, which
-                // ratcheted the line to an edge of the register): Motif carries no state between fragments.
-                int fragmentBar = -1;
-                int baseIndex = 0;
-                std::size_t k = 0;
-                for (const GridHit& h : hits) {
-                    if (h.start / bar != fragmentBar) {
-                        fragmentBar = h.start / bar;
-                        const int base = nearestPitch(sets.tones, kLeadSeed);
-                        baseIndex = static_cast<int>(std::lower_bound(sets.tones.begin(), sets.tones.end(), base) -
-                                                     sets.tones.begin());
-                        k = 0;
+                if (pattern == LeadPattern::Motif) {
+                    motifOf(tonesWithColour, tonesWithColour, hits, bar, contour, notes);  // T' (G9)
+                    break;
+                }
+                // Pentatonic riff (G8): P from the guide roles and the key's pentatonic; the base among its chord
+                // notes. With none, Motif's notes with the switch off (T): `sevenths` never changes this pattern.
+                const std::array<bool, 12> pentatonic = keyPentatonic(doc.projectKey);
+                std::vector<int> tones;
+                std::vector<int> bases;
+                for (int p = kLeadLowest; p <= kLeadHighest; ++p) {
+                    const GuideRole role = sets.roleOf(p);
+                    const bool chordNote = role == GuideRole::Root || role == GuideRole::ChordTone;
+                    if (pentatonic[static_cast<std::size_t>(mod12(p))] && (chordNote || role == GuideRole::Tension)) {
+                        tones.push_back(p);
+                        if (chordNote) {
+                            bases.push_back(p);
+                        }
                     }
-                    const int index =
-                        motifReflectIndex(static_cast<int>(sets.tones.size()), baseIndex, contour[k % contour.size()]);
-                    const int pitch = sets.tones[static_cast<std::size_t>(index)];
-                    notes.push_back(LeadNote{h.start, h.length, pitch, h.velocity});
-                    ++k;
+                }
+                if (bases.empty()) {
+                    motifOf(sets.tones, sets.tones, hits, bar, contour, notes);
+                } else {
+                    motifOf(tones, bases, hits, bar, contour, notes);
                 }
                 break;
             }
@@ -1077,8 +1138,8 @@ std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern
                                  nearestPitch(tonesWithColour, previous), notes);
                 break;
         }
-        // Held tone, Guide tones, the arpeggios, Stepwise and Colour tone read it; Motif and Follow feel ignore it
-        // (Follow feel's over-budget fallback is Held tone, which reads it).
+        // Held tone, Guide tones, the arpeggios, Stepwise and Colour tone read it; Motif, Pentatonic riff and Follow
+        // feel ignore it (Follow feel's over-budget fallback is Held tone, which reads it).
         if (!notes.empty()) {
             previous = notes.back().pitch;
         }

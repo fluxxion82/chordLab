@@ -517,15 +517,16 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 ///     step, the same transaction as `generateBass` with the lead line `pattern` gives (generate.h): the line runs over
 ///     the whole progression and the scope's chords keep their part of it. `pattern` is one of "heldTone",
 ///     "guideTones", "arpeggio", "stepwise", "motif", "followFeel", "colourTone", "arpeggioDown", "arpeggioUpDown",
-///     "arpeggioBroken" (`leadPatternName`; missing is `missing "pattern"`, anything else, a bass pattern's name, a
-///     wrong case or type included, `"pattern" must be "heldTone", "guideTones", "arpeggio", "stepwise", "motif",
-///     "followFeel", "colourTone", "arpeggioDown", "arpeggioUpDown" or "arpeggioBroken"`). `scope` exactly as
-///     `generateBass`'s.
+///     "arpeggioBroken", "pentatonicRiff" (`leadPatternName`; missing is `missing "pattern"`, anything else, a bass
+///     pattern's name, a wrong case or type included, `"pattern" must be "heldTone", "guideTones", "arpeggio",
+///     "stepwise", "motif", "followFeel", "colourTone", "arpeggioDown", "arpeggioUpDown", "arpeggioBroken" or
+///     "pentatonicRiff"`). `scope` exactly as `generateBass`'s.
 ///     `variation` is absent (0) or a JSON integer in 0..2147483647, read at 64 bits before narrowing: a negative,
 ///     boolean, null, string, fractional representation (`1.0` and `-0.0` included) or larger value is `"variation"
 ///     must be an integer in 0..2147483647`; `-0`, written without a fraction or exponent, is the JSON integer 0 and
-///     accepted as 0. Motif reduces it modulo 64 (64 takes: 73 plays as 9); any other pattern with a non-zero variation
-///     is the store's refusal `"generateLead" refused: variation is only supported for motif`. `sevenths` as for
+///     accepted as 0. Motif and Pentatonic riff reduce it modulo 64 (64 takes: 73 plays as 9); any other pattern with a
+///     non-zero variation is the store's refusal `"generateLead" refused: variation is only supported for motif and
+///     pentatonicRiff`. `sevenths` as for
 ///     `generateBass`: absent or a boolean, else `"sevenths" must be true or false`, accepted with every pattern and
 ///     ignored where the pattern does not read it (generators design G9). No `baseRevision` (ignored, as for
 ///     `generateBass`). The generated notes are not selected. Store refusals, as `"generateLead" refused: <reason>`,

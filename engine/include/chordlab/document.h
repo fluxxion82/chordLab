@@ -737,11 +737,12 @@ public:
     /// refusals in the same order with the same words, the same no-op rule, one undo step, any role, and the generated
     /// notes are not selected. The line is computed over the whole progression and filtered by ownership, so chords
     /// outside the scope still steer it (generate.h); the capacity limits apply to the replacement actually written.
-    /// `options.variation` is a take pattern's take (Motif's, reduced modulo `kMotifVariationCount` by the generator);
-    /// it is checked before anything else, on the value as given: a negative value is refused ("variation must not be
-    /// negative"), and so is a non-zero one for a pattern without takes (`!hasTakes`: "variation is only supported for
-    /// motif"), each with no history, no id consumed, no revision. `options.sevenths` is accepted with every pattern
-    /// and ignored where the pattern does not read it (generators design G9); it is never refused.
+    /// `options.variation` is a take pattern's take (Motif's or Pentatonic riff's, reduced modulo
+    /// `kMotifVariationCount` by the generator); it is checked before anything else, on the value as given: a negative
+    /// value is refused ("variation must not be negative"), and so is a non-zero one for a pattern without takes
+    /// (`!hasTakes`: "variation is only supported for motif and pentatonicRiff"), each with no history, no id
+    /// consumed, no revision. `options.sevenths` is read by the four arpeggios, Motif and Guide tones, accepted with
+    /// every pattern and ignored where the pattern does not read it (generators design G9); it is never refused.
     bool generateLead(int trackId, LeadPattern pattern, const std::vector<int>& scopeEventIds,
                       GenerateOptions options = {}, std::string* refusal = nullptr);
 
