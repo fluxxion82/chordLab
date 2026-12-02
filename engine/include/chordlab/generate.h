@@ -195,10 +195,10 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey);
 /// Common to every pattern: a chord spans its canonical boundaries [s, e) (`chordBoundaryTicks`, D3); `B`, the
 /// sounding bass, is the lowest note of the voicing `voicings(doc)` gives the chord (auto voice-leading and inversions
 /// respected) placed by `placeBass`; every note is anchored to its chord. `above(B, pc)` is `B + mod12(pc - B)`, the
-/// pitch of class `pc` in `B`..`B + 11`. The *bar-restart index* of a kept hit (after `bassGridHits`' pruning) is 0
-/// for the chord's first hit and for a hit whose bar number (`start / barTicks(meter)`) differs from the previous
-/// hit's, else the previous hit's index plus one: counted over kept hits, so a pruned bar-start candidate cannot skip
-/// the restart.
+/// pitch of class `pc` in `B`..`B + 11`. The *bar-restart index* of a kept hit is 0 for the chord's first hit and for
+/// a hit whose bar number (`start / barTicks(meter)`) differs from the previous hit's, else the previous hit's index
+/// plus one. It is counted over the hits the pattern keeps (`bassGridHits`, or `finalizeHits` for Riff), so a pruned
+/// bar-start candidate cannot skip the restart.
 /// - `Roots`: one note (s, e - s), `B`, velocity 100.
 /// - `RootPulse`: `bassGridHits` on the pulse (`pulseTicks`), every hit `B`.
 /// - `RootFifth`: the same hits; even hits (0, 2, ...) `B`, odd hits the chord's `structuralFifth` placed at
@@ -444,8 +444,10 @@ int motifReflectIndex(int n, int base, int offset) noexcept;
 ///   of T' in [p0, p0 + 11], ascending. When `up` holds `m` pitches (every chord note fits above the start inside the
 ///   register) `W` is `up`; otherwise `W` is the members in [p0 - 11, p0], descending, which is then complete. With
 ///   `n = |W|`, hit `k` of the chord (counted from each chord's first hit, not restarted at bar lines) plays
-///   `W[order[k % 4]]`, `order = {0, min(2, n - 1), min(1, n - 1), n - 1}`: 1-5-3-5 on a triad, 1-5-3-7 on a seventh
-///   chord. (Db in C major from 72: 73 80 77 80, the three notes fitting below 84 though an octave above 73 does not.)
+///   `W[order[k % 4]]`, `order = {0, min(2, n - 1), min(1, n - 1), n - 1}`: the window's first, third, second and last
+///   note. When the figure starts on the root and runs upward that reads 1-5-3-5 on a triad and 1-5-3-7 on a seventh
+///   chord; from another chord tone, or running downward, the same order picks other degrees. (Db in C major from 72:
+///   73 80 77 80, the three notes fitting below 84 though an octave above 73 does not.)
 /// - `PentatonicRiff` (G8): Motif's take, rhythm, contour, starts, hits (the one-pulse cap, `omitShortLoneHit`) and
 ///   fragments, through another list. The key's pentatonic: with `scale = scalePitchClasses(tonic, mode)` in degree
 ///   order, its degrees 0, 1, 2, 4, 5 when `scale[2]` lies 4 semitones above the tonic, else its degrees 0, 2, 3, 4, 6

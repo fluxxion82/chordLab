@@ -5419,7 +5419,7 @@ TEST_CASE("generateLead: every field's type and range error names the field") {
                variationRange);
 }
 
-TEST_CASE("generateBass and generateLead: \"sevenths\" is a boolean, accepted with every pattern, changes nothing yet") {
+TEST_CASE("generateBass and generateLead: \"sevenths\" is a boolean, accepted with every pattern, changes nothing for a pattern that does not read it") {
     // Generators design G9, G12: only true and false; any other JSON type is the field's error and leaves the store alone.
     const std::string sevenths = "\"sevenths\" must be true or false";
     for (const char* cmd : {"generateBass", "generateLead"}) {

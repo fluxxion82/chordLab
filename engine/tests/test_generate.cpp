@@ -710,6 +710,8 @@ TEST_CASE("Arpeggio: the cycle of a 4-beat 4/4 chord on Octaves' hits") {
         const Pins pins = oneChord(chord, BassPattern::Arpeggio, sevenths, inversion);
         CHECK(startsOf(pins) == Ints{0, 480, 960, 1440, 1920, 2400, 2880, 3360});
         CHECK(lengthsOf(pins) == repeated(8, 432));
+        // Velocities: the chord's first hit (start 0) is 100; a start on a pulse (tick % 960 == 0: 960, 1920, 2880) is
+        // 90; any other subdivision start (480, 1440, 2400, 3360) is 80.
         CHECK(velocitiesOf(pins) == Ints{100, 80, 90, 80, 90, 80, 90, 80});
         CHECK(pitchesOf(pins) == cycled(cycle, 8));
     };
@@ -803,6 +805,8 @@ TEST_CASE("Root-fifth-seventh: B, the fifth, the colour note and B + 12 on the p
             const Pins pins = generated(doc, BassPattern::RootFifthSeventh, {}, GenerateOptions{0, sevenths});
             CHECK(startsOf(pins) == Ints{0, 960, 1920, 2880});
             CHECK(lengthsOf(pins) == repeated(4, 864));
+            // Velocities: the chord's first hit (start 0) is 100; every other start is on a pulse (tick % 960 == 0:
+            // 960, 1920, 2880), so 90.
             CHECK(velocitiesOf(pins) == Ints{100, 90, 90, 90});
             CHECK(pitchesOf(pins) == expected);
         }
