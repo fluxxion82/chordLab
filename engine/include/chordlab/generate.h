@@ -18,14 +18,25 @@ struct Document;
 /// on every pulse (`RootPulse`); the bass and the chord's structural fifth alternating on the pulses (`RootFifth`);
 /// the bass and its octave alternating on the subdivisions (`Octaves`); the bass wherever the document's feel plays
 /// a note of the bass's pitch class (`FollowFeel`); a walking line through the chord tones with a chromatic approach
-/// to the next chord (`Walking`). `generateBass` says exactly what each writes.
-enum class BassPattern { Roots, RootPulse, RootFifth, Octaves, FollowFeel, Walking };
+/// to the next chord (`Walking`); the chord's tones, upward from the bass, cycling on the subdivisions (`Arpeggio`,
+/// generators design G3); the bass, the fifth, the colour note and the octave on the pulses (`RootFifthSeventh`, G4);
+/// a one-bar figure of the bass, the fifth, the octave and the colour note restated in every bar, one of 64 takes
+/// (`Riff`, G5). `generateBass` says exactly what each writes. New enumerators go last: the names are the wire format,
+/// the integers only index the name table.
+enum class BassPattern { Roots, RootPulse, RootFifth, Octaves, FollowFeel, Walking, Arpeggio, RootFifthSeventh, Riff };
 
 /// How many patterns there are: the enum's values are 0..kBassPatternCount - 1.
-constexpr int kBassPatternCount = 6;
+constexpr int kBassPatternCount = 9;
 
-/// The wire and menu name of a pattern: "roots", "rootPulse", "rootFifth", "octaves", "followFeel" or "walking". The
-/// one table of pattern names: the `generateBass` command and its refusal messages use it.
+/// How many takes Riff has (generators design G5): a variation is reduced modulo this, 8 rhythms times 8 shapes.
+constexpr int kRiffVariationCount = 64;
+
+/// Whether bass `pattern` has takes (reads `GenerateOptions::variation`).
+constexpr bool hasTakes(BassPattern pattern) noexcept { return pattern == BassPattern::Riff; }
+
+/// The wire and menu name of a pattern: "roots", "rootPulse", "rootFifth", "octaves", "followFeel", "walking",
+/// "arpeggio", "rootFifthSeventh" or "riff". The one table of pattern names: the `generateBass` command and its
+/// refusal messages use it.
 const char* bassPatternName(BassPattern pattern) noexcept;
 
 /// The pattern named `name` exactly as `bassPatternName` spells it, or empty (case matters, no trimming).
@@ -136,15 +147,58 @@ constexpr bool operator!=(const GeneratedNote& a, const GeneratedNote& b) noexce
     return !(a == b);
 }
 
+/// Riff's rhythm table (generators design G5): the bar-relative slots, eighths of a bar, of rhythm `index` 0..7, placed
+/// by `motifSlotTick`. Every rhythm holds slot 0 and at least three slots, ascending within 0..7, and the eight are
+/// distinct sets.
+const std::vector<int>& riffRhythm(int index);
+
+/// Riff's shape table (generators design G5): the four riff-tone index offsets of shape `index` 0..7; hit `k` of a
+/// bar uses entry `k % 4`. Every shape starts at 0 (the bass) and uses offsets 0..3 only; the first three entries of
+/// the eight shapes are pairwise distinct with 3 read as 1 (how three riff tones fold the fourth).
+const std::array<int, 4>& riffShape(int index);
+
+/// What a generate command says besides its pattern and scope (generators design G12).
+struct GenerateOptions {
+    /// The take of a take pattern, reduced modulo its take count by the generator; read by no other pattern.
+    int variation = 0;
+    /// Add sevenths (G2): a chord without a seventh or sixth of its own gains its colour note in the patterns G9 lists.
+    bool sevenths = false;
+};
+
+/// A chord's colour note (generators design G1): the pitch class the seventh-playing patterns add, absolute (C = 0),
+/// and whether the chord's own type holds it.
+struct ColourTone {
+    int pitchClass;
+    bool own;
+};
+
+/// The colour note of `chord` heard in `projectKey` (generators design G1), the first of:
+/// 1. the chord's own seventh: the smallest interval of its type whose `chordToneDegree` is 6 (dim7's diminished
+///    seventh included), `own` true;
+/// 2. its own sixth: the smallest interval below 12 whose `chordToneDegree` is 5 (6, m6, 6/9), `own` true;
+/// 3. the tone of the chord scale lettered a seventh above the root: the pitch class in
+///    `harmonicGuide(chord, projectKey).scaleMask` whose `name` starts with the letter six steps above the first
+///    letter of the root's `name`, when it lies 9, 10 or 11 semitones above the root and its guide role over the
+///    chord is not Avoid (with two such tones the larger interval wins), `own` false;
+/// 4. the flat seventh, 10 semitones above the root, `own` false. No promise about its guide role: it may lie
+///    outside the chord scale, and in keys with a doubly altered tone it may be an Avoid note.
+/// `chord.type` must be non-null and `chord.root` in 0..11. Allocates (the guide's strings): not for the audio thread.
+ColourTone colourTone(const Chord& chord, const Key& projectKey);
+
 /// The bass notes `pattern` writes over the chords of `scopeEventIds` (tracks design D16), in progression order,
 /// each chord's notes by start. An empty scope means every chord; ids no chord has are skipped and a repeat counts
 /// once (the store refuses an unknown id before it calls this). Each chord is handled on its own, so a non-contiguous
-/// scope works. Pure: it reads the document (chords, voicings, meter, feel, Loop), never a track, so the store can
-/// apply the result to a track of any role.
+/// scope works. Pure: it reads the document (chords, voicings, meter, feel, Loop, and for `Arpeggio`,
+/// `RootFifthSeventh`, `Riff` and (with `options.sevenths`) `Walking` the project key, through `colourTone`), never a
+/// track, so the store can apply the result to a track of any role.
 ///
 /// Common to every pattern: a chord spans its canonical boundaries [s, e) (`chordBoundaryTicks`, D3); `B`, the
 /// sounding bass, is the lowest note of the voicing `voicings(doc)` gives the chord (auto voice-leading and inversions
-/// respected) placed by `placeBass`; every note is anchored to its chord.
+/// respected) placed by `placeBass`; every note is anchored to its chord. `above(B, pc)` is `B + mod12(pc - B)`, the
+/// pitch of class `pc` in `B`..`B + 11`. The *bar-restart index* of a kept hit is 0 for the chord's first hit and for
+/// a hit whose bar number (`start / barTicks(meter)`) differs from the previous hit's, else the previous hit's index
+/// plus one. It is counted over the hits the pattern keeps (`bassGridHits`, or `finalizeHits` for Riff), so a pruned
+/// bar-start candidate cannot skip the restart.
 /// - `Roots`: one note (s, e - s), `B`, velocity 100.
 /// - `RootPulse`: `bassGridHits` on the pulse (`pulseTicks`), every hit `B`.
 /// - `RootFifth`: the same hits; even hits (0, 2, ...) `B`, odd hits the chord's `structuralFifth` placed at
@@ -163,15 +217,44 @@ constexpr bool operator!=(const GeneratedNote& a, const GeneratedNote& b) noexce
 /// - `Walking`: `bassGridHits` on the pulse with `fullGap`; pulse accents. The first hit is `B`; the line starts
 ///   going up and each following hit takes the nearest pitch strictly above the previous one (below, going down) in
 ///   `kBassLowest`..`kWalkingHighest` whose pitch class is a chord tone (`pitchClasses`); with none that way it
-///   reverses and keeps the new direction. With at least two hits and a next chord, the last hit is instead a
+///   reverses and keeps the new direction. With `options.sevenths` on and a chord without a seventh or sixth of its own
+///   (generators design G9), the pitch class of its colour note (`colourTone(chord, doc.projectKey)`) counts as a
+///   chord tone too; nothing else changes. With at least two hits and a next chord, the last hit is instead a
 ///   chromatic approach to the next chord's placed bass `N`: `N - 1`, or 29 when `N` is `kBassLowest` (28). The next
 ///   chord is the document's next chord, in the scope or not; after the last chord, the first chord when the
 ///   document's Loop (`progressionLoop`) is on, else none (the walk continues to the end). A one-hit chord plays `B`;
 ///   repeated pitches stay separate notes.
-/// The result is baked: a later chord, feel or Loop change does not regenerate it. The document must satisfy the
-/// store's invariants (as for `compile`).
+/// - `Arpeggio` (generators design G3): `bassGridHits` on the subdivision, gated; Octaves' hits and accents. The cycle
+///   `P`: the pitch classes of the root, the third (`guideToneClasses(chord).first`: the structural third, else the 4
+///   of a sus4, else the 2 of a sus2, else the root), the `structuralFifth` when the type has one, and the colour note
+///   (`colourTone(chord, doc.projectKey)`) when the type has a seventh or sixth of its own or `options.sevenths` is on;
+///   each placed at `above(B, pc)`, with `B` itself, duplicates removed, sorted ascending; when that leaves fewer than
+///   four pitches `B + 12` is appended. A hit with bar-restart index `k` plays `P[k % |P|]`. So a triad plays B, third,
+///   fifth, octave; a seventh chord B, third, fifth, seventh; a power chord B, fifth, octave; under an inversion the
+///   root is one of the upper notes (C/E: 28 31 36 40).
+/// - `RootFifthSeventh` (G4): `bassGridHits` on the pulse, gated; Root pulse's hits and accents. The cycle is four
+///   entries, not deduplicated: `B`; `above(B, root + fifth)`, or `B` when the type has no `structuralFifth`;
+///   `above(B, colour)` with the colour note of `colourTone(chord, doc.projectKey)`, always, whatever
+///   `options.sevenths` says; `B + 12`. A hit with bar-restart index `k` plays entry `k % 4`. (C/G: 31 31 35 43, the
+///   fifth in the bass repeating it; Cmaj7/B: 35 43 35 47.)
+/// - `Riff` (G5): take `v = variation mod 64` (mathematical), rhythm `riffRhythm(v % 8)`, shape `riffShape(v / 8)`. The
+///   candidate starts are `s` plus every bar's `motifSlotTick` of the rhythm's slots strictly inside the span (bars
+///   from `(s / bar) * bar`), sorted and deduplicated, as Motif's; the hits are `finalizeHits` of them, gated, with no
+///   gap cap (a note lasts nine tenths of its gap to the next kept hit, or to `e` for the last one, however long) and a
+///   lone short hit kept, as every bass pattern's. The riff tones, in this order, a duplicate of an earlier one
+///   dropped: `B`; `above(B, root + fifth)` when the type has a `structuralFifth`; `B + 12`; `above(B, colour)` with
+///   `colourTone(chord, doc.projectKey)` when the type has a seventh or sixth of its own or `options.sevenths` is on. A
+///   hit with bar-restart index `k` plays the tone at `motifReflectIndex(n, 0, shape[k % 4])`, `n` the number of riff
+///   tones, so every bar starts on `B`. (C, take 0: 36 36 48 36 on the pulses; C/G: tones 31 43, the fifth being the
+///   bass; Cmaj7/B: tones 35 43 47, the colour being the bass.) No hash, id or random number: the same take over the
+///   same chords writes the same notes.
+/// Root-fifth's and Octaves' alternations stay counted from each chord's first hit, not restarted at bar lines.
+/// `options.sevenths` is read by `Arpeggio`, `Walking` and `Riff`; `options.variation` by `Riff` only (the store
+/// refuses a negative one, and a non-zero one for any other pattern; a negative value is reduced mathematically
+/// here). The result is baked: a later chord, feel or Loop change does not regenerate it. The document must satisfy
+/// the store's invariants (as for `compile`).
 std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern,
-                                        const std::vector<int>& scopeEventIds);
+                                        const std::vector<int>& scopeEventIds, GenerateOptions options = {});
 
 // --- the lead generator (tracks design D22) ------------------------------------------------------------------------
 
@@ -179,19 +262,42 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
 /// third and seventh (or their stand-ins), one per half of the chord (`GuideTones`); the chord tones up and down on the
 /// subdivisions (`Arpeggio`); a line stepping through the chord scale between chord tones on the pulses
 /// (`Stepwise`); a short rhythmic and melodic figure restated around C5 in every bar, one of 64 takes (`Motif`, the
-/// default); the voicing's top note an octave up wherever the document's feel plays its pitch class (`FollowFeel`).
+/// default); the voicing's top note an octave up wherever the document's feel plays its pitch class (`FollowFeel`);
+/// the chord's colour note held over it (`ColourTone`, generators design G6); the chord tones starting down
+/// (`ArpeggioDown`), up an octave and back (`ArpeggioUpDown`) or in a broken figure (`ArpeggioBroken`, all G7);
+/// Motif's figures through the key's pentatonic, one of 64 takes (`PentatonicRiff`, G8).
 /// `generateLead` says exactly what each writes. A separate enum from `BassPattern` on purpose: the two families are
-/// offered and validated apart.
-enum class LeadPattern { HeldTone, GuideTones, Arpeggio, Stepwise, Motif, FollowFeel };
+/// offered and validated apart. New enumerators go last: the names are the wire format, the integers only index the
+/// name table. (`LeadPattern::ColourTone` is a pattern; the struct `ColourTone` is the note `colourTone` names.)
+enum class LeadPattern {
+    HeldTone,
+    GuideTones,
+    Arpeggio,
+    Stepwise,
+    Motif,
+    FollowFeel,
+    ColourTone,
+    ArpeggioDown,
+    ArpeggioUpDown,
+    ArpeggioBroken,
+    PentatonicRiff
+};
 
 /// How many lead patterns there are: the enum's values are 0..kLeadPatternCount - 1.
-constexpr int kLeadPatternCount = 6;
+constexpr int kLeadPatternCount = 11;
 
-/// How many takes Motif has (D22): a variation is reduced modulo this, 8 rhythms times 8 contours.
+/// How many takes Motif has (D22), and Pentatonic riff (generators design G8): a variation is reduced modulo this,
+/// 8 rhythms times 8 contours.
 constexpr int kMotifVariationCount = 64;
 
-/// The wire and menu name of a lead pattern: "heldTone", "guideTones", "arpeggio", "stepwise", "motif" or
-/// "followFeel". The one table of lead pattern names: the `generateLead` command and its messages use it.
+/// Whether `pattern` has takes (reads `GenerateOptions::variation`).
+constexpr bool hasTakes(LeadPattern pattern) noexcept {
+    return pattern == LeadPattern::Motif || pattern == LeadPattern::PentatonicRiff;
+}
+
+/// The wire and menu name of a lead pattern: "heldTone", "guideTones", "arpeggio", "stepwise", "motif", "followFeel",
+/// "colourTone", "arpeggioDown", "arpeggioUpDown", "arpeggioBroken" or "pentatonicRiff". The one table of lead
+/// pattern names: the `generateLead` command and its messages use it.
 const char* leadPatternName(LeadPattern pattern) noexcept;
 
 /// The lead pattern named `name` exactly as `leadPatternName` spells it, or empty (case matters, no trimming).
@@ -272,33 +378,40 @@ int motifReflectIndex(int n, int base, int offset) noexcept;
 /// **Continuity.** One line is generated over the whole progression and then filtered by ownership: out-of-scope
 /// chords advance the previous pitch and Stepwise's direction exactly as if their notes were kept, so a
 /// non-contiguous scope never restarts the line. The previous pitch starts at `kLeadSeed` (72) and becomes each
-/// emitted note's pitch; a silent chord leaves it. Held tone, Guide tones, Arpeggio and Stepwise read it; Motif and
-/// Follow feel do not (their notes for a chord never depend on earlier chords), except that Follow feel's over-budget
-/// fallback, Held tone, does. Loop changes nothing (no approach to the first chord).
+/// emitted note's pitch; a silent chord leaves it. Held tone, Guide tones, the four arpeggios, Stepwise and Colour
+/// tone read it; Motif, Pentatonic riff and Follow feel do not (their notes for a chord never depend on earlier
+/// chords), except that Follow feel's over-budget fallback, Held tone, does. Loop changes nothing (no approach to the
+/// first chord).
 ///
 /// **Two rules replace D22's text** (decided 2026-11-16, after a probe on ordinary loops showed D22's Motif ratcheting
-/// to an edge of the register and its Follow feel following fifths low): every Motif fragment's base is the chord tone
-/// nearest `kLeadSeed`, not nearest the previous note; Follow feel plays the voicing's top note `kFollowFeelOctave` up,
-/// not its pitch class nearest the previous note (a review then showed that a 72..83 placement doubled the top note in
-/// unison, which playback merges into the chord's note, so the line could not be heard).
+/// to an edge of the register and its Follow feel following fifths low): every Motif fragment's base is the member of
+/// its tone list (T, or T' with `options.sevenths` on) nearest `kLeadSeed`, not nearest the previous note; Follow feel
+/// plays the voicing's top note `kFollowFeelOctave` up, not its pitch class nearest the previous note (a review then
+/// showed that a 72..83 placement doubled the top note in unison, which playback merges into the chord's note, so the
+/// line could not be heard).
 ///
-/// **Pitches.** Every pitch of the first five patterns lies in `kLeadLowest`..`kLeadHighest`; Follow feel's may leave
-/// it (its fallback, Held tone, does not). For each chord, from `harmonicGuide(chord,
+/// **Pitches.** Every pitch of every pattern but Follow feel lies in `kLeadLowest`..`kLeadHighest`; Follow feel's may
+/// leave it (its fallback, Held tone, does not). For each chord, from `harmonicGuide(chord,
 /// doc.projectKey)`: `T`, the pitches whose role is Root or ChordTone; `S`, the pitches whose class is in the chord
-/// scale (`scaleMask`) and whose role is not Outside. `nearest` is `nearestPitch`. Only Follow feel reads
-/// `voicings(doc)`, so inversion, octave and auto voice-leading change no other pattern.
+/// scale (`scaleMask`) and whose role is not Outside. `T'` (generators design G7, G9): `T` plus, when
+/// `options.sevenths` is on and the chord's type has no seventh or sixth of its own (`colourTone(chord,
+/// doc.projectKey).own` false), the register's pitches of the colour note's class; ascending, distinct; with the
+/// switch off it is `T`. `nearest` is `nearestPitch`. Only Follow feel reads `voicings(doc)`, so inversion, octave and
+/// auto voice-leading change no other pattern.
 ///
 /// **Timing.** A chord spans its canonical boundaries [s, e) (`chordBoundaryTicks`); no note passes `e`. Grid hits
 /// are `finalizeHits` (nine-tenths gate, the short-hit pruning, `gridAccent` velocities) with the lead's terminal
 /// rule (`omitShortLoneHit`); pitches are assigned after pruning; repeated pitches stay separate notes.
 /// - `HeldTone`: (s, e - s, nearest(T, previous), 100).
-/// - `GuideTones`: `guideToneClasses` A and B and `guideToneSplit` t. With a split, of every ordered pair (a, b) in
-///   the register with one pitch of each class, in either order (pairs more than 7 semitones apart discarded when any
-///   pair is within 7), the least by (|a - previous|, |b - a|, -a, -b): (s, t - s, a, 100) and (t, e - t, b,
-///   accent(t)). Without a split, one full-span note at velocity 100 nearest the previous pitch among the pitches of
-///   classes A and B; without a B, of class A.
-/// - `Arpeggio`: `leadGridHits` on the subdivision. The first pitch is nearest(T, previous); the direction starts up at
-///   every chord; each later hit takes the nearest member of T strictly beyond the last pitch that way, reversing
+/// - `GuideTones`: `guideToneClasses` A and B and `guideToneSplit` t; with `options.sevenths` on and a chord whose type
+///   has no seventh or sixth of its own, B is the colour note's class (`colourTone(chord, doc.projectKey)`, G9) when
+///   it differs from A (C: E and B, not E and G); every other case keeps `guideToneClasses`' B (C6: E and G). With a
+///   split, of every ordered pair (a, b) in the register with one pitch of each class, in either order (pairs more
+///   than 7 semitones apart discarded when any pair is within 7), the least by (|a - previous|, |b - a|, -a, -b):
+///   (s, t - s, a, 100) and (t, e - t, b, accent(t)). Without a split, one full-span note at velocity 100 nearest the
+///   previous pitch among the pitches of classes A and B; without a B, of class A.
+/// - `Arpeggio`: `leadGridHits` on the subdivision. The first pitch is nearest(T', previous); the direction starts up
+///   at every chord; each later hit takes the nearest member of T' strictly beyond the last pitch that way, reversing
 ///   (and keeping the new direction) at an edge, repeating the pitch when neither way has one.
 /// - `Stepwise`: the same hits. The structural hits (the first, and every other one on an absolute pulse) take
 ///   nearest(T, previous), then Arpeggio's step with one direction for the whole progression (starting up, never
@@ -309,9 +422,10 @@ int motifReflectIndex(int n, int base, int offset) noexcept;
 ///   go the same way by one or two semitones; otherwise it becomes its preceding structural pitch.
 /// - `Motif`: take v = variation mod 64, rhythm `motifRhythm(v % 8)`, contour `motifContour(v / 8)`. A chord's starts
 ///   are s plus every bar's `motifSlotTick`s strictly inside it, deduplicated, finalized with the gated length capped
-///   at one pulse. Grouped by bar, each chord/bar fragment's base is nearest(T, `kLeadSeed`) (replacing D22's
-///   nearest(T, previous)); hit k of the fragment plays T[`motifReflectIndex`(|T|, index of base, contour[k % 4])]. No
-///   hash, id or random number is involved, and no state from earlier fragments.
+///   at one pulse. Grouped by bar, each chord/bar fragment's base is nearest(T', `kLeadSeed`) (replacing D22's
+///   nearest(T, previous)); hit k of the fragment plays T'[`motifReflectIndex`(|T'|, index of base, contour[k % 4])]
+///   (T' is T with the switch off, G9: Dm in C major, take 0, plays 74 77 81 77 off and 72 74 77 74 on). No hash, id
+///   or random number is involved, and no state from earlier fragments.
 /// - `FollowFeel`: when the document's feel is over budget (`feelPerforms` and `compile(doc).feelLimited`) the whole
 ///   document is generated as `HeldTone`, then filtered. Otherwise each chord's `rhythmHits` (the feel, meter, span,
 ///   voicing size, chord velocity and id; indices through `arpeggioNotes` under an arpeggio, else the voicing) is kept
@@ -319,10 +433,37 @@ int motifReflectIndex(int n, int base, int offset) noexcept;
 ///   `kMinBassHitTicks`, at the raw start, end and velocity, at the voicing's top note + `kFollowFeelOctave`
 ///   (replacing D22's nearest-previous placement; at most 124 with the dictionary's voicings); one note per hit, strum
 ///   and humanise ignored; no qualifying hit means silence.
-/// `variation` is read by Motif only and must be non-negative (the store refuses anything else; a negative value is
-/// reduced mathematically here). The result is baked: a later harmony, key, meter, feel, Loop or role change does not
+/// - `ColourTone` (generators design G6): `leadSpanHit`, the pitch nearest(the register's pitches of the class of
+///   `colourTone(chord, doc.projectKey)`, previous), velocity 100: the colour note always, whatever `options.sevenths`
+///   says. (C -> G from 72: 71 then 77, F's 65 and 77 tying at 6 from 71 and the tie going up.)
+/// - `ArpeggioDown` (G7): `Arpeggio` with the direction starting down at every chord.
+/// - `ArpeggioUpDown` (G7): `leadGridHits` on the subdivision; `p0` = nearest(T', previous). When `p0 + 12` is at most
+///   `kLeadHighest` the window `W` is the members of T' in [p0, p0 + 12] and the direction starts up; otherwise `W` is
+///   the members in [p0 - 12, p0] and it starts down. The first hit plays `p0`, each later hit Arpeggio's step through
+///   `W` (turning at its ends).
+/// - `ArpeggioBroken` (G7): the same hits and `p0`; `m` is the number of distinct pitch classes of T'; `up` the members
+///   of T' in [p0, p0 + 11], ascending. When `up` holds `m` pitches (every chord note fits above the start inside the
+///   register) `W` is `up`; otherwise `W` is the members in [p0 - 11, p0], descending, which is then complete. With
+///   `n = |W|`, hit `k` of the chord (counted from each chord's first hit, not restarted at bar lines) plays
+///   `W[order[k % 4]]`, `order = {0, min(2, n - 1), min(1, n - 1), n - 1}`: the window's first, third, second and last
+///   note. When the figure starts on the root and runs upward that reads 1-5-3-5 on a triad and 1-5-3-7 on a seventh
+///   chord; from another chord tone, or running downward, the same order picks other degrees. (Db in C major from 72:
+///   73 80 77 80, the three notes fitting below 84 though an octave above 73 does not.)
+/// - `PentatonicRiff` (G8): Motif's take, rhythm, contour, starts, hits (the one-pulse cap, `omitShortLoneHit`) and
+///   fragments, through another list. The key's pentatonic: with `scale = scalePitchClasses(tonic, mode)` in degree
+///   order, its degrees 0, 1, 2, 4, 5 when `scale[2]` lies 4 semitones above the tonic, else its degrees 0, 2, 3, 4, 6
+///   (C major: C D E G A; A minor: A C D E G; B Locrian: B D E F A; A harmonic minor: A C D E G#). `P`: the register's
+///   pitches whose class is in the key's pentatonic and whose guide role over the chord is Root, ChordTone or Tension,
+///   ascending (from the roles, not the chord scale: over E7 in C major G is a Tension and in `P`). Each fragment's
+///   base is the member of `P` whose role is Root or ChordTone nearest `kLeadSeed`; hit k plays
+///   P[`motifReflectIndex`(|P|, index of base, contour[k % 4])]. A chord with no Root or ChordTone in `P` (Db in
+///   C major) is generated exactly as Motif generates it with `options.sevenths` off (T, never T'): the one place
+///   this pattern leaves the key. `options.sevenths` never changes this pattern.
+/// `options.variation` is read by Motif and Pentatonic riff only and must be non-negative (the store refuses anything
+/// else; a negative value is reduced mathematically here); `options.sevenths` is read by the four arpeggios and Motif,
+/// through T', and by Guide tones. The result is baked: a later harmony, key, meter, feel, Loop or role change does not
 /// regenerate it. The document must satisfy the store's invariants (as for `compile`).
 std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern,
-                                        const std::vector<int>& scopeEventIds, int variation = 0);
+                                        const std::vector<int>& scopeEventIds, GenerateOptions options = {});
 
 }  // namespace chordlab

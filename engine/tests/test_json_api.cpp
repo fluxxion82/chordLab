@@ -5044,7 +5044,8 @@ TEST_CASE("generateBass: replaces the scope's notes in one undo step, every chor
     CHECK(changes(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "octaves"}, {"scope", json::array()}}));
     CHECK(notesOfTrack(store).size() == 24);
     // Every pattern name is accepted; a baseRevision is not read (this is not a drag), stale or not.
-    for (const char* pattern : {"roots", "rootPulse", "rootFifth", "octaves", "followFeel", "walking"}) {
+    for (const char* pattern : {"roots", "rootPulse", "rootFifth", "octaves", "followFeel", "walking", "arpeggio",
+                                "rootFifthSeventh", "riff"}) {
         CAPTURE(pattern);
         CHECK(changes(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", pattern}, {"scope", {2}},
                               {"baseRevision", 1}}));
@@ -5091,7 +5092,8 @@ TEST_CASE("generateBass: refusals by the store name the command and its reason")
 TEST_CASE("generateBass: every field's type and range error names the field, scope entries with their index") {
     DocumentStore store = chordsAndNotes();
     const std::string patterns =
-        "must be \"roots\", \"rootPulse\", \"rootFifth\", \"octaves\", \"followFeel\" or \"walking\"";
+        "must be \"roots\", \"rootPulse\", \"rootFifth\", \"octaves\", \"followFeel\", \"walking\", \"arpeggio\", "
+        "\"rootFifthSeventh\" or \"riff\"";
     checkError(store, {{"cmd", "generateBass"}, {"pattern", "roots"}}, "missing \"trackId\"");
     for (const json& v : {json("1"), json(1.5), json(nullptr), json(true), json(2147483648ll), json(-2147483649ll)}) {
         checkError(store, {{"cmd", "generateBass"}, {"trackId", v}, {"pattern", "roots"}}, "\"trackId\" must be an integer");
@@ -5123,6 +5125,68 @@ TEST_CASE("generateBass: every field's type and range error names the field, sco
     }
 }
 
+TEST_CASE("generateBass: sevenths reaches the generator") {
+    // One 4-beat C in C major on a Bass track. Arpeggio on the 4/4 subdivision: eight hits. With the switch C gains its
+    // colour B, 36 + mod12(11 - 36) = 47: 36 40 43 47 twice; without it three tones and the octave 48: 36 40 43 48 twice.
+    const auto pitchesWith = [](const json& sevenths) {
+        DocumentStore store;
+        REQUIRE(store.appendChord(kC, 4.0) == 1);
+        REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+        json cmd = {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "arpeggio"}};
+        if (!sevenths.is_null()) {
+            cmd["sevenths"] = sevenths;
+        }
+        CHECK(changes(store, cmd));
+        std::vector<int> pitches;
+        for (const TrackNote& n : notesOfTrack(store)) {
+            pitches.push_back(n.pitch);
+        }
+        return pitches;
+    };
+    CHECK(pitchesWith(true) == std::vector<int>{36, 40, 43, 47, 36, 40, 43, 47});
+    CHECK(pitchesWith(nullptr) == std::vector<int>{36, 40, 43, 48, 36, 40, 43, 48});
+}
+
+TEST_CASE("generateBass: \"variation\" is Riff's take; the field's errors and the store's refusal") {
+    DocumentStore store = chordsAndNotes();
+    const std::string variationRange = "\"variation\" must be an integer in 0..2147483647";
+    for (const json& v : {json(-1), json(1.5), json(true), json(nullptr), json("x"), json(2147483648ll)}) {
+        CAPTURE(v.dump());
+        checkError(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "riff"}, {"variation", v}},
+                   variationRange);
+        checkError(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "roots"}, {"variation", v}},
+                   variationRange);
+    }
+    // Judged on the value as sent: 3 is refused for Roots (and so would 64 be).
+    checkRefusedWith(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "roots"}, {"variation", 3}},
+                     "generateBass", "variation is only supported for riff");
+    checkRefusedWith(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "walking"}, {"variation", 64}},
+                     "generateBass", "variation is only supported for riff");
+    // Take 8 is rhythm 0 ({0, 2, 4, 6}: the four pulses of each 4-beat chord) and shape 1 ({0, 1, 0, 1}): the bass and
+    // the fifth. C: 36 and above(36, 7) = 43; F: 29 and above(29, 0) = 29 + 7 = 36; G7: 31 and above(31, 2) = 38.
+    CHECK(changes(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "riff"}, {"variation", 8}}));
+    std::vector<int> pitches;
+    for (const TrackNote& n : notesOfTrack(store)) {
+        pitches.push_back(n.pitch);
+    }
+    CHECK(pitches == std::vector<int>{36, 43, 36, 43, 29, 36, 29, 36, 31, 38, 31, 38});
+    // 72 is 8 again (modulo 64); no variation, and 0, are take 0, which differs.
+    CHECK(changes(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "riff"}, {"variation", 72}}));
+    std::vector<int> again;
+    for (const TrackNote& n : notesOfTrack(store)) {
+        again.push_back(n.pitch);
+    }
+    CHECK(again == pitches);
+    CHECK(changes(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "riff"}}));
+    std::vector<int> zero;
+    for (const TrackNote& n : notesOfTrack(store)) {
+        zero.push_back(n.pitch);
+    }
+    CHECK_FALSE(zero == pitches);
+    // 0 is accepted for every pattern.
+    CHECK(changes(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "roots"}, {"variation", 0}}));
+}
+
 TEST_CASE("generateLead: replaces the scope's notes in one undo step, every chord without a scope, nothing selected") {
     DocumentStore store = chordsAndNotes();
     store.setNoteSelection(1, {1, 2});
@@ -5142,7 +5206,8 @@ TEST_CASE("generateLead: replaces the scope's notes in one undo step, every chor
     CHECK(changes(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "arpeggio"}, {"scope", json::array()}}));
     CHECK(notesOfTrack(store).size() == 24);
     // Every pattern name is accepted, with variation 0 spelled out or not; a baseRevision is not read.
-    for (const char* pattern : {"heldTone", "guideTones", "arpeggio", "stepwise", "motif", "followFeel"}) {
+    for (const char* pattern : {"heldTone", "guideTones", "arpeggio", "stepwise", "motif", "followFeel", "colourTone",
+                                "arpeggioDown", "arpeggioUpDown", "arpeggioBroken", "pentatonicRiff"}) {
         CAPTURE(pattern);
         CHECK(changes(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", pattern}, {"scope", {2}},
                               {"baseRevision", 1}}));
@@ -5163,7 +5228,7 @@ TEST_CASE("generateLead: Motif's variation, reduced modulo 64") {
     CHECK(changes(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "motif"}, {"variation", 9}}));
     const auto nine = pitchesAndOffsets(store);
     std::vector<std::pair<int, int>> expected;
-    for (const GeneratedNote& g : generateLead(store.doc(), LeadPattern::Motif, {}, 9)) {
+    for (const GeneratedNote& g : generateLead(store.doc(), LeadPattern::Motif, {}, GenerateOptions{9})) {
         expected.emplace_back(g.offsetTick, g.pitch);
     }
     CHECK(nine == expected);
@@ -5173,13 +5238,69 @@ TEST_CASE("generateLead: Motif's variation, reduced modulo 64") {
     CHECK(changes(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "motif"}, {"variation", 0}}));
     CHECK_FALSE(pitchesAndOffsets(store) == nine);
     // Non-zero for another pattern: the store's refusal.
-    for (const char* pattern : {"heldTone", "guideTones", "arpeggio", "stepwise", "followFeel"}) {
+    for (const char* pattern : {"heldTone", "guideTones", "arpeggio", "stepwise", "followFeel", "colourTone",
+                                "arpeggioDown", "arpeggioUpDown", "arpeggioBroken"}) {
         CAPTURE(pattern);
         for (const json& v : {json(1), json(64), json(2147483647)}) {
             checkRefusedWith(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", pattern}, {"variation", v}},
-                             "generateLead", "variation is only supported for motif");
+                             "generateLead", "variation is only supported for motif and pentatonicRiff");
         }
     }
+}
+
+TEST_CASE("generateLead: Pentatonic riff's variation, reduced modulo 64") {
+    // C, F, G7 in C major, take 9: rhythm 1 (offsets 0, 1440, 1920, 2880 in each four-beat chord), contour
+    // {0, -1, -2, -1}, through P (the pentatonic C D E G A, Avoid notes dropped). C and F: no pentatonic note is
+    // Avoid, P = 60 62 64 67 69 72 74 76 79 81 84, base 72 (index 5): 72 69 67 69. G7: C is Avoid (a semitone above
+    // B), P = 62 64 67 69 74 76 79 81, base 74 (index 4; D and G are its chord notes): 74 69 67 69.
+    const auto offsetsAndPitches = [](const DocumentStore& s) {
+        std::vector<std::pair<int, int>> out;
+        for (const TrackNote& n : notesOfTrack(s)) {
+            out.emplace_back(n.offsetTick, n.pitch);
+        }
+        return out;
+    };
+    std::vector<std::pair<int, int>> nine;
+    for (int chordIndex : {0, 1, 2}) {
+        const int base = chordIndex == 2 ? 74 : 72;  // C, F; G7
+        nine.insert(nine.end(), {{0, base}, {1440, 69}, {1920, 67}, {2880, 69}});
+    }
+    DocumentStore store = chordsAndNotes();
+    CHECK(changes(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "pentatonicRiff"}, {"variation", 9}}));
+    CHECK(offsetsAndPitches(store) == nine);
+    std::vector<std::pair<int, int>> expected;
+    for (const GeneratedNote& g : generateLead(store.doc(), LeadPattern::PentatonicRiff, {}, GenerateOptions{9})) {
+        expected.emplace_back(g.offsetTick, g.pitch);
+    }
+    CHECK(nine == expected);
+    CHECK(changes(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "pentatonicRiff"}, {"variation", 73}}));
+    CHECK(offsetsAndPitches(store) == nine);
+    CHECK(changes(store,
+                  {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "pentatonicRiff"}, {"variation", 2147483647}}));
+    CHECK(changes(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "pentatonicRiff"}}));
+    CHECK_FALSE(offsetsAndPitches(store) == nine);
+}
+
+TEST_CASE("generateLead: sevenths reaches the generator") {
+    // One 4-beat Dm in C major on a Lead track, Motif take 0. Without the switch T = 62 65 69 74 77 81, base 74: 74 77
+    // 81 77. With it Dm gains its colour C (60 72 84), base 72: 72 74 77 74.
+    const auto pitchesWith = [](const json& sevenths) {
+        DocumentStore store;
+        REQUIRE(store.appendChord(chord(2, "min"), 4.0) == 1);
+        REQUIRE(store.addTrack(TrackRole::Lead) == 1);
+        json cmd = {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "motif"}};
+        if (!sevenths.is_null()) {
+            cmd["sevenths"] = sevenths;
+        }
+        CHECK(changes(store, cmd));
+        std::vector<int> pitches;
+        for (const TrackNote& n : notesOfTrack(store)) {
+            pitches.push_back(n.pitch);
+        }
+        return pitches;
+    };
+    CHECK(pitchesWith(true) == std::vector<int>{72, 74, 77, 74});
+    CHECK(pitchesWith(nullptr) == std::vector<int>{74, 77, 81, 77});
 }
 
 TEST_CASE("generateLead: \"variation\": -0 is the JSON integer 0, accepted for every pattern") {
@@ -5250,7 +5371,8 @@ TEST_CASE("generateLead: refusals by the store name the command and its reason")
 TEST_CASE("generateLead: every field's type and range error names the field") {
     DocumentStore store = chordsAndNotes();
     const std::string patterns =
-        "must be \"heldTone\", \"guideTones\", \"arpeggio\", \"stepwise\", \"motif\" or \"followFeel\"";
+        "must be \"heldTone\", \"guideTones\", \"arpeggio\", \"stepwise\", \"motif\", \"followFeel\", \"colourTone\", "
+        "\"arpeggioDown\", \"arpeggioUpDown\", \"arpeggioBroken\" or \"pentatonicRiff\"";
     const std::string variationRange = "\"variation\" must be an integer in 0..2147483647";
     checkError(store, {{"cmd", "generateLead"}, {"pattern", "motif"}}, "missing \"trackId\"");
     for (const json& v : {json("1"), json(1.5), json(nullptr), json(true), json(2147483648ll), json(-2147483649ll)}) {
@@ -5295,6 +5417,42 @@ TEST_CASE("generateLead: every field's type and range error names the field") {
     // A field error comes before the store's checks: a bad variation on an unknown track is the field's error.
     checkError(store, {{"cmd", "generateLead"}, {"trackId", 9}, {"pattern", "heldTone"}, {"variation", -1}},
                variationRange);
+}
+
+TEST_CASE("generateBass and generateLead: \"sevenths\" is a boolean, accepted with every pattern, changes nothing for a pattern that does not read it") {
+    // Generators design G9, G12: only true and false; any other JSON type is the field's error and leaves the store alone.
+    const std::string sevenths = "\"sevenths\" must be true or false";
+    for (const char* cmd : {"generateBass", "generateLead"}) {
+        const char* pattern = std::string(cmd) == "generateBass" ? "roots" : "heldTone";
+        CAPTURE(cmd);
+        DocumentStore store = chordsAndNotes();
+        for (const json& v : {json(1), json(0), json(1.5), json(nullptr), json("true"), json::array(), json::object()}) {
+            CAPTURE(v.dump());
+            checkError(store, {{"cmd", cmd}, {"trackId", 1}, {"pattern", pattern}, {"sevenths", v}}, sevenths);
+        }
+        // A field error comes before the store's checks: a bad sevenths on an unknown track is the field's error.
+        checkError(store, {{"cmd", cmd}, {"trackId", 9}, {"pattern", pattern}, {"sevenths", 1}}, sevenths);
+        // true and false are accepted and write the notes the command without the field writes.
+        DocumentStore plain = chordsAndNotes();
+        REQUIRE(changes(plain, {{"cmd", cmd}, {"trackId", 1}, {"pattern", pattern}}));
+        for (bool value : {true, false}) {
+            CAPTURE(value);
+            DocumentStore with = chordsAndNotes();
+            CHECK(changes(with, {{"cmd", cmd}, {"trackId", 1}, {"pattern", pattern}, {"sevenths", value}}));
+            CHECK(notesOfTrack(with) == notesOfTrack(plain));
+        }
+    }
+    // Both fields together on a lead command, with a take pattern that does not read sevenths (G8): the take is
+    // still read (take 9 is not take 0) and the switch still changes nothing.
+    DocumentStore plain = chordsAndNotes();
+    REQUIRE(changes(plain, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "pentatonicRiff"}, {"variation", 9}}));
+    DocumentStore takeZero = chordsAndNotes();
+    REQUIRE(changes(takeZero, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "pentatonicRiff"}}));
+    DocumentStore with = chordsAndNotes();
+    CHECK(changes(with, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "pentatonicRiff"}, {"variation", 9},
+                         {"sevenths", true}}));
+    CHECK(notesOfTrack(with) == notesOfTrack(plain));
+    CHECK_FALSE(notesOfTrack(with) == notesOfTrack(takeZero));
 }
 
 TEST_CASE("updateNotes: absolute values, a moved start re-anchors, an absent field keeps the note's, no-ops accepted") {

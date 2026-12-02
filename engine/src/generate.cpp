@@ -4,6 +4,7 @@
 #include "chordlab/document.h"
 #include "chordlab/feel.h"
 #include "chordlab/guide.h"
+#include "chordlab/scale.h"
 #include "chordlab/symbol.h"
 #include "chordlab/tracks.h"
 
@@ -18,19 +19,23 @@ namespace chordlab {
 
 static_assert(kMinBassHitTicks == kMinTrackNoteTicks, "every generated note fits the track domain's shortest note");
 static_assert(kBassHighest - kBassLowest == 11, "the bass register holds each pitch class exactly once");
-static_assert(static_cast<int>(BassPattern::Walking) == kBassPatternCount - 1, "the name table covers the enum");
-static_assert(static_cast<int>(LeadPattern::FollowFeel) == kLeadPatternCount - 1,
+static_assert(static_cast<int>(BassPattern::Riff) == kBassPatternCount - 1,
+              "the name table covers the enum");
+static_assert(static_cast<int>(LeadPattern::PentatonicRiff) == kLeadPatternCount - 1,
               "the lead name table covers the enum");
 static_assert(kLeadLowest <= kLeadSeed && kLeadSeed <= kLeadHighest, "the seed lies in the lead register");
 static_assert(kLeadHighest - kLeadLowest >= 11, "the lead register holds every pitch class");
 
 namespace {
 
-constexpr const char* kPatternNames[] = {"roots", "rootPulse", "rootFifth", "octaves", "followFeel", "walking"};
+constexpr const char* kPatternNames[] = {"roots",   "rootPulse", "rootFifth",        "octaves", "followFeel",
+                                         "walking", "arpeggio",  "rootFifthSeventh", "riff"};
 static_assert(sizeof(kPatternNames) / sizeof(kPatternNames[0]) == static_cast<std::size_t>(kBassPatternCount),
               "one name per pattern");
 
-constexpr const char* kLeadPatternNames[] = {"heldTone", "guideTones", "arpeggio", "stepwise", "motif", "followFeel"};
+constexpr const char* kLeadPatternNames[] = {"heldTone",       "guideTones",     "arpeggio",       "stepwise",
+                                             "motif",          "followFeel",     "colourTone",     "arpeggioDown",
+                                             "arpeggioUpDown", "arpeggioBroken", "pentatonicRiff"};
 static_assert(sizeof(kLeadPatternNames) / sizeof(kLeadPatternNames[0]) == static_cast<std::size_t>(kLeadPatternCount),
               "one name per lead pattern");
 
@@ -44,6 +49,19 @@ constexpr std::array<std::array<int, 4>, 8> kMotifContours{{
     {{0, 0, 1, 0}},
     {{0, 1, -1, 0}},
     {{0, 2, 0, 1}},
+}};
+
+/// Riff's shape table (generators design G5), indexed by `variation / 8`. Starting values, offered for listening
+/// (generators plan, clarification 6); `riffShape` states what any replacement must keep.
+constexpr std::array<std::array<int, 4>, 8> kRiffShapes{{
+    {{0, 0, 2, 0}},
+    {{0, 1, 0, 1}},
+    {{0, 2, 1, 0}},
+    {{0, 0, 0, 0}},
+    {{0, 1, 2, 1}},
+    {{0, 2, 0, 3}},
+    {{0, 0, 1, 0}},
+    {{0, 2, 2, 3}},
 }};
 
 /// The longest gated length an Avoid passing note of Stepwise may have (D22).
@@ -91,7 +109,104 @@ int walkStep(int from, int& direction, const std::vector<bool>& tone) {
     return from;  // both ways empty: two flips left the direction as it was
 }
 
+/// `above(B, pc)` (generators design G3, G4): the pitch of class `pc` in `bass`..`bass + 11`.
+int above(int bass, int pc) noexcept {
+    return bass + mod12(pc - bass);
+}
+
+/// The bar-restart index of every hit of `hits` (one chord's kept hits, ascending): 0 for the first hit and for a hit
+/// whose bar number differs from the previous hit's, else the previous index plus one. Keyed to the bars of kept hits,
+/// never to bar-start ticks, so a pruned bar-start candidate still restarts the count at the next kept hit.
+std::vector<std::size_t> barRestartIndices(const std::vector<GridHit>& hits, int bar) {
+    std::vector<std::size_t> indices;
+    indices.reserve(hits.size());
+    for (std::size_t k = 0; k < hits.size(); ++k) {
+        const bool restart = k == 0 || hits[k].start / bar != hits[k - 1].start / bar;
+        indices.push_back(restart ? 0 : indices.back() + 1);
+    }
+    return indices;
+}
+
+/// Whether `chord` plays its colour note in the patterns that add it on request (generators design G2, G9): its type
+/// has a seventh or sixth of its own (`colour.own`), or the command's `sevenths` is on.
+bool usesColour(const ColourTone& colour, const GenerateOptions& options) noexcept {
+    return colour.own || options.sevenths;
+}
+
+/// Arpeggio's cycle over a chord whose sounding bass is `bass` (generators design G3): root, third (or its stand-in),
+/// structural fifth and, when used, the colour note, each placed above `bass`, with `bass` itself; deduplicated, sorted
+/// ascending, and `bass + 12` appended when fewer than four pitches remain.
+std::vector<int> arpeggioCycle(const Chord& chord, int bass, const Key& key, const GenerateOptions& options) {
+    std::vector<int> cycle{bass, above(bass, chord.root), above(bass, guideToneClasses(chord).first)};
+    if (const std::optional<int> fifth = structuralFifth(*chord.type)) {
+        cycle.push_back(above(bass, chord.root + *fifth));
+    }
+    const ColourTone colour = colourTone(chord, key);
+    if (usesColour(colour, options)) {
+        cycle.push_back(above(bass, colour.pitchClass));
+    }
+    std::sort(cycle.begin(), cycle.end());
+    cycle.erase(std::unique(cycle.begin(), cycle.end()), cycle.end());
+    if (cycle.size() < 4) {
+        cycle.push_back(bass + 12);
+    }
+    return cycle;
+}
+
+/// The candidate starts of a slot-table pattern over a chord spanning [s, e) (Motif, D22; Riff, generators design G5):
+/// `s` plus every bar's `motifSlotTick` of `slots` strictly inside the span, bars counted from `(s / bar) * bar` so
+/// the bar phase of the whole progression is kept; sorted and deduplicated (a meter with few subdivisions can put two
+/// slots on one tick). What `finalizeHits` takes.
+std::vector<int> slotStarts(Meter meter, int s, int e, const std::vector<int>& slots) {
+    const int bar = barTicks(meter);
+    std::vector<int> starts{s};
+    for (int b = (s / bar) * bar; b < e; b += bar) {
+        for (int slot : slots) {
+            const int t = motifSlotTick(meter, b, slot);
+            if (t > s && t < e) {
+                starts.push_back(t);
+            }
+        }
+    }
+    std::sort(starts.begin(), starts.end());
+    starts.erase(std::unique(starts.begin(), starts.end()), starts.end());
+    return starts;
+}
+
+/// Riff's tones over a chord whose sounding bass is `bass` (generators design G5), in this order, a duplicate of an
+/// earlier one dropped: `bass`; the structural fifth above it when the type has one; `bass + 12`; the colour note
+/// above it when used. Not sorted: the order is what the shapes index.
+std::vector<int> riffTones(const Chord& chord, int bass, const Key& key, const GenerateOptions& options) {
+    std::vector<int> tones{bass};
+    const auto add = [&tones](int pitch) {
+        if (std::find(tones.begin(), tones.end(), pitch) == tones.end()) {
+            tones.push_back(pitch);
+        }
+    };
+    if (const std::optional<int> fifth = structuralFifth(*chord.type)) {
+        add(above(bass, chord.root + *fifth));
+    }
+    add(bass + 12);
+    const ColourTone colour = colourTone(chord, key);
+    if (usesColour(colour, options)) {
+        add(above(bass, colour.pitchClass));
+    }
+    return tones;
+}
+
 }  // namespace
+
+const std::vector<int>& riffRhythm(int index) {
+    static const std::vector<int> kRhythms[8] = {{0, 2, 4, 6}, {0, 3, 6},    {0, 3, 4, 6}, {0, 2, 3, 6},
+                                                 {0, 4, 6},    {0, 3, 4, 7}, {0, 1, 4, 5}, {0, 2, 3, 4, 6, 7}};
+    assert(index >= 0 && index < 8);
+    return kRhythms[index];
+}
+
+const std::array<int, 4>& riffShape(int index) {
+    assert(index >= 0 && index < 8);
+    return kRiffShapes[static_cast<std::size_t>(index)];
+}
 
 const char* bassPatternName(BassPattern pattern) noexcept {
     const int i = static_cast<int>(pattern);
@@ -201,8 +316,50 @@ std::vector<BassHit> bassGridHits(Meter meter, int s, int e, int step, bool full
     return finalizeHits(meter, gridStarts(s, e, step), e, fullGap ? HitGate::FullGap : HitGate::Gated);
 }
 
+ColourTone colourTone(const Chord& chord, const Key& projectKey) {
+    assert(chord.type != nullptr);
+    assert(chord.root >= 0 && chord.root < 12);
+    const ChordType& type = *chord.type;
+    // Steps 1 and 2 (generators design G1): the type's own seventh, else its own sixth below the octave.
+    std::optional<int> seventh;
+    std::optional<int> sixth;
+    for (int interval : type.intervals) {
+        const int degree = chordToneDegree(type, interval);
+        if (degree == 6 && (!seventh || interval < *seventh)) {
+            seventh = interval;
+        }
+        if (degree == 5 && interval < 12 && (!sixth || interval < *sixth)) {
+            sixth = interval;
+        }
+    }
+    if (seventh) {
+        return {mod12(chord.root + *seventh), true};
+    }
+    if (sixth) {
+        return {mod12(chord.root + *sixth), true};
+    }
+    // Step 3: the chord scale's tone on the letter six steps above the root's, 9..11 semitones up and not Avoid.
+    const Guide guide = harmonicGuide(chord, projectKey);
+    const char rootLetter = guide.name[static_cast<std::size_t>(chord.root)][0];
+    const char seventhLetter = static_cast<char>('A' + (rootLetter - 'A' + 6) % 7);
+    std::optional<int> best;  // semitones above the root
+    for (int pc = 0; pc < 12; ++pc) {
+        const auto index = static_cast<std::size_t>(pc);
+        if ((guide.scaleMask & (1u << pc)) == 0 || guide.name[index].empty() || guide.name[index][0] != seventhLetter ||
+            guide.role[index] == GuideRole::Avoid) {
+            continue;
+        }
+        const int interval = mod12(pc - chord.root);
+        if (interval >= 9 && (!best || interval > *best)) {
+            best = interval;
+        }
+    }
+    // Step 4: the flat seventh.
+    return {mod12(chord.root + (best ? *best : 10)), false};
+}
+
 std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern,
-                                        const std::vector<int>& scopeEventIds) {
+                                        const std::vector<int>& scopeEventIds, GenerateOptions options) {
     std::vector<GeneratedNote> out;
     const std::size_t count = doc.events.size();
     if (count == 0) {
@@ -224,6 +381,8 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
     }
     const int pulse = pulseTicks(doc.meter);
     const int subdivision = subdivisionTicks(doc.meter);
+    const int bar = barTicks(doc.meter);
+    const int take = ((options.variation % kRiffVariationCount) + kRiffVariationCount) % kRiffVariationCount;
 
     for (std::size_t i = 0; i < count; ++i) {
         if (!inScope[i]) {
@@ -295,6 +454,14 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
                 for (PitchClass pc : pitchClasses(event.chord)) {
                     tone[static_cast<std::size_t>(mod12(pc))] = true;
                 }
+                // Add sevenths (G9): a chord without a colour of its own steps through its colour note too. Off, the
+                // set is the chord's pitch classes exactly, as before the switch existed.
+                if (options.sevenths) {
+                    const ColourTone colour = colourTone(event.chord, doc.projectKey);
+                    if (!colour.own) {
+                        tone[static_cast<std::size_t>(colour.pitchClass)] = true;
+                    }
+                }
                 int pitch = bass;
                 int direction = 1;
                 for (std::size_t k = 0; k < hits.size(); ++k) {
@@ -307,6 +474,45 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
                         }
                     }
                     notes.add(hits[k].start, hits[k].length, pitch, hits[k].velocity);
+                }
+                break;
+            }
+            case BassPattern::Arpeggio: {
+                const std::vector<int> cycle = arpeggioCycle(event.chord, bass, doc.projectKey, options);
+                const std::vector<BassHit> hits = bassGridHits(doc.meter, s, e, subdivision, false);
+                const std::vector<std::size_t> index = barRestartIndices(hits, bar);
+                for (std::size_t k = 0; k < hits.size(); ++k) {
+                    notes.add(hits[k].start, hits[k].length, cycle[index[k] % cycle.size()], hits[k].velocity);
+                }
+                break;
+            }
+            case BassPattern::RootFifthSeventh: {
+                // Four fixed entries, never deduplicated: no fifth, or the fifth in the bass, repeats B; the colour
+                // note always plays, whatever `sevenths` says (G4).
+                const std::optional<int> fifth = structuralFifth(*event.chord.type);
+                const std::array<int, 4> cycle{bass, fifth ? above(bass, event.chord.root + *fifth) : bass,
+                                               above(bass, colourTone(event.chord, doc.projectKey).pitchClass),
+                                               bass + 12};
+                const std::vector<BassHit> hits = bassGridHits(doc.meter, s, e, pulse, false);
+                const std::vector<std::size_t> index = barRestartIndices(hits, bar);
+                for (std::size_t k = 0; k < hits.size(); ++k) {
+                    notes.add(hits[k].start, hits[k].length, cycle[index[k] % cycle.size()], hits[k].velocity);
+                }
+                break;
+            }
+            case BassPattern::Riff: {
+                // Motif's starts, but a bass's hits: gated with no gap cap (a note lasts nine tenths of its gap to the
+                // next kept hit, or to the chord's end for the last one, however long), and a lone short hit kept as
+                // every bass pattern keeps it (no omitShortLoneHit).
+                const std::vector<int> tones = riffTones(event.chord, bass, doc.projectKey, options);
+                const std::array<int, 4>& shape = riffShape(take / 8);
+                const std::vector<BassHit> hits =
+                    finalizeHits(doc.meter, slotStarts(doc.meter, s, e, riffRhythm(take % 8)), e, HitGate::Gated);
+                const std::vector<std::size_t> index = barRestartIndices(hits, bar);
+                const int n = static_cast<int>(tones.size());
+                for (std::size_t k = 0; k < hits.size(); ++k) {
+                    const int tone = motifReflectIndex(n, 0, shape[index[k] % shape.size()]);
+                    notes.add(hits[k].start, hits[k].length, tones[static_cast<std::size_t>(tone)], hits[k].velocity);
                 }
                 break;
             }
@@ -359,6 +565,26 @@ std::vector<int> leadPitchesOf(int pc) {
     return out;
 }
 
+/// `T'` beside `leadSets`' `T` (generators design G7, G9): `tones` plus, when `options.sevenths` is on and `chord` has
+/// no seventh or sixth of its own, the register's pitches of its colour note's class; ascending, distinct. With the
+/// switch off it is `tones` exactly, and `colourTone` is not consulted.
+std::vector<int> leadTonesWithColour(const std::vector<int>& tones, const Chord& chord, const Key& key,
+                                     const GenerateOptions& options) {
+    if (!options.sevenths) {
+        return tones;
+    }
+    const ColourTone colour = colourTone(chord, key);
+    if (colour.own) {
+        return tones;  // its own seventh or sixth is already a chord tone
+    }
+    std::vector<int> out = tones;
+    const std::vector<int> added = leadPitchesOf(colour.pitchClass);
+    out.insert(out.end(), added.begin(), added.end());
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
 /// Arpeggio's (and Stepwise's structural) step (D22): the nearest member of `tones` (ascending) strictly beyond `from`
 /// in `direction` (+1 up, -1 down); with none that way the direction reverses, and stays reversed, and the nearest the
 /// other way is taken; with none either way (two flips leave the direction as it was) `from` repeats.
@@ -388,9 +614,66 @@ struct LeadNote {
     int velocity;
 };
 
-/// Guide tones over one chord (D22), from `previous`.
-void guideTonesOf(const Chord& chord, Meter meter, int s, int e, int previous, std::vector<LeadNote>& notes) {
-    const std::pair<int, std::optional<int>> classes = guideToneClasses(chord);
+/// The members of `tones` (ascending) in [lo, hi], ascending.
+std::vector<int> tonesBetween(const std::vector<int>& tones, int lo, int hi) {
+    std::vector<int> out;
+    for (int p : tones) {
+        if (p >= lo && p <= hi) {
+            out.push_back(p);
+        }
+    }
+    return out;
+}
+
+/// Arpeggio up and down over one chord (generators design G7): from `p0`, the members of `tones` (T') within an octave
+/// above it, starting up, or, when that octave leaves the register, within an octave below it, starting down; each
+/// later hit steps through that window, turning at its ends.
+void arpeggioUpDownOf(const std::vector<int>& tones, const std::vector<GridHit>& hits, int p0,
+                      std::vector<LeadNote>& notes) {
+    const bool fitsAbove = p0 + 12 <= kLeadHighest;
+    const std::vector<int> window = fitsAbove ? tonesBetween(tones, p0, p0 + 12) : tonesBetween(tones, p0 - 12, p0);
+    int direction = fitsAbove ? 1 : -1;
+    int pitch = p0;
+    for (std::size_t k = 0; k < hits.size(); ++k) {
+        if (k > 0) {
+            pitch = stepThrough(window, pitch, direction);
+        }
+        notes.push_back(LeadNote{hits[k].start, hits[k].length, pitch, hits[k].velocity});
+    }
+}
+
+/// Arpeggio broken over one chord (generators design G7, plan clarification 7): the window `W` from `p0` upward when
+/// every pitch class of `tones` (T') has a member in [p0, p0 + 11], else from `p0` downward over [p0 - 11, p0] (then
+/// complete: `p0` is high enough for that octave to lie in the register); hit `k` of the chord plays
+/// `W[order[k % 4]]`, `order = {0, min(2, n - 1), min(1, n - 1), n - 1}`.
+void arpeggioBrokenOf(const std::vector<int>& tones, const std::vector<GridHit>& hits, int p0,
+                      std::vector<LeadNote>& notes) {
+    std::array<bool, 12> classes{};
+    for (int p : tones) {
+        classes[static_cast<std::size_t>(mod12(p))] = true;
+    }
+    const auto m = static_cast<std::size_t>(std::count(classes.begin(), classes.end(), true));
+    std::vector<int> window = tonesBetween(tones, p0, p0 + 11);
+    if (window.size() != m) {
+        window = tonesBetween(tones, p0 - 11, p0);
+        std::reverse(window.begin(), window.end());
+    }
+    assert(!window.empty() && window.front() == p0);
+    const std::size_t last = window.size() - 1;
+    const std::array<std::size_t, 4> order{0, std::min<std::size_t>(2, last), std::min<std::size_t>(1, last), last};
+    for (std::size_t k = 0; k < hits.size(); ++k) {
+        notes.push_back(LeadNote{hits[k].start, hits[k].length, window[order[k % order.size()]], hits[k].velocity});
+    }
+}
+
+/// Guide tones over one chord (D22), from `previous`. `colourClass`, when given, replaces `guideToneClasses`' B
+/// unless it equals A (the colour note of a chord without one of its own under `sevenths`, generators design G9).
+void guideTonesOf(const Chord& chord, std::optional<int> colourClass, Meter meter, int s, int e, int previous,
+                  std::vector<LeadNote>& notes) {
+    std::pair<int, std::optional<int>> classes = guideToneClasses(chord);
+    if (colourClass && mod12(*colourClass) != classes.first) {
+        classes.second = mod12(*colourClass);
+    }
     const std::vector<int> as = leadPitchesOf(classes.first);
     if (!classes.second) {
         for (const GridHit& h : leadSpanHit(meter, s, e)) {
@@ -528,6 +811,46 @@ void stepwiseOf(const LeadSets& sets, Meter meter, int s, int e, int previous, i
     }
 }
 
+/// The key's pentatonic (generators design G8), by absolute pitch class: of `scalePitchClasses` in degree order, the
+/// degrees 0, 1, 2, 4, 5 when the third degree lies 4 semitones above the tonic, else the degrees 0, 2, 3, 4, 6.
+std::array<bool, 12> keyPentatonic(const Key& key) {
+    const PitchClass tonic = key.tonicPc();
+    const std::array<PitchClass, 7> scale = scalePitchClasses(tonic, key.mode);
+    const bool majorThird = mod12(scale[2] - tonic) == 4;
+    const std::array<std::size_t, 5> degrees =
+        majorThird ? std::array<std::size_t, 5>{0, 1, 2, 4, 5} : std::array<std::size_t, 5>{0, 2, 3, 4, 6};
+    std::array<bool, 12> in{};
+    for (std::size_t d : degrees) {
+        in[static_cast<std::size_t>(mod12(scale[d]))] = true;
+    }
+    return in;
+}
+
+/// Motif's figure over one chord's `hits` (D22, and Pentatonic riff's, generators design G8): one fragment per
+/// chord/bar intersection, whose first kept hit sets the base, the member of `bases` nearest `kLeadSeed`, and restarts
+/// the contour; hit k of a fragment plays `tones[motifReflectIndex(|tones|, index of base, contour[k % 4])]`.
+/// `tones` is ascending; `bases` is a non-empty subset of it.
+void motifOf(const std::vector<int>& tones, const std::vector<int>& bases, const std::vector<GridHit>& hits, int bar,
+             const std::array<int, 4>& contour, std::vector<LeadNote>& notes) {
+    // The base is the tone nearest the seed, never the previous note (replaces D22's rule, which ratcheted the line
+    // to an edge of the register): no state is carried between fragments.
+    const int base = nearestPitch(bases, kLeadSeed);
+    const auto found = std::lower_bound(tones.begin(), tones.end(), base);
+    assert(found != tones.end() && *found == base);
+    const int baseIndex = static_cast<int>(found - tones.begin());
+    int fragmentBar = -1;
+    std::size_t k = 0;
+    for (const GridHit& h : hits) {
+        if (h.start / bar != fragmentBar) {
+            fragmentBar = h.start / bar;
+            k = 0;
+        }
+        const int index = motifReflectIndex(static_cast<int>(tones.size()), baseIndex, contour[k % contour.size()]);
+        notes.push_back(LeadNote{h.start, h.length, tones[static_cast<std::size_t>(index)], h.velocity});
+        ++k;
+    }
+}
+
 }  // namespace
 
 const char* leadPatternName(LeadPattern pattern) noexcept {
@@ -656,7 +979,7 @@ int motifReflectIndex(int n, int base, int offset) noexcept {
 }
 
 std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern,
-                                        const std::vector<int>& scopeEventIds, int variation) {
+                                        const std::vector<int>& scopeEventIds, GenerateOptions options) {
     std::vector<GeneratedNote> out;
     const std::size_t count = doc.events.size();
     if (count == 0) {
@@ -682,7 +1005,8 @@ std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern
     const int pulse = pulseTicks(meter);
     const int subdivision = subdivisionTicks(meter);
     const int bar = barTicks(meter);
-    const int take = ((variation % kMotifVariationCount) + kMotifVariationCount) % kMotifVariationCount;
+    const int take =
+        ((options.variation % kMotifVariationCount) + kMotifVariationCount) % kMotifVariationCount;
     const std::vector<int>& rhythm = motifRhythm(take % 8);
     const std::array<int, 4>& contour = motifContour(take / 8);
 
@@ -695,6 +1019,12 @@ std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern
         const int s = timeline.boundaries[i];
         const int e = timeline.boundaries[i + 1];
         const LeadSets sets = leadSets(event.chord, doc.projectKey);
+        // T' (G7, G9): read by the four arpeggios and Motif; with `sevenths` off it is T.
+        const bool readsColourTones = pattern == LeadPattern::Arpeggio || pattern == LeadPattern::ArpeggioDown ||
+                                      pattern == LeadPattern::ArpeggioUpDown ||
+                                      pattern == LeadPattern::ArpeggioBroken || pattern == LeadPattern::Motif;
+        const std::vector<int> tonesWithColour =
+            readsColourTones ? leadTonesWithColour(sets.tones, event.chord, doc.projectKey, options) : sets.tones;
         notes.clear();
         switch (pattern) {
             case LeadPattern::HeldTone:
@@ -702,15 +1032,27 @@ std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern
                     notes.push_back(LeadNote{h.start, h.length, nearestPitch(sets.tones, previous), kAccentStrong});
                 }
                 break;
-            case LeadPattern::GuideTones:
-                guideTonesOf(event.chord, meter, s, e, previous, notes);
+            case LeadPattern::GuideTones: {
+                // With `sevenths`, a chord without a colour of its own takes its colour note as B (G9).
+                std::optional<int> colourClass;
+                if (options.sevenths) {
+                    const ColourTone colour = colourTone(event.chord, doc.projectKey);
+                    if (!colour.own) {
+                        colourClass = colour.pitchClass;
+                    }
+                }
+                guideTonesOf(event.chord, colourClass, meter, s, e, previous, notes);
                 break;
-            case LeadPattern::Arpeggio: {
-                int direction = 1;  // reset upward at every chord
+            }
+            case LeadPattern::Arpeggio:
+            case LeadPattern::ArpeggioDown: {
+                // Reset at every chord: upward for Arpeggio, downward for Arpeggio down (G7).
+                int direction = pattern == LeadPattern::Arpeggio ? 1 : -1;
                 int pitch = previous;
                 bool first = true;
                 for (const GridHit& h : leadGridHits(meter, s, e, subdivision)) {
-                    pitch = first ? nearestPitch(sets.tones, previous) : stepThrough(sets.tones, pitch, direction);
+                    pitch = first ? nearestPitch(tonesWithColour, previous)
+                                  : stepThrough(tonesWithColour, pitch, direction);
                     first = false;
                     notes.push_back(LeadNote{h.start, h.length, pitch, h.velocity});
                 }
@@ -719,40 +1061,35 @@ std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern
             case LeadPattern::Stepwise:
                 stepwiseOf(sets, meter, s, e, previous, stepDirection, notes);
                 break;
-            case LeadPattern::Motif: {
-                // The chord's start plus every bar's rhythm slots strictly inside it, absolute bar phase kept.
-                std::vector<int> starts{s};
-                for (int b = (s / bar) * bar; b < e; b += bar) {
-                    for (int slot : rhythm) {
-                        const int t = motifSlotTick(meter, b, slot);
-                        if (t > s && t < e) {
-                            starts.push_back(t);
+            case LeadPattern::Motif:
+            case LeadPattern::PentatonicRiff: {
+                // The chord's start plus every bar's rhythm slots strictly inside it, absolute bar phase kept; gated
+                // with the one-pulse cap, and the lead's terminal rule.
+                const std::vector<GridHit> hits =
+                    omitShortLoneHit(finalizeHits(meter, slotStarts(meter, s, e, rhythm), e, HitGate::Gated, pulse));
+                if (pattern == LeadPattern::Motif) {
+                    motifOf(tonesWithColour, tonesWithColour, hits, bar, contour, notes);  // T' (G9)
+                    break;
+                }
+                // Pentatonic riff (G8): P from the guide roles and the key's pentatonic; the base among its chord
+                // notes. With none, Motif's notes with the switch off (T): `sevenths` never changes this pattern.
+                const std::array<bool, 12> pentatonic = keyPentatonic(doc.projectKey);
+                std::vector<int> tones;
+                std::vector<int> bases;
+                for (int p = kLeadLowest; p <= kLeadHighest; ++p) {
+                    const GuideRole role = sets.roleOf(p);
+                    const bool chordNote = role == GuideRole::Root || role == GuideRole::ChordTone;
+                    if (pentatonic[static_cast<std::size_t>(mod12(p))] && (chordNote || role == GuideRole::Tension)) {
+                        tones.push_back(p);
+                        if (chordNote) {
+                            bases.push_back(p);
                         }
                     }
                 }
-                std::sort(starts.begin(), starts.end());
-                starts.erase(std::unique(starts.begin(), starts.end()), starts.end());
-                const std::vector<GridHit> hits =
-                    omitShortLoneHit(finalizeHits(meter, std::move(starts), e, HitGate::Gated, pulse));
-                // One fragment per chord/bar intersection: its first kept hit sets the base, the contour restarts.
-                // The base is the chord tone nearest the seed, never the previous note (replaces D22's rule, which
-                // ratcheted the line to an edge of the register): Motif carries no state between fragments.
-                int fragmentBar = -1;
-                int baseIndex = 0;
-                std::size_t k = 0;
-                for (const GridHit& h : hits) {
-                    if (h.start / bar != fragmentBar) {
-                        fragmentBar = h.start / bar;
-                        const int base = nearestPitch(sets.tones, kLeadSeed);
-                        baseIndex = static_cast<int>(std::lower_bound(sets.tones.begin(), sets.tones.end(), base) -
-                                                     sets.tones.begin());
-                        k = 0;
-                    }
-                    const int index =
-                        motifReflectIndex(static_cast<int>(sets.tones.size()), baseIndex, contour[k % contour.size()]);
-                    const int pitch = sets.tones[static_cast<std::size_t>(index)];
-                    notes.push_back(LeadNote{h.start, h.length, pitch, h.velocity});
-                    ++k;
+                if (bases.empty()) {
+                    motifOf(sets.tones, sets.tones, hits, bar, contour, notes);
+                } else {
+                    motifOf(tones, bases, hits, bar, contour, notes);
                 }
                 break;
             }
@@ -784,9 +1121,26 @@ std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern
                 }
                 break;
             }
+            case LeadPattern::ColourTone: {
+                // The colour note always (G6), whatever `sevenths` says: nearest the previous pitch, held.
+                const int colourClass = colourTone(event.chord, doc.projectKey).pitchClass;
+                for (const GridHit& h : leadSpanHit(meter, s, e)) {
+                    notes.push_back(LeadNote{h.start, h.length, nearestPitch(leadPitchesOf(colourClass), previous),
+                                             kAccentStrong});
+                }
+                break;
+            }
+            case LeadPattern::ArpeggioUpDown:
+                arpeggioUpDownOf(tonesWithColour, leadGridHits(meter, s, e, subdivision),
+                                 nearestPitch(tonesWithColour, previous), notes);
+                break;
+            case LeadPattern::ArpeggioBroken:
+                arpeggioBrokenOf(tonesWithColour, leadGridHits(meter, s, e, subdivision),
+                                 nearestPitch(tonesWithColour, previous), notes);
+                break;
         }
-        // Held tone, Guide tones, Arpeggio and Stepwise read it; Motif and Follow feel ignore it (Follow feel's
-        // over-budget fallback is Held tone, which reads it).
+        // Held tone, Guide tones, the arpeggios, Stepwise and Colour tone read it; Motif, Pentatonic riff and Follow
+        // feel ignore it (Follow feel's over-budget fallback is Held tone, which reads it).
         if (!notes.empty()) {
             previous = notes.back().pitch;
         }

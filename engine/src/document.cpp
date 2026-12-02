@@ -1418,28 +1418,41 @@ std::vector<int> DocumentStore::insertNotes(int trackId, const std::vector<NoteS
 }
 
 bool DocumentStore::generateBass(int trackId, BassPattern pattern, const std::vector<int>& scopeEventIds,
-                                 std::string* refusal) {
-    return generateIntoTrack(
-        trackId, scopeEventIds,
-        [pattern](const Document& doc, const std::vector<int>& scope) { return chordlab::generateBass(doc, pattern, scope); },
-        refusal);
-}
-
-bool DocumentStore::generateLead(int trackId, LeadPattern pattern, const std::vector<int>& scopeEventIds, int variation,
-                                 std::string* refusal) {
+                                 GenerateOptions options, std::string* refusal) {
     clearRefusal(refusal);
-    // The arguments first, whatever the document holds: only Motif has takes.
-    if (variation < 0) {
+    // The arguments first, whatever the document holds: only Riff has takes. The value as given is judged, so 64 is
+    // refused for Roots although it would reduce to 0.
+    if (options.variation < 0) {
         refuse(refusal, "variation must not be negative");
         return false;
     }
-    if (variation != 0 && pattern != LeadPattern::Motif) {
-        refuse(refusal, "variation is only supported for motif");
+    if (options.variation != 0 && !hasTakes(pattern)) {
+        refuse(refusal, "variation is only supported for riff");
+        return false;
+    }
+    return generateIntoTrack(
+        trackId, scopeEventIds,
+        [pattern, options](const Document& doc, const std::vector<int>& scope) {
+            return chordlab::generateBass(doc, pattern, scope, options);
+        },
+        refusal);
+}
+
+bool DocumentStore::generateLead(int trackId, LeadPattern pattern, const std::vector<int>& scopeEventIds,
+                                 GenerateOptions options, std::string* refusal) {
+    clearRefusal(refusal);
+    // The arguments first, whatever the document holds: only Motif and Pentatonic riff have takes.
+    if (options.variation < 0) {
+        refuse(refusal, "variation must not be negative");
+        return false;
+    }
+    if (options.variation != 0 && !hasTakes(pattern)) {
+        refuse(refusal, "variation is only supported for motif and pentatonicRiff");
         return false;
     }
     return generateIntoTrack(trackId, scopeEventIds,
-                             [pattern, variation](const Document& doc, const std::vector<int>& scope) {
-                                 return chordlab::generateLead(doc, pattern, scope, variation);
+                             [pattern, options](const Document& doc, const std::vector<int>& scope) {
+                                 return chordlab::generateLead(doc, pattern, scope, options);
                              },
                              refusal);
 }
