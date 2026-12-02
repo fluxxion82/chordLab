@@ -720,9 +720,9 @@ public:
     /// `insertNotes`). A no-op (false, no reason) when the candidate equals the current document: nothing owned to
     /// remove and nothing generated (Follow feel finding no bass-class hit over an empty stretch). Regenerating the
     /// same pattern is a new step all the same (the notes get fresh ids). The generated notes are not selected: the
-    /// note selection only drops the ids that went, as after any commit. `options` (generate.h) is read by no bass
-    /// pattern yet: `sevenths` is accepted with every pattern and ignored where the pattern does not read it (generators
-    /// design G9), never refused, and a bass pattern does not look at `variation` either.
+    /// note selection only drops the ids that went, as after any commit. `options` (generate.h): `sevenths` is read by
+    /// Arpeggio only, accepted with every pattern and ignored where the pattern does not read it (generators design G9),
+    /// never refused, and a bass pattern does not look at `variation`.
     bool generateBass(int trackId, BassPattern pattern, const std::vector<int>& scopeEventIds,
                       GenerateOptions options = {}, std::string* refusal = nullptr);
 

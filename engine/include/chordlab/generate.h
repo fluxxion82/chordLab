@@ -18,14 +18,18 @@ struct Document;
 /// on every pulse (`RootPulse`); the bass and the chord's structural fifth alternating on the pulses (`RootFifth`);
 /// the bass and its octave alternating on the subdivisions (`Octaves`); the bass wherever the document's feel plays
 /// a note of the bass's pitch class (`FollowFeel`); a walking line through the chord tones with a chromatic approach
-/// to the next chord (`Walking`). `generateBass` says exactly what each writes.
-enum class BassPattern { Roots, RootPulse, RootFifth, Octaves, FollowFeel, Walking };
+/// to the next chord (`Walking`); the chord's tones, upward from the bass, cycling on the subdivisions (`Arpeggio`,
+/// generators design G3); the bass, the fifth, the colour note and the octave on the pulses (`RootFifthSeventh`, G4).
+/// `generateBass` says exactly what each writes. New enumerators go last: the names are the wire format, the integers
+/// only index the name table.
+enum class BassPattern { Roots, RootPulse, RootFifth, Octaves, FollowFeel, Walking, Arpeggio, RootFifthSeventh };
 
 /// How many patterns there are: the enum's values are 0..kBassPatternCount - 1.
-constexpr int kBassPatternCount = 6;
+constexpr int kBassPatternCount = 8;
 
-/// The wire and menu name of a pattern: "roots", "rootPulse", "rootFifth", "octaves", "followFeel" or "walking". The
-/// one table of pattern names: the `generateBass` command and its refusal messages use it.
+/// The wire and menu name of a pattern: "roots", "rootPulse", "rootFifth", "octaves", "followFeel", "walking",
+/// "arpeggio" or "rootFifthSeventh". The one table of pattern names: the `generateBass` command and its refusal
+/// messages use it.
 const char* bassPatternName(BassPattern pattern) noexcept;
 
 /// The pattern named `name` exactly as `bassPatternName` spells it, or empty (case matters, no trimming).
@@ -167,12 +171,17 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey);
 /// The bass notes `pattern` writes over the chords of `scopeEventIds` (tracks design D16), in progression order,
 /// each chord's notes by start. An empty scope means every chord; ids no chord has are skipped and a repeat counts
 /// once (the store refuses an unknown id before it calls this). Each chord is handled on its own, so a non-contiguous
-/// scope works. Pure: it reads the document (chords, voicings, meter, feel, Loop), never a track, so the store can
-/// apply the result to a track of any role.
+/// scope works. Pure: it reads the document (chords, voicings, meter, feel, Loop, and for `Arpeggio` and
+/// `RootFifthSeventh` the project key, through `colourTone`), never a track, so the store can apply the result to a
+/// track of any role.
 ///
 /// Common to every pattern: a chord spans its canonical boundaries [s, e) (`chordBoundaryTicks`, D3); `B`, the
 /// sounding bass, is the lowest note of the voicing `voicings(doc)` gives the chord (auto voice-leading and inversions
-/// respected) placed by `placeBass`; every note is anchored to its chord.
+/// respected) placed by `placeBass`; every note is anchored to its chord. `above(B, pc)` is `B + mod12(pc - B)`, the
+/// pitch of class `pc` in `B`..`B + 11`. The *bar-restart index* of a kept hit (after `bassGridHits`' pruning) is 0
+/// for the chord's first hit and for a hit whose bar number (`start / barTicks(meter)`) differs from the previous
+/// hit's, else the previous hit's index plus one: counted over kept hits, so a pruned bar-start candidate cannot skip
+/// the restart.
 /// - `Roots`: one note (s, e - s), `B`, velocity 100.
 /// - `RootPulse`: `bassGridHits` on the pulse (`pulseTicks`), every hit `B`.
 /// - `RootFifth`: the same hits; even hits (0, 2, ...) `B`, odd hits the chord's `structuralFifth` placed at
@@ -196,8 +205,22 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey);
 ///   chord is the document's next chord, in the scope or not; after the last chord, the first chord when the
 ///   document's Loop (`progressionLoop`) is on, else none (the walk continues to the end). A one-hit chord plays `B`;
 ///   repeated pitches stay separate notes.
-/// `options` is read by no bass pattern yet: `variation` and `sevenths` are accepted and ignored (generators design
-/// G12). The result is baked: a later chord, feel or Loop change does not regenerate it. The document must satisfy
+/// - `Arpeggio` (generators design G3): `bassGridHits` on the subdivision, gated; Octaves' hits and accents. The cycle
+///   `P`: the pitch classes of the root, the third (`guideToneClasses(chord).first`: the structural third, else the 4
+///   of a sus4, else the 2 of a sus2, else the root), the `structuralFifth` when the type has one, and the colour note
+///   (`colourTone(chord, doc.projectKey)`) when the type has a seventh or sixth of its own or `options.sevenths` is on;
+///   each placed at `above(B, pc)`, with `B` itself, duplicates removed, sorted ascending; when that leaves fewer than
+///   four pitches `B + 12` is appended. A hit with bar-restart index `k` plays `P[k % |P|]`. So a triad plays B, third,
+///   fifth, octave; a seventh chord B, third, fifth, seventh; a power chord B, fifth, octave; under an inversion the
+///   root is one of the upper notes (C/E: 28 31 36 40).
+/// - `RootFifthSeventh` (G4): `bassGridHits` on the pulse, gated; Root pulse's hits and accents. The cycle is four
+///   entries, not deduplicated: `B`; `above(B, root + fifth)`, or `B` when the type has no `structuralFifth`;
+///   `above(B, colour)` with the colour note of `colourTone(chord, doc.projectKey)`, always, whatever
+///   `options.sevenths` says; `B + 12`. A hit with bar-restart index `k` plays entry `k % 4`. (C/G: 31 31 35 43, the
+///   fifth in the bass repeating it; Cmaj7/B: 35 43 35 47.)
+/// Root-fifth's and Octaves' alternations stay counted from each chord's first hit, not restarted at bar lines.
+/// `options.sevenths` is read by `Arpeggio` only; `options.variation` by no bass pattern (accepted and ignored,
+/// generators design G12). The result is baked: a later chord, feel or Loop change does not regenerate it. The document must satisfy
 /// the store's invariants (as for `compile`).
 std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern,
                                         const std::vector<int>& scopeEventIds, GenerateOptions options = {});

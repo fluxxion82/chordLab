@@ -149,8 +149,9 @@ const ChordType kNoFifth{"test-no-fifth", "7no5", {0, 4, 10}, Family::Major};
 
 // --- names and helpers -------------------------------------------------------------------
 
-TEST_CASE("bassPatternName / bassPatternFromName: one table, six names, exact spelling") {
-    const char* const names[] = {"roots", "rootPulse", "rootFifth", "octaves", "followFeel", "walking"};
+TEST_CASE("bassPatternName / bassPatternFromName: one table, eight names, exact spelling") {
+    const char* const names[] = {"roots",      "rootPulse", "rootFifth", "octaves",
+                                 "followFeel", "walking",   "arpeggio",  "rootFifthSeventh"};
     static_assert(sizeof(names) / sizeof(names[0]) == kBassPatternCount, "one name per pattern");
     for (int i = 0; i < kBassPatternCount; ++i) {
         const auto pattern = static_cast<BassPattern>(i);
@@ -645,6 +646,181 @@ TEST_CASE("Walking: a longer C reverses at 52 and again at its lowest chord tone
     CHECK(pitchesOf(pins) == Ints{36, 40, 43, 48, 52, 48, 43, 40, 36, 31, 28, 31, 36, 40, 43, 48});
     CHECK(lengthsOf(pins) == repeated(16, 960));
     CHECK(velocitiesOf(pins) == Ints{100, 90, 90, 90, 100, 90, 90, 90, 100, 90, 90, 90, 100, 90, 90, 90});
+}
+
+// --- Arpeggio ---------------------------------------------------------------------------
+
+namespace {
+
+/// One 4-beat 4/4 chord, key C major, as `pattern` writes it with `sevenths`.
+Pins oneChord(Chord chord, BassPattern pattern, bool sevenths = false, int inversion = 0) {
+    return generated(docOf({ev(1, chord, 4.0, 100, inversion)}), pattern, {}, GenerateOptions{0, sevenths});
+}
+
+/// `cycle` played over `count` hits from its start.
+Ints cycled(const Ints& cycle, int count) {
+    Ints out;
+    for (int k = 0; k < count; ++k) {
+        out.push_back(cycle[static_cast<std::size_t>(k) % cycle.size()]);
+    }
+    return out;
+}
+
+/// A chord spanning [3839, 5760): its candidate at 3840 (the bar start) is one tick after its start and is pruned.
+Document prunedBarStart() {
+    Document doc = docOf({evTicks(1, kG, 3839), evTicks(2, kC, 1921)});
+    REQUIRE(chordBoundaryTicks(doc) == std::vector<std::int32_t>{0, 3839, 5760});
+    return doc;
+}
+
+}  // namespace
+
+TEST_CASE("Arpeggio: the cycle of a 4-beat 4/4 chord on Octaves' hits") {
+    // B = 36 for root C; a tone of class pc sits at above(B, pc) = B + mod12(pc - B). The cycle is sorted and, below
+    // four pitches, gains B + 12. Hits are Octaves' (subdivision 480, 3840 / 480 = 8, gated 480 * 9 / 10 = 432).
+    const auto check = [](Chord chord, bool sevenths, int inversion, const Ints& cycle) {
+        const Pins pins = oneChord(chord, BassPattern::Arpeggio, sevenths, inversion);
+        CHECK(startsOf(pins) == Ints{0, 480, 960, 1440, 1920, 2400, 2880, 3360});
+        CHECK(lengthsOf(pins) == repeated(8, 432));
+        CHECK(velocitiesOf(pins) == Ints{100, 80, 90, 80, 90, 80, 90, 80});
+        CHECK(pitchesOf(pins) == cycled(cycle, 8));
+    };
+    // C: E at 36 + 4 = 40, G at 36 + 7 = 43; three tones, so 36 + 12 = 48 is appended.
+    SUBCASE("C") { check(kC, false, 0, {36, 40, 43, 48}); }
+    // The colour of C in C major is B (11): 36 + mod12(11 - 36) = 36 + 11 = 47; four tones, no octave.
+    SUBCASE("C, sevenths on") { check(kC, true, 0, {36, 40, 43, 47}); }
+    // Own colours, switch off: maj7's B = 36 + 11 = 47; 7's Bb = 36 + 10 = 46; 6's A = 36 + 9 = 45.
+    SUBCASE("Cmaj7") { check(chordOf(0, "maj7"), false, 0, {36, 40, 43, 47}); }
+    SUBCASE("C7") { check(chordOf(0, "7"), false, 0, {36, 40, 43, 46}); }
+    SUBCASE("C6: the sixth is the colour") { check(chordOf(0, "6"), false, 0, {36, 40, 43, 45}); }
+    // The sus note in the third's place: F = 36 + 5 = 41, D = 36 + 2 = 38; then G 43 and the octave 48.
+    SUBCASE("Csus4") { check(chordOf(0, "sus4"), false, 0, {36, 41, 43, 48}); }
+    SUBCASE("Csus2") { check(chordOf(0, "sus2"), false, 0, {36, 38, 43, 48}); }
+    // C5: the third stand-in is the root, which collapses into B; 36 43, then 48: a cycle of three.
+    SUBCASE("C5: a cycle of three") { check(chordOf(0, "5"), false, 0, {36, 43, 48}); }
+    // Cdim: Eb 36 + 3 = 39, Gb 36 + 6 = 42, then 48. Caug: E 40, G# 36 + 8 = 44, then 48.
+    SUBCASE("Cdim") { check(chordOf(0, "dim"), false, 0, {36, 39, 42, 48}); }
+    SUBCASE("Caug") { check(chordOf(0, "aug"), false, 0, {36, 40, 44, 48}); }
+    // C/E: B = 28 (E); G at 28 + mod12(7 - 28) = 28 + 3 = 31, C at 28 + mod12(0 - 28) = 28 + 8 = 36, then 28 + 12 = 40.
+    SUBCASE("C/E") { check(kC, false, 1, {28, 31, 36, 40}); }
+    // C/G: B = 31 (G); C at 31 + mod12(0 - 31) = 31 + 5 = 36, E at 31 + mod12(4 - 31) = 31 + 9 = 40, then 43.
+    SUBCASE("C/G") { check(kC, false, 2, {31, 36, 40, 43}); }
+    // G: B = 31; B at 31 + 4 = 35, D at 31 + 7 = 38, its colour F (5) at 31 + mod12(5 - 31) = 31 + 10 = 41.
+    SUBCASE("G, sevenths on") { check(kG, true, 0, {31, 35, 38, 41}); }
+}
+
+TEST_CASE("Arpeggio: sevenths changes nothing over a chord with its own colour") {
+    // Cmaj7's colour is its own B either way: 36 40 43 47 twice.
+    CHECK(oneChord(chordOf(0, "maj7"), BassPattern::Arpeggio, true) ==
+          oneChord(chordOf(0, "maj7"), BassPattern::Arpeggio, false));
+    CHECK(oneChord(chordOf(0, "6"), BassPattern::Arpeggio, true) == oneChord(chordOf(0, "6"), BassPattern::Arpeggio, false));
+}
+
+TEST_CASE("Arpeggio: 6/8, 3/4 and 7/8 restart the cycle at every bar") {
+    SUBCASE("6/8, three beats: one bar") {
+        // Subdivision 480: 2880 / 480 = 6 hits, 432 long; pulses at 0 and 1440, so 100 80 80 90 80 80.
+        const Pins pins = generated(docOf({ev(1, kC, 3.0)}, {6, 8}), BassPattern::Arpeggio);
+        CHECK(startsOf(pins) == Ints{0, 480, 960, 1440, 1920, 2400});
+        CHECK(lengthsOf(pins) == repeated(6, 432));
+        CHECK(pitchesOf(pins) == Ints{36, 40, 43, 48, 36, 40});
+        CHECK(velocitiesOf(pins) == Ints{100, 80, 80, 90, 80, 80});
+    }
+    SUBCASE("3/4, six beats: two bars") {
+        // Bar 2880, subdivision 480: six hits a bar. Without the restart the seventh hit (2880) would be index 6, 43.
+        const Pins pins = generated(docOf({ev(1, kC, 6.0)}, {3, 4}), BassPattern::Arpeggio);
+        REQUIRE(pins.size() == 12);
+        CHECK(pins[6].start == 2880);
+        CHECK(pitchesOf(pins) == Ints{36, 40, 43, 48, 36, 40, 36, 40, 43, 48, 36, 40});
+    }
+    SUBCASE("7/8, 3.5 beats: one bar of fourteen") {
+        // Subdivision 240: 3360 / 240 = 14 hits, 216 long; pulses every 480 (90), the others 80.
+        const Pins pins = generated(docOf({ev(1, kC, 3.5)}, {7, 8}), BassPattern::Arpeggio);
+        Ints starts;
+        Ints velocities;
+        for (int i = 0; i < 14; ++i) {
+            starts.push_back(240 * i);
+            velocities.push_back(i == 0 ? 100 : (i % 2 == 0 ? 90 : 80));
+        }
+        CHECK(startsOf(pins) == starts);
+        CHECK(lengthsOf(pins) == repeated(14, 216));
+        CHECK(velocitiesOf(pins) == velocities);
+        CHECK(pitchesOf(pins) == cycled({36, 40, 43, 48}, 14));
+    }
+}
+
+TEST_CASE("Arpeggio: off the grid, and a pruned bar start still restarts the cycle") {
+    SUBCASE("off-grid [720, 1920): Octaves' hits") {
+        const Document doc = docOf({ev(1, kG, 0.75), ev(2, kC, 1.25)});
+        CHECK(generated(doc, BassPattern::Arpeggio, {2}) ==
+              Pins{{720, 216, 36, 100}, {960, 432, 40, 90}, {1440, 432, 43, 80}});
+    }
+    SUBCASE("[3839, 5760): the bar-start candidate is pruned") {
+        // Candidates 3839, 3840, 4320, 4800, 5280; 3839 would last 1 * 9 / 10 = 0, so the hit after it (3840) goes and
+        // 3839 lasts 481 * 9 / 10 = 432. Kept 3839 (bar 0), 4320 (bar 4320 / 3840 = 1: restart), 4800, 5280.
+        // Velocities: chord start 100; 4320 % 960 = 480: 80; 4800 % 960 = 0: 90; 5280: 80.
+        CHECK(generated(prunedBarStart(), BassPattern::Arpeggio, {2}) ==
+              Pins{{3839, 432, 36, 100}, {4320, 432, 36, 80}, {4800, 432, 40, 90}, {5280, 432, 43, 80}});
+    }
+}
+
+// --- Root–fifth–seventh -----------------------------------------------------------------
+
+TEST_CASE("Root-fifth-seventh: B, the fifth, the colour note and B + 12 on the pulses of a 4-beat 4/4 chord") {
+    // The four entries: B; above(B, root + fifth), or B without a fifth; above(B, colour); B + 12. Pulse hits.
+    const auto check = [](Chord chord, int inversion, const Ints& expected, Key key = Key{Tonic{'C', 0}, Mode::Ionian}) {
+        for (bool sevenths : {false, true}) {  // the colour note is always played: the switch changes nothing
+            CAPTURE(sevenths);
+            Document doc = docOf({ev(1, chord, 4.0, 100, inversion)});
+            doc.projectKey = key;
+            const Pins pins = generated(doc, BassPattern::RootFifthSeventh, {}, GenerateOptions{0, sevenths});
+            CHECK(startsOf(pins) == Ints{0, 960, 1920, 2880});
+            CHECK(lengthsOf(pins) == repeated(4, 864));
+            CHECK(velocitiesOf(pins) == Ints{100, 90, 90, 90});
+            CHECK(pitchesOf(pins) == expected);
+        }
+    };
+    // C: G at 36 + 7 = 43, colour B at 36 + 11 = 47, 48.
+    SUBCASE("C") { check(kC, 0, {36, 43, 47, 48}); }
+    // G: B = 31, D at 31 + 7 = 38, colour F at 31 + mod12(5 - 31) = 31 + 10 = 41, 43.
+    SUBCASE("G") { check(kG, 0, {31, 38, 41, 43}); }
+    // Own colours: 7's Bb 36 + 10 = 46; 6's A 36 + 9 = 45; dim7's Gb 36 + 6 = 42 and its Bbb 36 + 9 = 45.
+    SUBCASE("C7") { check(chordOf(0, "7"), 0, {36, 43, 46, 48}); }
+    SUBCASE("C6") { check(chordOf(0, "6"), 0, {36, 43, 45, 48}); }
+    SUBCASE("Cdim7") { check(chordOf(0, "dim7"), 0, {36, 42, 45, 48}); }
+    // C in F major: the key's Bb (10), 36 + 10 = 46.
+    SUBCASE("C in F major") { check(kC, 0, {36, 43, 46, 48}, Key{Tonic{'F', 0}, Mode::Ionian}); }
+    // C/E: B = 28; G at 28 + mod12(7 - 28) = 31; B natural at 28 + mod12(11 - 28) = 28 + 7 = 35; 40.
+    SUBCASE("C/E") { check(kC, 1, {28, 31, 35, 40}); }
+    // C/G: B = 31; the fifth is the bass, 31 + 0 = 31; B at 31 + mod12(11 - 31) = 31 + 4 = 35; 43.
+    SUBCASE("C/G: the fifth is the bass") { check(kC, 2, {31, 31, 35, 43}); }
+    // Cmaj7/B: B = 35; G at 35 + mod12(7 - 35) = 35 + 8 = 43; the colour B is the bass, 35; 47.
+    SUBCASE("Cmaj7/B: the colour is the bass") { check(chordOf(0, "maj7"), 3, {35, 43, 35, 47}); }
+    // No fifth repeats B (36); its own seventh Bb at 36 + 10 = 46; 48.
+    SUBCASE("a type without a fifth") { check(Chord{0, &kNoFifth}, 0, {36, 36, 46, 48}); }
+}
+
+TEST_CASE("Root-fifth-seventh: 6/8, 3/4 and 7/8 restart at every bar") {
+    for (bool sevenths : {false, true}) {
+        CAPTURE(sevenths);
+        const GenerateOptions options{0, sevenths};
+        // 6/8, three beats: pulses 0 and 1440, each 1440 * 9 / 10 = 1296 (the known limit: two pulses).
+        CHECK(generated(docOf({ev(1, kC, 3.0)}, {6, 8}), BassPattern::RootFifthSeventh, {}, options) ==
+              Pins{{0, 1296, 36, 100}, {1440, 1296, 43, 90}});
+        // 3/4, six beats: pulse 960, bar 2880, three pulses a bar; the cycle restarts at 2880.
+        const Pins threeFour = generated(docOf({ev(1, kC, 6.0)}, {3, 4}), BassPattern::RootFifthSeventh, {}, options);
+        CHECK(startsOf(threeFour) == Ints{0, 960, 1920, 2880, 3840, 4800});
+        CHECK(pitchesOf(threeFour) == Ints{36, 43, 47, 36, 43, 47});
+        // 7/8, 3.5 beats: pulse 480, seven pulses in one bar, 432 long; 100 then 90.
+        const Pins sevenEight = generated(docOf({ev(1, kC, 3.5)}, {7, 8}), BassPattern::RootFifthSeventh, {}, options);
+        CHECK(startsOf(sevenEight) == Ints{0, 480, 960, 1440, 1920, 2400, 2880});
+        CHECK(lengthsOf(sevenEight) == repeated(7, 432));
+        CHECK(velocitiesOf(sevenEight) == Ints{100, 90, 90, 90, 90, 90, 90});
+        CHECK(pitchesOf(sevenEight) == Ints{36, 43, 47, 48, 36, 43, 47});
+        // [3839, 5760): candidates 3839, 3840, 4800; 3840 is pruned, 3839 lasts 961 * 9 / 10 = 864. 4800 is the next
+        // kept hit and lies in bar 4800 / 3840 = 1: a restart, so B again. 4800 % 960 = 0: 90.
+        CHECK(generated(prunedBarStart(), BassPattern::RootFifthSeventh, {2}, options) ==
+              Pins{{3839, 864, 36, 100}, {4800, 864, 36, 90}});
+    }
 }
 
 // --- scope and anchoring ----------------------------------------------------------------

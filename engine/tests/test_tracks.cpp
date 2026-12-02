@@ -3094,9 +3094,10 @@ TEST_CASE("generateLead: a role never limits the track it writes to") {
     CHECK(notesOf(store, 1).size() == 2);
 }
 
-TEST_CASE("generate: sevenths is never refused and changes nothing yet") {
-    // Generators design G12: `sevenths` rides along with every pattern; no pattern reads it yet (Task 2), so a store
-    // generated with it on holds exactly the notes a store generated with it off holds, in one undo step each.
+TEST_CASE("generate: sevenths is never refused and changes only the patterns that read it") {
+    // Generators design G12: `sevenths` rides along with every pattern, in one undo step each. A pattern that does not
+    // read it (G9) writes with it on exactly the notes it writes with it off. Bass Arpeggio reads it: over C and F
+    // (no colour of their own) it differs.
     for (int p = 0; p < kBassPatternCount; ++p) {
         const auto pattern = static_cast<BassPattern>(p);
         CAPTURE(bassPatternName(pattern));
@@ -3106,7 +3107,11 @@ TEST_CASE("generate: sevenths is never refused and changes nothing yet") {
         checkOneStep(off, [&](DocumentStore& s) { REQUIRE(s.generateBass(1, pattern, {}, GenerateOptions{0, false})); });
         checkOneStep(on, [&](DocumentStore& s) { REQUIRE(s.generateBass(1, pattern, {}, GenerateOptions{0, true}, &refusal)); });
         CHECK(refusal.empty());
-        CHECK(notesOf(on) == notesOf(off));
+        if (pattern == BassPattern::Arpeggio) {
+            CHECK_FALSE(notesOf(on) == notesOf(off));
+        } else {
+            CHECK(notesOf(on) == notesOf(off));
+        }
         CHECK(on.nextNoteId() == off.nextNoteId());
     }
     for (int p = 0; p < kLeadPatternCount; ++p) {

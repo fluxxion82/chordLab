@@ -1601,7 +1601,7 @@ bool parseRemoveNotes(Fields& fields, Command& out, std::vector<int>& ids, std::
 }
 
 /// `generateBass {trackId, pattern, scope?, sevenths?}`: `pattern` one of the `bassPatternName` names (missing is
-/// "missing \"pattern\"", anything else one message listing the six); `scope` absent, or an array of at most
+/// "missing \"pattern\"", anything else one message listing the eight); `scope` absent, or an array of at most
 /// `kMaxChords` integers read as `ids` are (absent or empty: every chord), into `ids`; `sevenths` absent (false) or a
 /// JSON boolean (anything else is `"sevenths" must be true or false`), accepted with every pattern and ignored where
 /// the pattern does not read it (generators design G9). A `variation` field is not read (an unused field). No

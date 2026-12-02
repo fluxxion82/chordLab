@@ -5044,7 +5044,8 @@ TEST_CASE("generateBass: replaces the scope's notes in one undo step, every chor
     CHECK(changes(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "octaves"}, {"scope", json::array()}}));
     CHECK(notesOfTrack(store).size() == 24);
     // Every pattern name is accepted; a baseRevision is not read (this is not a drag), stale or not.
-    for (const char* pattern : {"roots", "rootPulse", "rootFifth", "octaves", "followFeel", "walking"}) {
+    for (const char* pattern : {"roots", "rootPulse", "rootFifth", "octaves", "followFeel", "walking", "arpeggio",
+                                "rootFifthSeventh"}) {
         CAPTURE(pattern);
         CHECK(changes(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", pattern}, {"scope", {2}},
                               {"baseRevision", 1}}));
@@ -5091,7 +5092,8 @@ TEST_CASE("generateBass: refusals by the store name the command and its reason")
 TEST_CASE("generateBass: every field's type and range error names the field, scope entries with their index") {
     DocumentStore store = chordsAndNotes();
     const std::string patterns =
-        "must be \"roots\", \"rootPulse\", \"rootFifth\", \"octaves\", \"followFeel\" or \"walking\"";
+        "must be \"roots\", \"rootPulse\", \"rootFifth\", \"octaves\", \"followFeel\", \"walking\", \"arpeggio\" or "
+        "\"rootFifthSeventh\"";
     checkError(store, {{"cmd", "generateBass"}, {"pattern", "roots"}}, "missing \"trackId\"");
     for (const json& v : {json("1"), json(1.5), json(nullptr), json(true), json(2147483648ll), json(-2147483649ll)}) {
         checkError(store, {{"cmd", "generateBass"}, {"trackId", v}, {"pattern", "roots"}}, "\"trackId\" must be an integer");
@@ -5121,6 +5123,28 @@ TEST_CASE("generateBass: every field's type and range error names the field, sco
     for (const char* beyond : {"9223372036854775808", "-9223372036854775809", "18446744073709551616", "1e19"}) {
         checkErrorRaw(store, head + beyond + "]}", "scope[0] must be an integer");
     }
+}
+
+TEST_CASE("generateBass: sevenths reaches the generator") {
+    // One 4-beat C in C major on a Bass track. Arpeggio on the 4/4 subdivision: eight hits. With the switch C gains its
+    // colour B, 36 + mod12(11 - 36) = 47: 36 40 43 47 twice; without it three tones and the octave 48: 36 40 43 48 twice.
+    const auto pitchesWith = [](const json& sevenths) {
+        DocumentStore store;
+        REQUIRE(store.appendChord(kC, 4.0) == 1);
+        REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+        json cmd = {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "arpeggio"}};
+        if (!sevenths.is_null()) {
+            cmd["sevenths"] = sevenths;
+        }
+        CHECK(changes(store, cmd));
+        std::vector<int> pitches;
+        for (const TrackNote& n : notesOfTrack(store)) {
+            pitches.push_back(n.pitch);
+        }
+        return pitches;
+    };
+    CHECK(pitchesWith(true) == std::vector<int>{36, 40, 43, 47, 36, 40, 43, 47});
+    CHECK(pitchesWith(nullptr) == std::vector<int>{36, 40, 43, 48, 36, 40, 43, 48});
 }
 
 TEST_CASE("generateLead: replaces the scope's notes in one undo step, every chord without a scope, nothing selected") {

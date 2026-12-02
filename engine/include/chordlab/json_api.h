@@ -495,9 +495,9 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 ///   - `generateBass {trackId, pattern, scope?, sevenths?}` (D16): `DocumentStore::generateBass`, ONE undo step: the notes the
 ///     scope's chords own in the track are replaced by the bass line `pattern` gives them (generate.h), anchored to
 ///     their chords; notes of other chords and other tracks stay. `pattern` is one of "roots", "rootPulse",
-///     "rootFifth", "octaves", "followFeel", "walking" (`bassPatternName`; missing is `missing "pattern"`, anything
-///     else, a wrong case or type included, `"pattern" must be "roots", "rootPulse", "rootFifth", "octaves",
-///     "followFeel" or "walking"`). `scope` is absent or an array of at most `kMaxChords` chord ids (integers as
+///     "rootFifth", "octaves", "followFeel", "walking", "arpeggio", "rootFifthSeventh" (`bassPatternName`; missing is
+///     `missing "pattern"`, anything else, a wrong case or type included, `"pattern" must be "roots", "rootPulse",
+///     "rootFifth", "octaves", "followFeel", "walking", "arpeggio" or "rootFifthSeventh"`). `scope` is absent or an array of at most `kMaxChords` chord ids (integers as
 ///     `ids`, errors naming the entry: "scope[2] must be an integer"; longer is an error before the store is
 ///     touched); absent or empty means every chord, a repeat counts once. `sevenths` is absent (false) or a JSON boolean
 ///     (anything else is `"sevenths" must be true or false`), accepted with every pattern and ignored where the pattern

@@ -18,7 +18,8 @@ namespace chordlab {
 
 static_assert(kMinBassHitTicks == kMinTrackNoteTicks, "every generated note fits the track domain's shortest note");
 static_assert(kBassHighest - kBassLowest == 11, "the bass register holds each pitch class exactly once");
-static_assert(static_cast<int>(BassPattern::Walking) == kBassPatternCount - 1, "the name table covers the enum");
+static_assert(static_cast<int>(BassPattern::RootFifthSeventh) == kBassPatternCount - 1,
+              "the name table covers the enum");
 static_assert(static_cast<int>(LeadPattern::FollowFeel) == kLeadPatternCount - 1,
               "the lead name table covers the enum");
 static_assert(kLeadLowest <= kLeadSeed && kLeadSeed <= kLeadHighest, "the seed lies in the lead register");
@@ -26,7 +27,8 @@ static_assert(kLeadHighest - kLeadLowest >= 11, "the lead register holds every p
 
 namespace {
 
-constexpr const char* kPatternNames[] = {"roots", "rootPulse", "rootFifth", "octaves", "followFeel", "walking"};
+constexpr const char* kPatternNames[] = {"roots",      "rootPulse", "rootFifth", "octaves",
+                                         "followFeel", "walking",   "arpeggio",  "rootFifthSeventh"};
 static_assert(sizeof(kPatternNames) / sizeof(kPatternNames[0]) == static_cast<std::size_t>(kBassPatternCount),
               "one name per pattern");
 
@@ -89,6 +91,50 @@ int walkStep(int from, int& direction, const std::vector<bool>& tone) {
         direction = -direction;
     }
     return from;  // both ways empty: two flips left the direction as it was
+}
+
+/// `above(B, pc)` (generators design G3, G4): the pitch of class `pc` in `bass`..`bass + 11`.
+int above(int bass, int pc) noexcept {
+    return bass + mod12(pc - bass);
+}
+
+/// The bar-restart index of every hit of `hits` (one chord's kept hits, ascending): 0 for the first hit and for a hit
+/// whose bar number differs from the previous hit's, else the previous index plus one. Keyed to the bars of kept hits,
+/// never to bar-start ticks, so a pruned bar-start candidate still restarts the count at the next kept hit.
+std::vector<std::size_t> barRestartIndices(const std::vector<GridHit>& hits, int bar) {
+    std::vector<std::size_t> indices;
+    indices.reserve(hits.size());
+    for (std::size_t k = 0; k < hits.size(); ++k) {
+        const bool restart = k == 0 || hits[k].start / bar != hits[k - 1].start / bar;
+        indices.push_back(restart ? 0 : indices.back() + 1);
+    }
+    return indices;
+}
+
+/// Whether `chord` plays its colour note in the patterns that add it on request (generators design G2, G9): its type
+/// has a seventh or sixth of its own (`colour.own`), or the command's `sevenths` is on.
+bool usesColour(const ColourTone& colour, const GenerateOptions& options) noexcept {
+    return colour.own || options.sevenths;
+}
+
+/// Arpeggio's cycle over a chord whose sounding bass is `bass` (generators design G3): root, third (or its stand-in),
+/// structural fifth and, when used, the colour note, each placed above `bass`, with `bass` itself; deduplicated, sorted
+/// ascending, and `bass + 12` appended when fewer than four pitches remain.
+std::vector<int> arpeggioCycle(const Chord& chord, int bass, const Key& key, const GenerateOptions& options) {
+    std::vector<int> cycle{bass, above(bass, chord.root), above(bass, guideToneClasses(chord).first)};
+    if (const std::optional<int> fifth = structuralFifth(*chord.type)) {
+        cycle.push_back(above(bass, chord.root + *fifth));
+    }
+    const ColourTone colour = colourTone(chord, key);
+    if (usesColour(colour, options)) {
+        cycle.push_back(above(bass, colour.pitchClass));
+    }
+    std::sort(cycle.begin(), cycle.end());
+    cycle.erase(std::unique(cycle.begin(), cycle.end()), cycle.end());
+    if (cycle.size() < 4) {
+        cycle.push_back(bass + 12);
+    }
+    return cycle;
 }
 
 }  // namespace
@@ -244,7 +290,7 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey) {
 }
 
 std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern,
-                                        const std::vector<int>& scopeEventIds, GenerateOptions /*options*/) {
+                                        const std::vector<int>& scopeEventIds, GenerateOptions options) {
     std::vector<GeneratedNote> out;
     const std::size_t count = doc.events.size();
     if (count == 0) {
@@ -266,6 +312,7 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
     }
     const int pulse = pulseTicks(doc.meter);
     const int subdivision = subdivisionTicks(doc.meter);
+    const int bar = barTicks(doc.meter);
 
     for (std::size_t i = 0; i < count; ++i) {
         if (!inScope[i]) {
@@ -349,6 +396,29 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
                         }
                     }
                     notes.add(hits[k].start, hits[k].length, pitch, hits[k].velocity);
+                }
+                break;
+            }
+            case BassPattern::Arpeggio: {
+                const std::vector<int> cycle = arpeggioCycle(event.chord, bass, doc.projectKey, options);
+                const std::vector<BassHit> hits = bassGridHits(doc.meter, s, e, subdivision, false);
+                const std::vector<std::size_t> index = barRestartIndices(hits, bar);
+                for (std::size_t k = 0; k < hits.size(); ++k) {
+                    notes.add(hits[k].start, hits[k].length, cycle[index[k] % cycle.size()], hits[k].velocity);
+                }
+                break;
+            }
+            case BassPattern::RootFifthSeventh: {
+                // Four fixed entries, never deduplicated: no fifth, or the fifth in the bass, repeats B; the colour
+                // note always plays, whatever `sevenths` says (G4).
+                const std::optional<int> fifth = structuralFifth(*event.chord.type);
+                const std::array<int, 4> cycle{bass, fifth ? above(bass, event.chord.root + *fifth) : bass,
+                                               above(bass, colourTone(event.chord, doc.projectKey).pitchClass),
+                                               bass + 12};
+                const std::vector<BassHit> hits = bassGridHits(doc.meter, s, e, pulse, false);
+                const std::vector<std::size_t> index = barRestartIndices(hits, bar);
+                for (std::size_t k = 0; k < hits.size(); ++k) {
+                    notes.add(hits[k].start, hits[k].length, cycle[index[k] % cycle.size()], hits[k].velocity);
                 }
                 break;
             }
