@@ -93,10 +93,16 @@ class ChordLabState: NSObject, ObservableObject {
   /// the same on every track, read from `defaults` when the state is made and written back by `setGuideDisplay`;
   /// another editor of this process changing it (a second plug-in instance) updates it too. Never sent to the engine.
   @Published private(set) var guideDisplay: GuideDisplay
-  /// Where editor-wide preferences are remembered (`guideDisplay`): `UserDefaults.standard`, the store `@AppStorage`
-  /// uses for the palette's label mode; a harness passes a store of its own so it never writes the user's.
+  /// The Generate menu's Add sevenths switch (`GenerateSevenths`, generators design G11): an editor-wide preference,
+  /// read from `defaults` when the state is made and written back by `setGenerateSevenths`; another editor of this
+  /// process changing it updates it too. It reaches the engine only on the generate commands it rides on.
+  @Published private(set) var generateSevenths: Bool
+  /// Where editor-wide preferences are remembered (`guideDisplay`, `generateSevenths`): `UserDefaults.standard`, the
+  /// store `@AppStorage` uses for the palette's label mode; a harness passes a store of its own so it never writes the
+  /// user's.
   let defaults: UserDefaults
-  /// Sees `defaults` change (`UserDefaults.didChangeNotification`), so another editor's View menu choice shows here.
+  /// Sees `defaults` change (`UserDefaults.didChangeNotification`), so another editor's View menu choice or Add
+  /// sevenths switch shows here.
   private var defaultsObserver: NSObjectProtocol?
   /// The row under the key bar (`KeyTransposeRow`): the one-time "chords kept their notes" hint after a tonic
   /// change with Transpose with key off, or the four-second "moved" note after one with it on (D8, D9).
@@ -162,6 +168,7 @@ class ChordLabState: NSObject, ObservableObject {
     self.defaults = .standard
     self.followDismissals = .shared
     self.guideDisplay = GuideDisplay(rawValue: UserDefaults.standard.string(forKey: GuideDisplay.storageKey))
+    self.generateSevenths = UserDefaults.standard.bool(forKey: GenerateSevenths.storageKey)
     super.init()
     observeDefaults()
   }
@@ -187,6 +194,7 @@ class ChordLabState: NSObject, ObservableObject {
     self.defaults = defaults
     self.followDismissals = followDismissals
     self.guideDisplay = GuideDisplay(rawValue: defaults.string(forKey: GuideDisplay.storageKey))
+    self.generateSevenths = defaults.bool(forKey: GenerateSevenths.storageKey)
     super.init()
     observeDefaults()
   }
@@ -491,8 +499,8 @@ class ChordLabState: NSObject, ObservableObject {
   /// tracks are not its answer), the pending key change (a stale `setKey`; a loaded document already in the target key
   /// would otherwise show a hint built from the old tonic and write `setKeyHintSeen` into it) and the row under the key
   /// bar (the hint and the moved note belong to the old document) go now, before the loaded snapshot is applied.
-  /// Every track's takes start at 0 again (`RollViewStates.resetTakes`): the loaded document's lead lines
-  /// were not written from this editor's takes.
+  /// Every track's takes start at 0 again (`RollViewStates.resetTakes`): the loaded document's lines were not written
+  /// from this editor's takes. The Add sevenths switch is the editor's, not the document's: it stays.
   private func lineageChanged() {
     laneOpener.refused()
     pendingKeyChange = nil
@@ -689,13 +697,24 @@ class ChordLabState: NSObject, ObservableObject {
     if display != guideDisplay { guideDisplay = display }
   }
 
-  /// Re-reads `guideDisplay` whenever `defaults` changes (another editor's choice); publishes only a change.
+  /// The Generate menu's Add sevenths switch (`GenerateSevenths`): stores it in `defaults` under
+  /// `GenerateSevenths.storageKey` and publishes a change, so every roll's menu draws it; nothing is sent and no note
+  /// changes (it acts on the next generate).
+  @MainActor func setGenerateSevenths(_ on: Bool) {
+    defaults.set(on, forKey: GenerateSevenths.storageKey)
+    if on != generateSevenths { generateSevenths = on }
+  }
+
+  /// Re-reads `guideDisplay` and `generateSevenths`, each on its own, whenever `defaults` changes (another editor's
+  /// choice); publishes only a change.
   private func observeDefaults() {
     defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
                                                               object: defaults, queue: .main) { [weak self] _ in
       guard let self else { return }
       let stored = GuideDisplay(rawValue: self.defaults.string(forKey: GuideDisplay.storageKey))
       if stored != self.guideDisplay { self.guideDisplay = stored }
+      let sevenths = self.defaults.bool(forKey: GenerateSevenths.storageKey)
+      if sevenths != self.generateSevenths { self.generateSevenths = sevenths }
     }
   }
 
@@ -779,17 +798,19 @@ class ChordLabState: NSObject, ObservableObject {
   }
 
   /// The toolbar's Generate menu (`GenerateOptions`): the chosen entry's one command for its track, `generateBass`
-  /// or `generateLead` (its pattern, the chord ids it was offered for or none for every chord, and for Motif the take
-  /// as `variation`): one undo step, no confirmation. Nothing when the menu current now no longer offers the entry
-  /// (`GenerateOptions.command(for:in:take:lineage:)`, rebuilt from the snapshot, the track's role and takes and
-  /// the document lineage `clipboardToken` current now): the menu was drawn for another selection or take, for a role
-  /// that no longer offers the entry's family (a Lead track made Bass; Lead to Other keeps the lead entries), or for
-  /// the document a state load has since replaced. A refusal ("Add chords first", the track limits) comes back as any
-  /// refused command does (`applyError`, `lastError`).
+  /// or `generateLead` (its pattern, the chord ids it was offered for or none for every chord, for a take pattern the
+  /// take as `variation`, and `"sevenths": true` when the entry was drawn with Add sevenths on): one undo step, no
+  /// confirmation. Nothing when the menu current now no longer offers the entry
+  /// (`GenerateOptions.command(for:in:takes:sevenths:lineage:)`, rebuilt from the snapshot, the track's role and
+  /// takes, `generateSevenths` and the document lineage `clipboardToken` current now): the menu was drawn for another
+  /// selection, take of the entry's pattern or switch, for a role that no longer offers the entry's family (a Lead
+  /// track made Bass; Lead to Other keeps the lead entries), or for the document a state load has since replaced. A
+  /// refusal ("Add chords first", the track limits) comes back as any refused command does (`applyError`,
+  /// `lastError`).
   ///
   /// The engine answers inline, inside the send (its new snapshot, or an error); what happened is
   /// `GenerateOutcome`'s reading of the error serial, the snapshot serial and the lineage around the send. The track's
-  /// take becomes what `GenerateOutcome.takeToStore(for:)` says (a "Motif, next take" answered by the same document,
+  /// take becomes what `GenerateOutcome.takeToStore(for:)` says (a "next take" entry answered by the same document,
   /// applied or refused). Only an applied generate reveals what was written: the track's active notes in the entry's
   /// chords (every chord's for a whole-progression entry), from the snapshot current now (`RollViewState.reveal`);
   /// nothing scrolls when those chords hold no active note.
@@ -797,7 +818,7 @@ class ChordLabState: NSObject, ObservableObject {
     let trackId = entry.trackId
     guard let snapshot,
           let command = GenerateOptions.command(for: entry, in: snapshot, takes: rolls.states[trackId].takes,
-                                                lineage: clipboardToken) else { return }
+                                                sevenths: generateSevenths, lineage: clipboardToken) else { return }
     let errors = errorSerial
     let snapshots = snapshotSerial
     let lineage = clipboardToken

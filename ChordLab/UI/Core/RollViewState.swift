@@ -6,7 +6,7 @@ import Foundation
 /// top-left, see `RollGeometry`), the zoom (`pxPerBeat`, `rowHeight`), the toolbar's Grid, Snap pitch, Mode and
 /// Other tracks, the Generate menu's takes, the gesture machine's state (`editState`, `RollEditLogic`; plan
 /// Task 18 feeds it), and whether the first open has scrolled to the role's register yet. Never saved; nothing in it
-/// is sent to the engine except the takes, which reaches it as a `generateLead` command's `variation`.
+/// is sent to the engine except the takes, which reach it as a `generateBass` or `generateLead` command's `variation`.
 ///
 /// Every scroll it stores is clamped to the content (`RollGeometry.clampedScroll`): the progression, or the latest
 /// note end past it (`RollTiming.contentEndTick`), plus one bar of the meter (`RollTiming.barTicks`, like the
@@ -37,9 +37,10 @@ struct RollViewState: Equatable {
   var mode: RollMode = .notes
   /// Whether the other tracks' notes are drawn as faint outlines (design D14: a toggle, default on).
   var showsOtherTracks = true
-  /// The track's takes (design D22), one 0…63 per pattern that has them, default 0: the take the Generate menu's
-  /// "Motif (take N of 64)" rewrites; "Motif, next take" advances it once its command was sent and answered by the same
-  /// document, applied or refused (`GenerateOutcome.takeToStore(for:)`). Kept in 0…63 by `GenerateTakes`.
+  /// The track's takes (design D22, generators design G11), one 0…63 per take pattern (Riff, Motif, Pentatonic riff),
+  /// default 0: the take a take pattern's "Take N of 64" rewrites; its "Next take" advances it once its command was
+  /// sent and answered by the same document, applied or refused (`GenerateOutcome.takeToStore(for:)`). Kept in 0…63
+  /// by `GenerateTakes`.
   var takes = GenerateTakes()
   /// The gesture machine's state: the drag preview, the hidden notes, the rubber band and the insert marker the
   /// canvas draws.

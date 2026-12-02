@@ -63,7 +63,7 @@ struct PianoRollView: View {
                     canZoomOut: geometry.canZoomOut,
                     nudges: RollNudge.availability(trackId: track.id, snapshot: snapshot, timing: timing, grid: view.grid),
                     generate: GenerateOptions.menu(snapshot, trackId: track.id, role: track.role, takes: view.takes,
-                                                   lineage: state.clipboardToken),
+                                                   sevenths: state.generateSevenths, lineage: state.clipboardToken),
                     fitAvailable: FitModel.isAvailable(track: track), fitHelp: FitModel.help(track: track),
                     fitShowing: fitShowing,
                     actions: .roll(of: state, trackId: track.id))
@@ -129,7 +129,7 @@ struct PianoRollView: View {
 }
 
 /// What the roll's toolbar does (`RollToolbar`): the `ChordLabState` roll setters of one track, the editor-wide
-/// guide display, its nudge and its Generate menu (the toolbar actions that send a command).
+/// guide display and Add sevenths switch, its nudge and its Generate menu (the toolbar actions that send a command).
 struct RollToolbarActions {
   let setGrid: @MainActor (RollGrid) -> Void
   let setSnap: @MainActor (PitchSnap) -> Void
@@ -140,6 +140,8 @@ struct RollToolbarActions {
   let zoomOut: @MainActor () -> Void
   let nudge: @MainActor (ArrowDirection) -> Void
   let generate: @MainActor (GenerateEntry) -> Void
+  /// The Generate menu's Add sevenths switch (`ChordLabState.setGenerateSevenths`): sends nothing.
+  let setGenerateSevenths: @MainActor (Bool) -> Void
   /// Opens the fit list of the track (fit design F1, `ChordLabState.openFit`).
   let fit: @MainActor () -> Void
   /// Closes the fit list (fit design F10, `ChordLabState.closeFit`): the popover was dismissed.
@@ -156,6 +158,7 @@ struct RollToolbarActions {
                        zoomOut: { state.zoomRollOut(trackId: trackId) },
                        nudge: { state.nudgeRoll(trackId: trackId, $0) },
                        generate: { state.generate($0) },
+                       setGenerateSevenths: { state.setGenerateSevenths($0) },
                        fit: { state.openFit(trackId: trackId) },
                        closeFit: { state.closeFit() })
   }
@@ -164,9 +167,10 @@ struct RollToolbarActions {
 /// The roll's toolbar (tracks design D14; see `PianoRollView`): plain values and an actions struct, no observed
 /// object, and `Equatable` over the values (the actions are the same setters of the same track, `trackId`), so
 /// with `.equatable()` it re-renders only when a value changes: never on a scroll or a transport push. The Generate
-/// menu's model is one of the values (built from the track's role and takes, the selection, Loop and the document
-/// lineage), so a role, take, selection, Loop (where the Walking note shows) or lineage change updates the menu; the
-/// View menu's values are the guide display and Other tracks, so a choice there updates its checkmarks.
+/// menu's model is one of the values (built from the track's role and takes, the Add sevenths switch, the selection,
+/// Loop and the document lineage), so a role, take, switch, selection, Loop (where the Walking note shows) or lineage
+/// change updates the menu; the View menu's values are the guide display and Other tracks, so a choice there updates
+/// its checkmarks.
 ///
 /// The row is laid out twice in a `ViewThatFits`: Generate reads "Generate" when the row has room for it, and shrinks
 /// to its icon (same menu, same accessibility label) when not, as at the 700-pt minimum width with the widest Grid
@@ -191,8 +195,9 @@ struct RollToolbar: View, Equatable {
   let canZoomOut: Bool
   /// Which nudge buttons are enabled (`RollNudge.availability`).
   let nudges: RollNudgeAvailability
-  /// The Generate menu (`GenerateOptions.menu` for this track's role and takes): its groups and families, the
-  /// Walking note, whether it is enabled, value and help.
+  /// The Generate menu (`GenerateOptions.menu` for this track's role and takes and the Add sevenths switch): the
+  /// switch, its groups and families, their entries and submenus, the Walking note, whether it is enabled, value and
+  /// help.
   let generate: GenerateMenu
   /// Whether Fit can open (`FitModel.isAvailable`: the track has an active note; fit design F1).
   let fitAvailable: Bool
@@ -381,26 +386,33 @@ struct RollToolbar: View, Equatable {
     return Image(nsImage: image)
   }()
 
-  /// Generate ▸ (`GenerateOptions.menu`): a header per group naming what it replaces; under it the patterns of the
-  /// track's one family listed flat, or, when the track offers two (`nestsFamilies`, an Other track), a submenu per
-  /// family ("Lead line", "Bass line"); the Walking note when bass patterns are offered, last in a flat menu, last
-  /// inside each Bass line submenu of a nested one (`GenerateMenu.Section.note`). Choosing an entry sends
-  /// its one `generateLead` or `generateBass`. Disabled on an empty progression, its tooltip then saying why.
+  /// Generate ▸ (`GenerateOptions.menu`, generators design G10): first the checkable Add sevenths, in a section of its
+  /// own, bound to `GenerateMenu.sevenths` and `actions.setGenerateSevenths`; then a header per group naming what it
+  /// replaces; under it the items of the track's one family listed flat, or, when the track offers two
+  /// (`nestsFamilies`, an Other track), a submenu per family ("Lead line", "Bass line"): an entry as a button showing
+  /// its `menuTitle`, a submenu (a take pattern's next and current take, the four lead arpeggios) as a menu of such
+  /// buttons; the Walking note when bass patterns are offered, last in a flat menu, last inside each Bass line submenu
+  /// of a nested one (`GenerateMenu.Section.note`). Choosing an entry sends its one `generateLead` or `generateBass`.
+  /// Disabled on an empty progression, its tooltip then saying why.
   /// `compact` draws only the icon, borderless and without the menu arrow, in an icon button's square.
   @ViewBuilder private func generateMenu(compact: Bool) -> some View {
     let menu = Menu {
+      Section {
+        Toggle("Add sevenths", isOn: Binding(get: { generate.sevenths },
+                                             set: { actions.setGenerateSevenths($0) }))
+      }
       ForEach(generate.groups) { group in
         Section(group.title) {
           ForEach(group.sections) { section in
             if generate.nestsFamilies {
               Menu(section.title) {
-                generateButtons(section.entries)
+                generateItems(section.items)
                 if let note = section.note {
                   Section { Text(note) }
                 }
               }
             } else {
-              generateButtons(section.entries)
+              generateItems(section.items)
             }
           }
         }
@@ -433,11 +445,23 @@ struct RollToolbar: View, Equatable {
     .accessibilityValue(generate.value)
   }
 
-  /// One button per entry, choosing it through `actions.generate`.
-  private func generateButtons(_ entries: [GenerateEntry]) -> some View {
-    ForEach(entries) { entry in
-      Button(entry.title) { actions.generate(entry) }
+  /// A section's items: an entry as its button, a submenu as a `Menu` of its entries' buttons.
+  private func generateItems(_ items: [GenerateMenu.Item]) -> some View {
+    ForEach(items) { item in
+      switch item {
+      case .entry(let entry):
+        generateButton(entry)
+      case .submenu(let title, let entries):
+        Menu(title) {
+          ForEach(entries) { generateButton($0) }
+        }
+      }
     }
+  }
+
+  /// One entry's button, showing its `menuTitle` and choosing it through `actions.generate`.
+  private func generateButton(_ entry: GenerateEntry) -> some View {
+    Button(entry.menuTitle) { actions.generate(entry) }
   }
 
   private func iconButton(_ symbol: String, label: String, help: String, enabled: Bool,
