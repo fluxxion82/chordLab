@@ -13,6 +13,8 @@
 #include "chordlab/symbol.h"
 #include "chordlab/tracks.h"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -149,9 +151,9 @@ const ChordType kNoFifth{"test-no-fifth", "7no5", {0, 4, 10}, Family::Major};
 
 // --- names and helpers -------------------------------------------------------------------
 
-TEST_CASE("bassPatternName / bassPatternFromName: one table, eight names, exact spelling") {
-    const char* const names[] = {"roots",      "rootPulse", "rootFifth", "octaves",
-                                 "followFeel", "walking",   "arpeggio",  "rootFifthSeventh"};
+TEST_CASE("bassPatternName / bassPatternFromName: one table, nine names, exact spelling") {
+    const char* const names[] = {"roots",   "rootPulse", "rootFifth",        "octaves", "followFeel",
+                                 "walking", "arpeggio",  "rootFifthSeventh", "riff"};
     static_assert(sizeof(names) / sizeof(names[0]) == kBassPatternCount, "one name per pattern");
     for (int i = 0; i < kBassPatternCount; ++i) {
         const auto pattern = static_cast<BassPattern>(i);
@@ -648,6 +650,31 @@ TEST_CASE("Walking: a longer C reverses at 52 and again at its lowest chord tone
     CHECK(velocitiesOf(pins) == Ints{100, 90, 90, 90, 100, 90, 90, 90, 100, 90, 90, 90, 100, 90, 90, 90});
 }
 
+TEST_CASE("Walking: sevenths adds the colour note to the tones the line steps through") {
+    // Eight beats of C alone, Loop off: eight pulse hits, no next chord, so no approach.
+    const Document eight = docOf({ev(1, kC, 8.0)});
+    // Off (the regression guard): C E G from 36, the nearest chord tone above each time: 40, 43, 48, 52 (the ceiling),
+    // then down: 48, 43, 40.
+    const Pins off = generated(eight, BassPattern::Walking, {}, GenerateOptions{0, false});
+    CHECK(pitchesOf(off) == Ints{36, 40, 43, 48, 52, 48, 43, 40});
+    CHECK(pitchesOf(generated(eight, BassPattern::Walking)) == pitchesOf(off));
+    // On: C's colour in C major is B (11), so the tones are C E G B: up 40, 43, 47, 48, 52; nothing above 52 in
+    // 28..52 is a tone, so down: 51, 50, 49 are not, 48 is; then 47.
+    const Pins on = generated(eight, BassPattern::Walking, {}, GenerateOptions{0, true});
+    CHECK(pitchesOf(on) == Ints{36, 40, 43, 47, 48, 52, 48, 47});
+    // The ceiling, the full-gap lengths and the accents do not change.
+    CHECK(startsOf(on) == startsOf(off));
+    CHECK(lengthsOf(on) == repeated(8, 960));
+    CHECK(velocitiesOf(on) == velocitiesOf(off));
+    // A chord with its own colour is the same either way: Cmaj7 already steps through its B.
+    const Document maj7 = docOf({ev(1, chordOf(0, "maj7"), 8.0)});
+    CHECK(generated(maj7, BassPattern::Walking, {}, GenerateOptions{0, true}) ==
+          generated(maj7, BassPattern::Walking, {}, GenerateOptions{0, false}));
+    // The approach to the next chord stays: C then G, the switch on, C's four hits 36 40 43 and G's bass 31 - 1 = 30.
+    CHECK(pitchesOf(generated(docOf({ev(1, kC, 4.0), ev(2, kG, 4.0)}), BassPattern::Walking, {1},
+                              GenerateOptions{0, true})) == Ints{36, 40, 43, 30});
+}
+
 // --- Arpeggio ---------------------------------------------------------------------------
 
 namespace {
@@ -820,6 +847,203 @@ TEST_CASE("Root-fifth-seventh: 6/8, 3/4 and 7/8 restart at every bar") {
         // kept hit and lies in bar 4800 / 3840 = 1: a restart, so B again. 4800 % 960 = 0: 90.
         CHECK(generated(prunedBarStart(), BassPattern::RootFifthSeventh, {2}, options) ==
               Pins{{3839, 864, 36, 100}, {4800, 864, 36, 90}});
+    }
+}
+
+// --- Riff -------------------------------------------------------------------------------
+
+namespace {
+
+/// Riff's take `take` over `doc` (key C major), with `sevenths`.
+Pins riff(const Document& doc, int take, bool sevenths = false) {
+    return generated(doc, BassPattern::Riff, {}, GenerateOptions{take, sevenths});
+}
+
+}  // namespace
+
+TEST_CASE("Riff: the tables keep the promises the takes rely on") {
+    // Generators design G5 and Task 4: whatever values the tables hold, every take must start each bar on B, have at
+    // least three hits a bar, and the 64 takes over three riff tones must differ.
+    std::vector<std::vector<int>> rhythms;
+    for (int r = 0; r < 8; ++r) {
+        CAPTURE(r);
+        const std::vector<int>& rhythm = riffRhythm(r);
+        CHECK(rhythm.size() >= 3);
+        CHECK(rhythm.front() == 0);
+        CHECK(rhythm.back() <= 7);
+        CHECK(std::adjacent_find(rhythm.begin(), rhythm.end(), [](int a, int b) { return a >= b; }) == rhythm.end());
+        CHECK(std::find(rhythms.begin(), rhythms.end(), rhythm) == rhythms.end());
+        rhythms.push_back(rhythm);
+    }
+    // Three riff tones fold offset 3 onto 1, and the shortest rhythm has three hits: the first three entries of the
+    // shapes must stay pairwise distinct after that fold.
+    std::vector<std::array<int, 3>> heads;
+    for (int s = 0; s < 8; ++s) {
+        CAPTURE(s);
+        const std::array<int, 4>& shape = riffShape(s);
+        CHECK(shape[0] == 0);
+        for (int offset : shape) {
+            CHECK(offset >= 0);
+            CHECK(offset <= 3);
+        }
+        const auto fold = [](int offset) { return offset == 3 ? 1 : offset; };
+        const std::array<int, 3> head{fold(shape[0]), fold(shape[1]), fold(shape[2])};
+        CHECK(std::find(heads.begin(), heads.end(), head) == heads.end());
+        heads.push_back(head);
+    }
+    CHECK(kRiffVariationCount == 64);
+}
+
+TEST_CASE("Riff: takes 0, 1, 8 and 40 over a 4-beat 4/4 C") {
+    // C's riff tones (B = 36): B 36; the fifth G at above(36, 7) = 36 + 7 = 43; B + 12 = 48; with the switch the colour
+    // B at above(36, 11) = 36 + 11 = 47, fourth. Take v: rhythm v % 8, shape v / 8. A hit with bar-restart index k plays
+    // the tone at motifReflectIndex(n, 0, shape[k % 4]); three tones fold the offsets 0, 1, 2, 3 to 0, 1, 2, 1.
+    const Document c = docOf({ev(1, kC, 4.0)});
+    // Take 0: rhythm {0, 2, 4, 6}, slot j at 480j: 0, 960, 1920, 2880; every gap 960 (the last to 3840), gated
+    // 960 * 9 / 10 = 864; the chord start 100, the pulses 90. Shape {0, 0, 2, 0}: 36 36 48 36.
+    CHECK(riff(c, 0) == Pins{{0, 864, 36, 100}, {960, 864, 36, 90}, {1920, 864, 48, 90}, {2880, 864, 36, 90}});
+    // Take 1: rhythm {0, 3, 6}: 0, 1440, 2880; gaps 1440, 1440, 960 give 1296, 1296, 864 (no gap cap: Motif's one-pulse
+    // cap would give 864 each); 1440 % 960 = 480 is no pulse, 80; 2880 % 960 = 0, 90. Shape 0 over three hits: 36 36 48.
+    CHECK(riff(c, 1) == Pins{{0, 1296, 36, 100}, {1440, 1296, 36, 80}, {2880, 864, 48, 90}});
+    // Take 8: rhythm 0, shape 1 = {0, 1, 0, 1}: 36 43 36 43, Root-fifth's notes over the same pulses.
+    CHECK(pitchesOf(riff(c, 8)) == Ints{36, 43, 36, 43});
+    CHECK(riff(c, 8) == generated(c, BassPattern::RootFifth));
+    // Take 40: 40 % 8 = 0, 40 / 8 = 5, shape {0, 2, 0, 3}. Off, three tones: 3 folds to 1 (period 4, 4 - 3 = 1),
+    // 36 48 36 43. On, four tones: 36 48 36 47.
+    CHECK(pitchesOf(riff(c, 40)) == Ints{36, 48, 36, 43});
+    CHECK(pitchesOf(riff(c, 40, true)) == Ints{36, 48, 36, 47});
+    // Shape 0 never asks for the fourth tone: take 0 is the same with the switch on (clarification 1, three tones).
+    CHECK(riff(c, 0, true) == riff(c, 0));
+}
+
+TEST_CASE("Riff: an own colour, the fifth in the bass, the colour in the bass") {
+    // G7: B = 31; the fifth D at above(31, 2) = 31 + mod12(2 - 31) = 31 + 7 = 38; 31 + 12 = 43; its own seventh F at
+    // above(31, 5) = 31 + 10 = 41, used with the switch off. Take 40, shape {0, 2, 0, 3}: 31 43 31 41.
+    CHECK(pitchesOf(riff(docOf({ev(1, chordOf(7, "7"), 4.0)}), 40)) == Ints{31, 43, 31, 41});
+    // C/G: B = 31; the fifth G at above(31, 7) = 31 is the bass, a duplicate, dropped; 31 + 12 = 43. Two tones fold the
+    // offsets 0, 1, 2, 3 to 0, 1, 0, 1 (period 2). Take 8, shape {0, 1, 0, 1}: 31 43 31 43; take 0, {0, 0, 2, 0}: all 31.
+    const Document cOverG = docOf({ev(1, kC, 4.0, 100, 2)});
+    CHECK(pitchesOf(riff(cOverG, 8)) == Ints{31, 43, 31, 43});
+    CHECK(pitchesOf(riff(cOverG, 0)) == Ints{31, 31, 31, 31});
+    // On: the colour B at above(31, 11) = 31 + 4 = 35 becomes the third tone (31, 43, 35), and take 0's 2 reaches it.
+    CHECK(pitchesOf(riff(cOverG, 0, true)) == Ints{31, 31, 35, 31});
+    // Cmaj7/B (inversion 3): B = 35; G at above(35, 7) = 35 + 8 = 43; 35 + 12 = 47; the colour B at above(35, 11) = 35
+    // is the bass, dropped: 35, 43, 47. Take 0: 35 35 47 35.
+    CHECK(pitchesOf(riff(docOf({ev(1, chordOf(0, "maj7"), 4.0, 100, 3)}), 0)) == Ints{35, 35, 47, 35});
+}
+
+TEST_CASE("Riff: takes wrap at 64, and a second bar repeats the first") {
+    const Document c = docOf({ev(1, kC, 4.0)});
+    CHECK(riff(c, 64) == riff(c, 0));  // 64 mod 64 = 0
+    CHECK(riff(c, 73) == riff(c, 9));  // 73 mod 64 = 9
+    CHECK_FALSE(riff(c, 9) == riff(c, 0));
+    // Eight beats: the second bar from 3840 is the first again, the shape restarting there (bar-restart index 0);
+    // 3840 is a bar start, 100.
+    const Pins two = riff(docOf({ev(1, kC, 8.0)}), 0);
+    CHECK(startsOf(two) == Ints{0, 960, 1920, 2880, 3840, 4800, 5760, 6720});
+    CHECK(lengthsOf(two) == repeated(8, 864));
+    CHECK(velocitiesOf(two) == Ints{100, 90, 90, 90, 100, 90, 90, 90});
+    CHECK(pitchesOf(two) == Ints{36, 36, 48, 36, 36, 36, 48, 36});
+}
+
+TEST_CASE("Riff: takes 0 and 1 over one bar of C in 3/4, 6/8, 7/8, 2/2 and 5/4") {
+    // Slot j falls at floor(j * M / 8) * subdivision, M the subdivisions in a bar (motifSlotTick). Take 0 plays slots
+    // 0, 2, 4, 6 and take 1 slots 0, 3, 6, both with shape {0, 0, 2, 0}: 36 36 48 36 and 36 36 48. Lengths are nine
+    // tenths of the gaps, the last gap ending at the bar's end; accents by gridAccent: 100 at the start, 90 on a pulse,
+    // 80 elsewhere.
+    const auto check = [](Meter meter, double beats, const Pins& take0, const Pins& take1) {
+        CAPTURE(meter.num);
+        CAPTURE(meter.den);
+        const Document doc = docOf({ev(1, kC, beats)}, meter);
+        CHECK(riff(doc, 0) == take0);
+        CHECK(riff(doc, 1) == take1);
+    };
+    // 3/4: bar 2880, pulse 960, subdivision 480, M = 6. Take 0: floor(0, 12, 24, 36 / 8) = 0, 1, 3, 4 subdivisions:
+    // 0, 480, 1440, 1920; gaps 480, 960, 480, 960 give 432, 864, 432, 864; 480 and 1440 are off the pulse (80), 1920 on
+    // it (90). Take 1: floor(0, 18, 36 / 8) = 0, 2, 4: 0, 960, 1920; gaps 960 each, 864; both pulses, 90.
+    SUBCASE("3/4") {
+        check({3, 4}, 3.0, {{0, 432, 36, 100}, {480, 864, 36, 80}, {1440, 432, 48, 80}, {1920, 864, 36, 90}},
+              {{0, 864, 36, 100}, {960, 864, 36, 90}, {1920, 864, 48, 90}});
+    }
+    // 6/8: bar 2880, pulse 1440, subdivision 480, M = 6: 3/4's starts and lengths, its pulse accents differ. Take 0:
+    // 480 % 1440 = 480, 80; 1440, 90; 1920 % 1440 = 480, 80. Take 1: 960, 80; 1920, 80.
+    SUBCASE("6/8") {
+        check({6, 8}, 3.0, {{0, 432, 36, 100}, {480, 864, 36, 80}, {1440, 432, 48, 90}, {1920, 864, 36, 80}},
+              {{0, 864, 36, 100}, {960, 864, 36, 80}, {1920, 864, 48, 80}});
+    }
+    // 7/8: bar 3360, pulse 480, subdivision 240, M = 14. Take 0: floor(0, 28, 56, 84 / 8) = 0, 3, 7, 10 subdivisions:
+    // 0, 720, 1680, 2400; gaps 720, 960, 720, 960 give 648, 864, 648, 864; 720 % 480 = 240 and 1680 % 480 = 240, 80;
+    // 2400 % 480 = 0, 90. Take 1: floor(0, 42, 84 / 8) = 0, 5, 10: 0, 1200, 2400; gaps 1200, 1200, 960 give 1080, 1080,
+    // 864; 1200 % 480 = 240, 80; 2400, 90.
+    SUBCASE("7/8") {
+        check({7, 8}, 3.5, {{0, 648, 36, 100}, {720, 864, 36, 80}, {1680, 648, 48, 80}, {2400, 864, 36, 90}},
+              {{0, 1080, 36, 100}, {1200, 1080, 36, 80}, {2400, 864, 48, 90}});
+    }
+    // 2/2: bar 3840, pulse 1920, subdivision 960, M = 4. Take 0: floor(0, 8, 16, 24 / 8) = 0, 1, 2, 3: 0, 960, 1920,
+    // 2880; gaps 960, 864 each; 960 and 2880 off the pulse (80), 1920 on it (90). Take 1: floor(0, 12, 24 / 8) = 0, 1,
+    // 3: 0, 960, 2880; gaps 960, 1920, 960 give 864, 1728, 864; 960 and 2880 % 1920 = 960, 80.
+    SUBCASE("2/2") {
+        check({2, 2}, 4.0, {{0, 864, 36, 100}, {960, 864, 36, 80}, {1920, 864, 48, 90}, {2880, 864, 36, 80}},
+              {{0, 864, 36, 100}, {960, 1728, 36, 80}, {2880, 864, 48, 80}});
+    }
+    // 5/4: bar 4800, pulse 960, subdivision 480, M = 10. Take 0: floor(0, 20, 40, 60 / 8) = 0, 2, 5, 7: 0, 960, 2400,
+    // 3360; gaps 960, 1440, 960, 1440 give 864, 1296, 864, 1296; 960, 90; 2400 % 960 = 480 and 3360 % 960 = 480, 80.
+    // Take 1: floor(0, 30, 60 / 8) = 0, 3, 7: 0, 1440, 3360; gaps 1440, 1920, 1440 give 1296, 1728, 1296; both 80.
+    SUBCASE("5/4") {
+        check({5, 4}, 5.0, {{0, 864, 36, 100}, {960, 1296, 36, 90}, {2400, 864, 48, 80}, {3360, 1296, 36, 80}},
+              {{0, 1296, 36, 100}, {1440, 1728, 36, 80}, {3360, 1296, 48, 80}});
+    }
+}
+
+TEST_CASE("Riff: 64 takes") {
+    // The root-position 4/4 C->G, each chord one bar (B 36, then 31). Pairwise difference is a property of this
+    // fixture (three or four riff tones; 4/4 keeps every rhythm's slots apart), not of every document.
+    const Document doc = docOf({ev(1, kC, 4.0), ev(2, kG, 4.0)});
+    const Ints bassOfBar{36, 31};
+    for (bool sevenths : {false, true}) {
+        CAPTURE(sevenths);
+        std::vector<Pins> takes;
+        for (int take = 0; take < kRiffVariationCount; ++take) {
+            CAPTURE(take);
+            const Pins pins = riff(doc, take, sevenths);
+            CHECK(pins == riff(doc, take, sevenths));  // the same call gives the same notes
+            int bar = -1;
+            for (const Pin& p : pins) {
+                CHECK(p.pitch >= kBassLowest);
+                CHECK(p.pitch <= kBassHighest + 12);
+                if (p.start / 3840 != bar) {
+                    // The first note of a bar (and of its chord): at the bar's start, on the chord's B.
+                    bar = p.start / 3840;
+                    CHECK(p.start == bar * 3840);
+                    CHECK(p.pitch == bassOfBar[static_cast<std::size_t>(bar)]);
+                }
+            }
+            CHECK(bar == 1);
+            takes.push_back(pins);
+        }
+        int equalPairs = 0;
+        for (std::size_t i = 0; i < takes.size(); ++i) {
+            for (std::size_t j = i + 1; j < takes.size(); ++j) {
+                equalPairs += takes[i] == takes[j] ? 1 : 0;
+            }
+        }
+        CHECK(equalPairs == 0);
+    }
+}
+
+TEST_CASE("Riff: variation is read by Riff only") {
+    const Document doc = docOf({ev(1, kC, 4.0), ev(2, kG, 4.0)});
+    for (int p = 0; p < kBassPatternCount; ++p) {
+        const auto pattern = static_cast<BassPattern>(p);
+        CAPTURE(bassPatternName(pattern));
+        CHECK(hasTakes(pattern) == (pattern == BassPattern::Riff));
+        const Pins nine = generated(doc, pattern, {}, GenerateOptions{9, false});
+        const Pins zero = generated(doc, pattern, {}, GenerateOptions{0, false});
+        if (pattern == BassPattern::Riff) {
+            CHECK_FALSE(nine == zero);
+        } else {
+            CHECK(nine == zero);
+        }
     }
 }
 

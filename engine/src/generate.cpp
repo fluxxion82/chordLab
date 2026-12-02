@@ -18,7 +18,7 @@ namespace chordlab {
 
 static_assert(kMinBassHitTicks == kMinTrackNoteTicks, "every generated note fits the track domain's shortest note");
 static_assert(kBassHighest - kBassLowest == 11, "the bass register holds each pitch class exactly once");
-static_assert(static_cast<int>(BassPattern::RootFifthSeventh) == kBassPatternCount - 1,
+static_assert(static_cast<int>(BassPattern::Riff) == kBassPatternCount - 1,
               "the name table covers the enum");
 static_assert(static_cast<int>(LeadPattern::FollowFeel) == kLeadPatternCount - 1,
               "the lead name table covers the enum");
@@ -27,8 +27,8 @@ static_assert(kLeadHighest - kLeadLowest >= 11, "the lead register holds every p
 
 namespace {
 
-constexpr const char* kPatternNames[] = {"roots",      "rootPulse", "rootFifth", "octaves",
-                                         "followFeel", "walking",   "arpeggio",  "rootFifthSeventh"};
+constexpr const char* kPatternNames[] = {"roots",   "rootPulse", "rootFifth",        "octaves", "followFeel",
+                                         "walking", "arpeggio",  "rootFifthSeventh", "riff"};
 static_assert(sizeof(kPatternNames) / sizeof(kPatternNames[0]) == static_cast<std::size_t>(kBassPatternCount),
               "one name per pattern");
 
@@ -46,6 +46,19 @@ constexpr std::array<std::array<int, 4>, 8> kMotifContours{{
     {{0, 0, 1, 0}},
     {{0, 1, -1, 0}},
     {{0, 2, 0, 1}},
+}};
+
+/// Riff's shape table (generators design G5), indexed by `variation / 8`. Starting values, offered for listening
+/// (generators plan, clarification 6); `riffShape` states what any replacement must keep.
+constexpr std::array<std::array<int, 4>, 8> kRiffShapes{{
+    {{0, 0, 2, 0}},
+    {{0, 1, 0, 1}},
+    {{0, 2, 1, 0}},
+    {{0, 0, 0, 0}},
+    {{0, 1, 2, 1}},
+    {{0, 2, 0, 3}},
+    {{0, 0, 1, 0}},
+    {{0, 2, 2, 3}},
 }};
 
 /// The longest gated length an Avoid passing note of Stepwise may have (D22).
@@ -137,7 +150,60 @@ std::vector<int> arpeggioCycle(const Chord& chord, int bass, const Key& key, con
     return cycle;
 }
 
+/// The candidate starts of a slot-table pattern over a chord spanning [s, e) (Motif, D22; Riff, generators design G5):
+/// `s` plus every bar's `motifSlotTick` of `slots` strictly inside the span, bars counted from `(s / bar) * bar` so
+/// the bar phase of the whole progression is kept; sorted and deduplicated (a meter with few subdivisions can put two
+/// slots on one tick). What `finalizeHits` takes.
+std::vector<int> slotStarts(Meter meter, int s, int e, const std::vector<int>& slots) {
+    const int bar = barTicks(meter);
+    std::vector<int> starts{s};
+    for (int b = (s / bar) * bar; b < e; b += bar) {
+        for (int slot : slots) {
+            const int t = motifSlotTick(meter, b, slot);
+            if (t > s && t < e) {
+                starts.push_back(t);
+            }
+        }
+    }
+    std::sort(starts.begin(), starts.end());
+    starts.erase(std::unique(starts.begin(), starts.end()), starts.end());
+    return starts;
+}
+
+/// Riff's tones over a chord whose sounding bass is `bass` (generators design G5), in this order, a duplicate of an
+/// earlier one dropped: `bass`; the structural fifth above it when the type has one; `bass + 12`; the colour note
+/// above it when used. Not sorted: the order is what the shapes index.
+std::vector<int> riffTones(const Chord& chord, int bass, const Key& key, const GenerateOptions& options) {
+    std::vector<int> tones{bass};
+    const auto add = [&tones](int pitch) {
+        if (std::find(tones.begin(), tones.end(), pitch) == tones.end()) {
+            tones.push_back(pitch);
+        }
+    };
+    if (const std::optional<int> fifth = structuralFifth(*chord.type)) {
+        add(above(bass, chord.root + *fifth));
+    }
+    add(bass + 12);
+    const ColourTone colour = colourTone(chord, key);
+    if (usesColour(colour, options)) {
+        add(above(bass, colour.pitchClass));
+    }
+    return tones;
+}
+
 }  // namespace
+
+const std::vector<int>& riffRhythm(int index) {
+    static const std::vector<int> kRhythms[8] = {{0, 2, 4, 6}, {0, 3, 6},    {0, 3, 4, 6}, {0, 2, 3, 6},
+                                                 {0, 4, 6},    {0, 3, 4, 7}, {0, 1, 4, 5}, {0, 2, 3, 4, 6, 7}};
+    assert(index >= 0 && index < 8);
+    return kRhythms[index];
+}
+
+const std::array<int, 4>& riffShape(int index) {
+    assert(index >= 0 && index < 8);
+    return kRiffShapes[static_cast<std::size_t>(index)];
+}
 
 const char* bassPatternName(BassPattern pattern) noexcept {
     const int i = static_cast<int>(pattern);
@@ -313,6 +379,7 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
     const int pulse = pulseTicks(doc.meter);
     const int subdivision = subdivisionTicks(doc.meter);
     const int bar = barTicks(doc.meter);
+    const int take = ((options.variation % kRiffVariationCount) + kRiffVariationCount) % kRiffVariationCount;
 
     for (std::size_t i = 0; i < count; ++i) {
         if (!inScope[i]) {
@@ -384,6 +451,14 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
                 for (PitchClass pc : pitchClasses(event.chord)) {
                     tone[static_cast<std::size_t>(mod12(pc))] = true;
                 }
+                // Add sevenths (G9): a chord without a colour of its own steps through its colour note too. Off, the
+                // set is the chord's pitch classes exactly, as before the switch existed.
+                if (options.sevenths) {
+                    const ColourTone colour = colourTone(event.chord, doc.projectKey);
+                    if (!colour.own) {
+                        tone[static_cast<std::size_t>(colour.pitchClass)] = true;
+                    }
+                }
                 int pitch = bass;
                 int direction = 1;
                 for (std::size_t k = 0; k < hits.size(); ++k) {
@@ -419,6 +494,21 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
                 const std::vector<std::size_t> index = barRestartIndices(hits, bar);
                 for (std::size_t k = 0; k < hits.size(); ++k) {
                     notes.add(hits[k].start, hits[k].length, cycle[index[k] % cycle.size()], hits[k].velocity);
+                }
+                break;
+            }
+            case BassPattern::Riff: {
+                // Motif's starts, but a bass's hits: gated with no gap cap (the note rings until the next one), and a
+                // lone short hit kept as every bass pattern keeps it (no omitShortLoneHit).
+                const std::vector<int> tones = riffTones(event.chord, bass, doc.projectKey, options);
+                const std::array<int, 4>& shape = riffShape(take / 8);
+                const std::vector<BassHit> hits =
+                    finalizeHits(doc.meter, slotStarts(doc.meter, s, e, riffRhythm(take % 8)), e, HitGate::Gated);
+                const std::vector<std::size_t> index = barRestartIndices(hits, bar);
+                const int n = static_cast<int>(tones.size());
+                for (std::size_t k = 0; k < hits.size(); ++k) {
+                    const int tone = motifReflectIndex(n, 0, shape[index[k] % shape.size()]);
+                    notes.add(hits[k].start, hits[k].length, tones[static_cast<std::size_t>(tone)], hits[k].velocity);
                 }
                 break;
             }
@@ -833,20 +923,10 @@ std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern
                 stepwiseOf(sets, meter, s, e, previous, stepDirection, notes);
                 break;
             case LeadPattern::Motif: {
-                // The chord's start plus every bar's rhythm slots strictly inside it, absolute bar phase kept.
-                std::vector<int> starts{s};
-                for (int b = (s / bar) * bar; b < e; b += bar) {
-                    for (int slot : rhythm) {
-                        const int t = motifSlotTick(meter, b, slot);
-                        if (t > s && t < e) {
-                            starts.push_back(t);
-                        }
-                    }
-                }
-                std::sort(starts.begin(), starts.end());
-                starts.erase(std::unique(starts.begin(), starts.end()), starts.end());
+                // The chord's start plus every bar's rhythm slots strictly inside it, absolute bar phase kept; gated
+                // with the one-pulse cap, and the lead's terminal rule.
                 const std::vector<GridHit> hits =
-                    omitShortLoneHit(finalizeHits(meter, std::move(starts), e, HitGate::Gated, pulse));
+                    omitShortLoneHit(finalizeHits(meter, slotStarts(meter, s, e, rhythm), e, HitGate::Gated, pulse));
                 // One fragment per chord/bar intersection: its first kept hit sets the base, the contour restarts.
                 // The base is the chord tone nearest the seed, never the previous note (replaces D22's rule, which
                 // ratcheted the line to an edge of the register): Motif carries no state between fragments.

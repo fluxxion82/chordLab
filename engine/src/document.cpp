@@ -1419,6 +1419,17 @@ std::vector<int> DocumentStore::insertNotes(int trackId, const std::vector<NoteS
 
 bool DocumentStore::generateBass(int trackId, BassPattern pattern, const std::vector<int>& scopeEventIds,
                                  GenerateOptions options, std::string* refusal) {
+    clearRefusal(refusal);
+    // The arguments first, whatever the document holds: only Riff has takes. The value as given is judged, so 64 is
+    // refused for Roots although it would reduce to 0.
+    if (options.variation < 0) {
+        refuse(refusal, "variation must not be negative");
+        return false;
+    }
+    if (options.variation != 0 && !hasTakes(pattern)) {
+        refuse(refusal, "variation is only supported for riff");
+        return false;
+    }
     return generateIntoTrack(
         trackId, scopeEventIds,
         [pattern, options](const Document& doc, const std::vector<int>& scope) {

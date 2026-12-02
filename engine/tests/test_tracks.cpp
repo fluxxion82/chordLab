@@ -2885,6 +2885,68 @@ TEST_CASE("generateBass: a role never limits the track it writes to") {
     CHECK(notesOf(store, 1).size() == 4);
 }
 
+TEST_CASE("generateBass: variation is checked first") {
+    // Generators design G12: a negative variation is refused for every pattern, a non-zero one for every pattern but
+    // Riff, judged on the value as given (64 is refused for Roots although 64 mod 64 = 0), before anything else.
+    DocumentStore store = threeChordsAndBass();
+    std::string refusal;
+    for (int variation : {1, 64, INT_MAX}) {
+        CAPTURE(variation);
+        CHECK(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{variation}, &refusal));
+        CHECK(refusal.empty());
+        const std::vector<GeneratedNote> take =
+            generateBass(store.doc(), BassPattern::Riff, {}, GenerateOptions{variation});
+        REQUIRE(notesOf(store).size() == take.size());
+        for (std::size_t i = 0; i < take.size(); ++i) {
+            CHECK(notesOf(store)[i].pitch == take[i].pitch);
+            CHECK(notesOf(store)[i].offsetTick == take[i].offsetTick);
+        }
+    }
+    const DocumentStore reference = store;
+    for (int p = 0; p < kBassPatternCount; ++p) {
+        const auto pattern = static_cast<BassPattern>(p);
+        CAPTURE(bassPatternName(pattern));
+        for (int variation : {-1, INT_MIN}) {
+            CHECK_FALSE(store.generateBass(1, pattern, {}, GenerateOptions{variation}, &refusal));
+            CHECK(refusal == "variation must not be negative");
+            checkRefused(store, reference);
+        }
+        if (pattern != BassPattern::Riff) {
+            for (int variation : {1, 64, INT_MAX}) {
+                CHECK_FALSE(store.generateBass(1, pattern, {}, GenerateOptions{variation}, &refusal));
+                CHECK(refusal == "variation is only supported for riff");
+                checkRefused(store, reference);
+            }
+        }
+    }
+    // Before the track is looked at: a bad variation is reported even for an unknown track.
+    CHECK_FALSE(store.generateBass(9, BassPattern::Roots, {}, GenerateOptions{1}, &refusal));
+    CHECK(refusal == "variation is only supported for riff");
+    checkRefused(store, reference);
+    CHECK_FALSE(store.generateBass(9, BassPattern::Riff, {}, GenerateOptions{-1}, &refusal));
+    CHECK(refusal == "variation must not be negative");
+    checkRefused(store, reference);
+}
+
+TEST_CASE("generateBass: Walking reads sevenths through the store") {
+    // Eight beats of C alone, Loop off. Off: 36 40 43 48 52 48 43 40. On, C's colour B (11) joins the tones the line
+    // steps through: 36 40 43 47 48 52 48 47 (test_generate.cpp derives both).
+    const auto pitchesWith = [](bool sevenths) {
+        DocumentStore store;
+        REQUIRE(store.appendChord(kC, 8.0) == 1);
+        REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+        store.setProgressionLoop(false);  // on by default: the last hit would approach C again
+        REQUIRE(store.generateBass(1, BassPattern::Walking, {}, GenerateOptions{0, sevenths}));
+        std::vector<int> pitches;
+        for (const TrackNote& n : notesOf(store)) {
+            pitches.push_back(n.pitch);
+        }
+        return pitches;
+    };
+    CHECK(pitchesWith(false) == std::vector<int>{36, 40, 43, 48, 52, 48, 43, 40});
+    CHECK(pitchesWith(true) == std::vector<int>{36, 40, 43, 47, 48, 52, 48, 47});
+}
+
 // --- generateLead (D22): the same transaction as generateBass ----------------------------------
 
 TEST_CASE("generateLead: replaces the notes the scope's chords own, one undo step, fresh ids, nothing selected") {
@@ -3097,7 +3159,10 @@ TEST_CASE("generateLead: a role never limits the track it writes to") {
 TEST_CASE("generate: sevenths is never refused and changes only the patterns that read it") {
     // Generators design G12: `sevenths` rides along with every pattern, in one undo step each. A pattern that does not
     // read it (G9) writes with it on exactly the notes it writes with it off. Bass Arpeggio reads it: over C and F
-    // (no colour of their own) it differs.
+    // (no colour of their own) it differs. Walking and Riff read it too but write the same notes here: Walking's four
+    // hits over C and F are B, two chord tones below the colour note and the approach (C: 36 40 43 28; F: 29 33 36 30),
+    // and Riff's take 0 (shape {0, 0, 2, 0}) never asks for the fourth riff tone, where the colour note goes. Both are
+    // shown to differ elsewhere ("generateBass: Walking reads sevenths through the store"; test_generate.cpp).
     for (int p = 0; p < kBassPatternCount; ++p) {
         const auto pattern = static_cast<BassPattern>(p);
         CAPTURE(bassPatternName(pattern));

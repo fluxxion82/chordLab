@@ -1021,7 +1021,7 @@ struct Command {
     std::uint64_t baseRevision = 0;                   // ... and this is it
     BassPattern bassPattern = BassPattern::Roots;     // GenerateBass (its scope travels in `CommandLists::ids`)
     LeadPattern leadPattern = LeadPattern::Motif;     // GenerateLead (its scope travels in `CommandLists::ids`)
-    int variation = 0;                                // GenerateLead: 0..INT_MAX, 0 when absent
+    int variation = 0;                                // GenerateBass, GenerateLead: 0..INT_MAX, 0 when absent
     bool sevenths = false;                            // GenerateBass, GenerateLead: false when absent
     // SetFitTarget (fit design F8): JSON null for `trackId` is `fitClear`, never the integer -1 (`kNoTrackId`), which
     // names a track that does not exist and changes nothing; `id` is the track and `eventId` the chord (`hasEventId`:
@@ -1600,12 +1600,14 @@ bool parseRemoveNotes(Fields& fields, Command& out, std::vector<int>& ids, std::
            parseBaseRevision(fields, out);
 }
 
-/// `generateBass {trackId, pattern, scope?, sevenths?}`: `pattern` one of the `bassPatternName` names (missing is
-/// "missing \"pattern\"", anything else one message listing the eight); `scope` absent, or an array of at most
-/// `kMaxChords` integers read as `ids` are (absent or empty: every chord), into `ids`; `sevenths` absent (false) or a
-/// JSON boolean (anything else is `"sevenths" must be true or false`), accepted with every pattern and ignored where
-/// the pattern does not read it (generators design G9). A `variation` field is not read (an unused field). No
-/// `baseRevision`: not a drag.
+/// `generateBass {trackId, pattern, scope?, variation?, sevenths?}`: `pattern` one of the `bassPatternName` names
+/// (missing is "missing \"pattern\"", anything else one message listing the nine); `scope` absent, or an array of at
+/// most `kMaxChords` integers read as `ids` are (absent or empty: every chord), into `ids`; `variation` read exactly as
+/// `generateLead`'s, absent (0) or a JSON integer in 0..INT_MAX read at 64 bits before narrowing (anything else is an
+/// error naming the field); whether a non-zero variation suits the pattern is the store's call
+/// (`DocumentStore::generateBass` refuses it for every pattern but Riff). `sevenths` absent (false) or a JSON boolean
+/// (anything else is `"sevenths" must be true or false`), accepted with every pattern and ignored where the pattern
+/// does not read it (generators design G9). No `baseRevision`: not a drag.
 bool parseGenerateBass(Fields& fields, Command& out, std::vector<int>& ids, std::string& error) {
     out.kind = Command::Kind::GenerateBass;
     if (!fields.getInt("trackId", out.id)) {
@@ -1626,6 +1628,14 @@ bool parseGenerateBass(Fields& fields, Command& out, std::vector<int>& ids, std:
         return fields.fail("pattern", expected);
     }
     out.bassPattern = *named;
+    out.variation = 0;
+    if (fields.has("variation")) {
+        std::int64_t variation = 0;
+        if (!fields.getInt64In("variation", 0, INT_MAX, variation)) {
+            return false;
+        }
+        out.variation = static_cast<int>(variation);  // in range: checked at 64 bits above
+    }
     out.sevenths = false;
     if (fields.has("sevenths") && !fields.getBool("sevenths", out.sevenths)) {
         return false;
@@ -2260,7 +2270,8 @@ Refusal applyCommand(DocumentStore& store, const Command& command, std::string& 
             return storeRefusal(store.updateNotes(command.id, lists.edits, &reason), reason);
         case Command::Kind::GenerateBass:
             return storeRefusal(
-                store.generateBass(command.id, command.bassPattern, lists.ids, GenerateOptions{0, command.sevenths}, &reason),
+                store.generateBass(command.id, command.bassPattern, lists.ids,
+                                   GenerateOptions{command.variation, command.sevenths}, &reason),
                 reason);
         case Command::Kind::GenerateLead:
             return storeRefusal(
