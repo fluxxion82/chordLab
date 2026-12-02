@@ -1919,39 +1919,56 @@ extension Harness {
     generateMenu(state, trackId: trackId)?.groups.first?.entries.filter { $0.pattern == pattern } ?? []
   }
 
-  /// The generate commands `shell` received while `body` ran.
-  func generates(_ shell: ShellStub, _ body: () -> Void) -> [[String: Any]] {
+  /// Every message `shell` received while `body` ran, whatever its tag.
+  func messages(_ shell: ShellStub, _ body: () -> Void) -> [ShellStub.Message] {
     let before = shell.sent.count
     body()
-    return shell.sent.dropFirst(before).filter(Self.isGenerate).compactMap(\.json)
+    return Array(shell.sent.dropFirst(before))
   }
 
-  /// `commands` on one line, as sorted JSON (for a check's message).
-  static func describe(_ commands: [[String: Any]]) -> String {
-    let lines = commands.map { command -> String in
-      guard let data = try? JSONSerialization.data(withJSONObject: command, options: [.sortedKeys]) else { return "?" }
-      return String(decoding: data, as: UTF8.self)
+  /// `object` as JSON text with sorted keys, as the stub received it: a JSON boolean prints `true`, a number `1`, so
+  /// two objects are the same message exactly when their texts are equal.
+  static func canonical(_ object: [String: Any]?) -> String {
+    guard let object, let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else {
+      return "<no JSON object>"
     }
-    return lines.isEmpty ? "nothing sent" : lines.joined(separator: ", ")
+    return String(decoding: data, as: UTF8.self)
   }
 
-  /// Whether `command` is the generate command of `pattern` on track `trackId` for the selection (chords 2 and 3):
-  /// `variation` `take` for a take pattern and absent otherwise (nil `take`), `"sevenths": true` when `sevenths`, and
-  /// no `sevenths` key otherwise (generators design G12).
-  static func isGenerateCommand(_ command: [String: Any], pattern: GeneratePattern, trackId: Int, take: Int?,
-                                sevenths: Bool) -> Bool {
-    let name = pattern.family == .bass ? "generateBass" : "generateLead"
-    guard command["cmd"] as? String == name, command["trackId"] as? Int == trackId,
-          command["pattern"] as? String == pattern.wireName, command["scope"] as? [Int] == [2, 3] else { return false }
-    let variation = command["variation"] as? Int
-    guard take == nil ? command["variation"] == nil : variation == take else { return false }
-    return sevenths ? command["sevenths"] as? Bool == true : command["sevenths"] == nil
+  /// `messages` on one line: each one's tag and JSON text (for a check's message).
+  static func describe(_ messages: [ShellStub.Message]) -> String {
+    messages.isEmpty ? "nothing sent" : messages.map { "tag \($0.tag) \(canonical($0.json))" }.joined(separator: ", ")
+  }
+
+  /// The whole generate command the editor sends for `pattern` on track `trackId` for the selection (chords 2 and 3),
+  /// as `ChordLabState.send(command:)` stamps it (generators design G12; `CommandLineage`): `cmd`, `trackId`,
+  /// `pattern`, `scope`, `variation` `take` for a take pattern (nil `take`: no key), `"sevenths": true` when
+  /// `sevenths` (no key otherwise), `lineage` the document the menu was drawn for, and `"schema": 1`.
+  static func expectedGenerate(_ pattern: GeneratePattern, trackId: Int, take: Int?, sevenths: Bool,
+                               lineage: String) -> [String: Any] {
+    var command: [String: Any] = ["cmd": pattern.family == .bass ? "generateBass" : "generateLead",
+                                  "trackId": trackId, "pattern": pattern.wireName, "scope": [2, 3],
+                                  "lineage": lineage, "schema": 1]
+    if let take { command["variation"] = take }
+    if sevenths { command["sevenths"] = true }
+    return command
+  }
+
+  /// Whether `sent` is exactly one message, a command (`kMsgTagCommand`) whose JSON is `expected` as a whole (the
+  /// same keys and values, JSON booleans as booleans), and whose `sevenths`, when present, is a JSON boolean
+  /// (`CFBoolean`), not the number 1.
+  static func isOnly(_ sent: [ShellStub.Message], _ expected: [String: Any]) -> Bool {
+    guard sent.count == 1, sent[0].tag == kMsgTagCommand, let json = sent[0].json else { return false }
+    if let sevenths = json["sevenths"], CFGetTypeID(sevenths as CFTypeRef) != CFBooleanGetTypeID() { return false }
+    return canonical(json) == canonical(expected)
   }
 
   /// The `generate-state` mode (generators plan Task 10; generators design G11): the takes of each take pattern, the
-  /// Add sevenths switch, and a lineage change, on states whose stub shell answers generate commands itself.
+  /// three take patterns on one track, the Add sevenths switch, and a lineage change, on states whose stub shell
+  /// answers generate commands itself.
   func checkGenerateState() {
     for (pattern, trackId) in Self.takePatterns { checkGenerateTakes(pattern, trackId: trackId) }
+    checkGenerateOneTrack()
     checkGenerateSevenths()
     checkGenerateLineageReset()
   }
@@ -1959,7 +1976,7 @@ extension Harness {
   /// The takes of `pattern` clicked on track `trackId`, every other take seeded (`seedTakes`): Next take sends the
   /// next take and stores it on that track and pattern only, whether the same document applies or refuses it; the
   /// current take, another document's answer and no answer store nothing; an entry drawn before the take changed sends
-  /// nothing.
+  /// nothing. Every click is checked against all it sent: one message, the whole command, or none.
   func checkGenerateTakes(_ pattern: GeneratePattern, trackId: Int) {
     let name = "\(pattern.title) on track \(trackId)"
     let key = Self.takeKey(trackId, pattern)
@@ -1974,17 +1991,18 @@ extension Harness {
       let before = generateTakes(state)
       let seeded = before[key] ?? -1
       let next = GenerateOptions.nextTake(after: seeded)
+      let lineage = state.clipboardToken
       let drawn = drawnEntries(state, trackId: trackId, pattern: pattern)
       guard drawn.count == 2, drawn[0].isAnotherTake, drawn[0].take == next, drawn[1].take == seeded else {
         check(false, "\(name) \(label): the submenu holds Next take (\(next)) then the current take (\(seeded))")
         continue
       }
       let errors = state.errorSerial
-      let sent = generates(shell) { state.generate(drawn[0]) }
-      check(sent.count == 1 && Self.isGenerateCommand(sent[0], pattern: pattern, trackId: trackId, take: next,
-                                                      sevenths: false),
-            "\(name) \(label): Next take sends one command with variation \(next) and no sevenths "
-              + "(\(Self.describe(sent)))")
+      let sent = messages(shell) { state.generate(drawn[0]) }
+      check(Self.isOnly(sent, Self.expectedGenerate(pattern, trackId: trackId, take: next, sevenths: false,
+                                                    lineage: lineage)),
+            "\(name) \(label): Next take sends one message, the command with variation \(next), lineage \(lineage) "
+              + "and no sevenths (\(Self.describe(sent)))")
       check(answer == .snapshot ? state.errorSerial == errors : state.errorSerial == errors + 1,
             "\(name) \(label): the stub answered as asked (errors \(errors) -> \(state.errorSerial))")
       var expected = before
@@ -2004,6 +2022,7 @@ extension Harness {
       seedTakes(state)
       let before = generateTakes(state)
       let seeded = before[key] ?? -1
+      let lineage = state.clipboardToken
       let drawn = drawnEntries(state, trackId: trackId, pattern: pattern)
       guard drawn.count == 2 else {
         check(false, "\(name) \(label): the submenu holds two entries (\(drawn.count))")
@@ -2011,10 +2030,11 @@ extension Harness {
       }
       let entry = current ? drawn[1] : drawn[0]
       let take = current ? seeded : GenerateOptions.nextTake(after: seeded)
-      let sent = generates(shell) { state.generate(entry) }
-      check(sent.count == 1 && Self.isGenerateCommand(sent[0], pattern: pattern, trackId: trackId, take: take,
-                                                      sevenths: false),
-            "\(name) \(label): one command with variation \(take) (\(Self.describe(sent)))")
+      let sent = messages(shell) { state.generate(entry) }
+      check(Self.isOnly(sent, Self.expectedGenerate(pattern, trackId: trackId, take: take, sevenths: false,
+                                                    lineage: lineage)),
+            "\(name) \(label): one message, the command with variation \(take) and lineage \(lineage) "
+              + "(\(Self.describe(sent)))")
       let after = generateTakes(state)
       if answer == .otherLineage {
         // The loaded document resets every take (`lineageChanged`) inside the send; the next take is not stored on top.
@@ -2039,60 +2059,104 @@ extension Harness {
       state.generate(stale[0])
       check(generateTakes(state)[key] == next, "\(name) f (stale): the first click advanced the take to \(next)")
       let before = generateTakes(state)
-      let sentStale = generates(shell) {
+      let sentStale = messages(shell) {
         state.generate(stale[0])
         state.generate(stale[1])
       }
       check(sentStale.isEmpty && generateTakes(state) == before,
-            "\(name) f (stale): Next take and the current take drawn before the take changed send nothing and "
-              + "store nothing (\(sentStale.count) sent)")
+            "\(name) f (stale): Next take and the current take drawn before the take changed send no message at all "
+              + "and store nothing (\(Self.describe(sentStale)))")
+      let lineage = state.clipboardToken
       let fresh = drawnEntries(state, trackId: trackId, pattern: pattern)
-      let sentFresh = generates(shell) { if let entry = fresh.first { state.generate(entry) } }
+      let sentFresh = messages(shell) { if let entry = fresh.first { state.generate(entry) } }
       let nextAgain = GenerateOptions.nextTake(after: next)
-      check(sentFresh.count == 1 && Self.isGenerateCommand(sentFresh[0], pattern: pattern, trackId: trackId,
-                                                           take: nextAgain, sevenths: false),
-            "\(name) f (stale): Next take of the menu drawn now sends variation \(nextAgain) (\(sentFresh.count) sent)")
+      check(Self.isOnly(sentFresh, Self.expectedGenerate(pattern, trackId: trackId, take: nextAgain, sevenths: false,
+                                                         lineage: lineage)),
+            "\(name) f (stale): Next take of the menu drawn now sends one message, the command with variation "
+              + "\(nextAgain) (\(Self.describe(sentFresh)))")
     }
   }
 
-  /// The Add sevenths switch (generators design G11): off on empty defaults; set on, it publishes, stores and sends
-  /// nothing; a second state on the same defaults starts on; the other state's change reaches the first through its
-  /// defaults observer; an entry drawn before the switch flipped sends nothing; the command carries `"sevenths": true`
-  /// only with the switch on.
+  /// The three take patterns clicked one after another on the one track that offers them all (Other, track 3), every
+  /// take seeded: each Next take sends its whole command, and after each answer exactly that pattern's take on that
+  /// track has advanced, so the take is stored under the clicked entry's pattern, not one read from the track.
+  func checkGenerateOneTrack() {
+    print("  -- the three take patterns on the Other track")
+    let (state, shell) = generateState()
+    seedTakes(state)
+    var expected = generateTakes(state)
+    for (pattern, _) in Self.takePatterns {
+      let key = Self.takeKey(3, pattern)
+      let next = GenerateOptions.nextTake(after: expected[key] ?? -1)
+      let lineage = state.clipboardToken
+      let entry = drawnEntries(state, trackId: 3, pattern: pattern).first
+      let sent = messages(shell) { if let entry { state.generate(entry) } }
+      check(entry?.isAnotherTake == true
+              && Self.isOnly(sent, Self.expectedGenerate(pattern, trackId: 3, take: next, sevenths: false,
+                                                         lineage: lineage)),
+            "one track: \(pattern.title)'s Next take sends one message, the command with variation \(next) "
+              + "(\(Self.describe(sent)))")
+      expected[key] = next
+      let after = generateTakes(state)
+      check(after == expected,
+            "one track: after \(pattern.title), only its take on track 3 advanced (now \(after[key] ?? -1)); the "
+              + "other eight takes are as expected")
+    }
+  }
+
+  /// The Add sevenths switch (generators design G11): off on empty defaults; set on, it publishes once, stores and
+  /// sends nothing, and set on again publishes nothing; a second state on the same defaults starts on; the other
+  /// state's change reaches the first through its defaults observer, once for two notifications; a notification from
+  /// another defaults object is ignored even when the first state's own store disagrees with it; an entry drawn
+  /// before the switch flipped sends nothing; the command carries `"sevenths": true` only with the switch on.
   func checkGenerateSevenths() {
     print("  -- Add sevenths")
     let defaults = MemoryDefaults()
     let (first, firstShell) = generateState(defaults: defaults)
+    let firstBase = firstShell.sent.count
     check(!first.generateSevenths, "switch 1: a state made on empty defaults reads Add sevenths off")
     var published: [Bool] = []
     let subscription = first.$generateSevenths.dropFirst().sink { published.append($0) }
     defer { subscription.cancel() }
-    let sentBySwitch = firstShell.sent.count
     first.setGenerateSevenths(true)
     check(first.generateSevenths && published == [true],
-          "switch 2: setGenerateSevenths(true) publishes on (published \(published))")
+          "switch 2: setGenerateSevenths(true) publishes on once (published \(published))")
     check(defaults.object(forKey: GenerateSevenths.storageKey) as? Bool == true,
           "switch 2: it is stored as true under \(GenerateSevenths.storageKey)")
-    check(firstShell.sent.count == sentBySwitch,
-          "switch 2: nothing is sent (\(firstShell.sent.count - sentBySwitch) messages)")
+    first.setGenerateSevenths(true)
+    check(first.generateSevenths && published == [true],
+          "switch 2: setGenerateSevenths(true) again publishes nothing (published \(published))")
+    check(firstShell.sent.count == firstBase,
+          "switch 2: setting it twice sent no message (\(Self.describe(Array(firstShell.sent.dropFirst(firstBase)))))")
 
     // 3, 4. A second editor on the same defaults; its change reaches the first through the observer. `MemoryDefaults`
     // posts nothing, so the check posts what a real `UserDefaults` posts after a write.
     let (second, secondShell) = generateState(defaults: defaults)
+    let secondBase = secondShell.sent.count
     check(second.generateSevenths, "switch 3: a second state made on the same defaults reads on")
     second.setGenerateSevenths(false)
     check(first.generateSevenths && defaults.object(forKey: GenerateSevenths.storageKey) as? Bool == false,
           "switch 4: the second state's change is stored; the first still reads on before any notification")
     NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: defaults)
+    NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: defaults)
     drainMainQueue("the defaults observer")
     check(!first.generateSevenths && published == [true, false],
-          "switch 4: the change reaches the first state through its defaults observer (published \(published))")
+          "switch 4: the change reaches the first state through its observer, published once for two notifications "
+            + "(published \(published))")
+    // The first state's own store now disagrees with it (written without a notification): a notification from
+    // another defaults object must not make it re-read; one from its own store must.
+    defaults.set(true, forKey: GenerateSevenths.storageKey)
     NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: MemoryDefaults())
     drainMainQueue("the defaults observer")
     check(!first.generateSevenths && published == [true, false],
-          "switch 4: another defaults' notification republishes nothing (published \(published))")
-    check(secondShell.sent.filter(Self.isGenerate).isEmpty && firstShell.sent.filter(Self.isGenerate).isEmpty,
-          "switch 4: neither state sent a generate command")
+          "switch 4: with its store now on, another defaults object's notification is ignored (published \(published))")
+    NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: defaults)
+    drainMainQueue("the defaults observer")
+    check(first.generateSevenths && published == [true, false, true],
+          "switch 4: its own store's notification makes it re-read on (published \(published))")
+    check(firstShell.sent.count == firstBase && secondShell.sent.count == secondBase,
+          "switch 4: neither state sent any message (\(firstShell.sent.count - firstBase) and "
+            + "\(secondShell.sent.count - secondBase))")
 
     // 5. Entries drawn before the switch flipped, either way: a take pattern's two and a plain pattern's one.
     for drawnOn in [false, true] {
@@ -2101,11 +2165,11 @@ extension Harness {
         + drawnEntries(first, trackId: 1, pattern: .bass(.roots))
       let before = generateTakes(first)
       first.setGenerateSevenths(!drawnOn)
-      let sent = generates(firstShell) { for entry in drawn { first.generate(entry) } }
+      let sent = messages(firstShell) { for entry in drawn { first.generate(entry) } }
       check(drawn.count == 3 && drawn.allSatisfy { $0.sevenths == drawnOn } && sent.isEmpty
               && generateTakes(first) == before,
-            "switch 5: Riff's two entries and Roots drawn with the switch \(drawnOn ? "on" : "off") send nothing "
-              + "once it is \(drawnOn ? "off" : "on") (\(sent.count) sent)")
+            "switch 5: Riff's two entries and Roots drawn with the switch \(drawnOn ? "on" : "off") send no message "
+              + "once it is \(drawnOn ? "off" : "on") (\(Self.describe(sent)))")
     }
 
     // 6. The command with the switch on and off: each take pattern's Next take, and a plain pattern (Roots).
@@ -2116,19 +2180,21 @@ extension Harness {
       for (pattern, trackId) in Self.takePatterns {
         let key = Self.takeKey(trackId, pattern)
         let next = GenerateOptions.nextTake(after: generateTakes(state)[key] ?? -1)
+        let lineage = state.clipboardToken
         let entry = drawnEntries(state, trackId: trackId, pattern: pattern).first
-        let sent = generates(shell) { if let entry { state.generate(entry) } }
-        check(sent.count == 1 && Self.isGenerateCommand(sent[0], pattern: pattern, trackId: trackId, take: next,
-                                                        sevenths: on)
+        let sent = messages(shell) { if let entry { state.generate(entry) } }
+        check(Self.isOnly(sent, Self.expectedGenerate(pattern, trackId: trackId, take: next, sevenths: on,
+                                                      lineage: lineage))
                 && generateTakes(state)[key] == next,
-              "switch 6: with the switch \(word), \(pattern.title)'s Next take sends variation \(next) "
-                + (on ? "with \"sevenths\": true" : "and no sevenths key") + " and advances (\(Self.describe(sent)))")
+              "switch 6: with the switch \(word), \(pattern.title)'s Next take sends one message, variation \(next) "
+                + (on ? "with \"sevenths\": true" : "and no sevenths key") + ", and advances (\(Self.describe(sent)))")
       }
+      let lineage = state.clipboardToken
       let roots = drawnEntries(state, trackId: 1, pattern: .bass(.roots)).first
-      let sent = generates(shell) { if let roots { state.generate(roots) } }
-      check(sent.count == 1 && Self.isGenerateCommand(sent[0], pattern: .bass(.roots), trackId: 1, take: nil,
-                                                      sevenths: on),
-            "switch 6: with the switch \(word), Roots sends no variation and "
+      let sent = messages(shell) { if let roots { state.generate(roots) } }
+      check(Self.isOnly(sent, Self.expectedGenerate(.bass(.roots), trackId: 1, take: nil, sevenths: on,
+                                                    lineage: lineage)),
+            "switch 6: with the switch \(word), Roots sends one message, no variation and "
               + (on ? "\"sevenths\": true" : "no sevenths key") + " (\(Self.describe(sent)))")
     }
   }
@@ -2141,6 +2207,7 @@ extension Harness {
     let (state, shell) = generateState(defaults: defaults)
     seedTakes(state)
     state.setGenerateSevenths(true)
+    let base = shell.sent.count
     let seeded = generateTakes(state)
     check(seeded.values.allSatisfy { $0 != 0 }, "lineage: every take was seeded non-zero (\(seeded.count) takes)")
     state.clipboardToken = "doc-2"
@@ -2152,6 +2219,7 @@ extension Harness {
     state.applySnapshot(json: generateSnapshot())
     check(generateTakes(state).values.allSatisfy { $0 == 0 } && state.generateSevenths,
           "lineage: after the loaded document's snapshot the takes are still 0 and the switch still on")
-    check(shell.sent.filter(Self.isGenerate).isEmpty, "lineage: no generate command was sent")
+    check(shell.sent.count == base,
+          "lineage: no message was sent (\(Self.describe(Array(shell.sent.dropFirst(base)))))")
   }
 }
