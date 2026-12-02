@@ -201,6 +201,47 @@ std::vector<BassHit> bassGridHits(Meter meter, int s, int e, int step, bool full
     return finalizeHits(meter, gridStarts(s, e, step), e, fullGap ? HitGate::FullGap : HitGate::Gated);
 }
 
+ColourTone colourTone(const Chord& chord, const Key& projectKey) {
+    assert(chord.type != nullptr);
+    const ChordType& type = *chord.type;
+    // Steps 1 and 2 (generators design G1): the type's own seventh, else its own sixth below the octave.
+    std::optional<int> seventh;
+    std::optional<int> sixth;
+    for (int interval : type.intervals) {
+        const int degree = chordToneDegree(type, interval);
+        if (degree == 6 && (!seventh || interval < *seventh)) {
+            seventh = interval;
+        }
+        if (degree == 5 && interval < 12 && (!sixth || interval < *sixth)) {
+            sixth = interval;
+        }
+    }
+    if (seventh) {
+        return {mod12(chord.root + *seventh), true};
+    }
+    if (sixth) {
+        return {mod12(chord.root + *sixth), true};
+    }
+    // Step 3: the chord scale's tone on the letter six steps above the root's, 9..11 semitones up and not Avoid.
+    const Guide guide = harmonicGuide(chord, projectKey);
+    const char rootLetter = guide.name[static_cast<std::size_t>(chord.root)][0];
+    const char seventhLetter = static_cast<char>('A' + (rootLetter - 'A' + 6) % 7);
+    std::optional<int> best;  // semitones above the root
+    for (int pc = 0; pc < 12; ++pc) {
+        const auto index = static_cast<std::size_t>(pc);
+        if ((guide.scaleMask & (1u << pc)) == 0 || guide.name[index].empty() || guide.name[index][0] != seventhLetter ||
+            guide.role[index] == GuideRole::Avoid) {
+            continue;
+        }
+        const int interval = mod12(pc - chord.root);
+        if (interval >= 9 && (!best || interval > *best)) {
+            best = interval;
+        }
+    }
+    // Step 4: the flat seventh.
+    return {mod12(chord.root + (best ? *best : 10)), false};
+}
+
 std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern,
                                         const std::vector<int>& scopeEventIds) {
     std::vector<GeneratedNote> out;

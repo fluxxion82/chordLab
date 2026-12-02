@@ -136,6 +136,26 @@ constexpr bool operator!=(const GeneratedNote& a, const GeneratedNote& b) noexce
     return !(a == b);
 }
 
+/// A chord's colour note (generators design G1): the pitch class the seventh-playing patterns add, absolute (C = 0),
+/// and whether the chord's own type holds it.
+struct ColourTone {
+    int pitchClass;
+    bool own;
+};
+
+/// The colour note of `chord` heard in `projectKey` (generators design G1), the first of:
+/// 1. the chord's own seventh: the smallest interval of its type whose `chordToneDegree` is 6 (dim7's diminished
+///    seventh included), `own` true;
+/// 2. its own sixth: the smallest interval below 12 whose `chordToneDegree` is 5 (6, m6, 6/9), `own` true;
+/// 3. the tone of the chord scale lettered a seventh above the root: the pitch class in
+///    `harmonicGuide(chord, projectKey).scaleMask` whose `name` starts with the letter six steps above the first
+///    letter of the root's `name`, when it lies 9, 10 or 11 semitones above the root and its guide role over the
+///    chord is not Avoid (with two such tones the larger interval wins), `own` false;
+/// 4. the flat seventh, 10 semitones above the root, `own` false. No promise about its guide role: it may lie
+///    outside the chord scale, and in keys with a doubly altered tone it may be an Avoid note.
+/// `chord.type` must be non-null and `chord.root` in 0..11. Allocates (the guide's strings): not for the audio thread.
+ColourTone colourTone(const Chord& chord, const Key& projectKey);
+
 /// The bass notes `pattern` writes over the chords of `scopeEventIds` (tracks design D16), in progression order,
 /// each chord's notes by start. An empty scope means every chord; ids no chord has are skipped and a repeat counts
 /// once (the store refuses an unknown id before it calls this). Each chord is handled on its own, so a non-contiguous

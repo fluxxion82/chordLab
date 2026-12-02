@@ -6,7 +6,11 @@
 #include "chordlab/compiler.h"
 #include "chordlab/document.h"
 #include "chordlab/feel.h"
+#include "chordlab/guide.h"
 #include "chordlab/meter.h"
+#include "chordlab/pitch.h"
+#include "chordlab/scale.h"
+#include "chordlab/symbol.h"
 #include "chordlab/tracks.h"
 
 #include <cstddef>
@@ -207,6 +211,145 @@ TEST_CASE("bassAccent: chord or bar start 100, other pulse 90, other subdivision
     CHECK(bassAccent({7, 8}, 0, 480) == 90);
     CHECK(bassAccent({7, 8}, 0, 240) == 80);
     CHECK(bassAccent({7, 8}, 0, 3360) == 100);
+}
+
+// --- the colour note ---------------------------------------------------------------------
+
+namespace {
+
+const Key kCMajorKey{Tonic{'C', 0}, Mode::Ionian};
+
+/// `colourTone` as text, "<pitch class> own" or "<pitch class> key", so a failure names both halves.
+std::string colourOf(const Chord& chord, const Key& key) {
+    const ColourTone tone = colourTone(chord, key);
+    return std::to_string(tone.pitchClass) + (tone.own ? " own" : " key");
+}
+
+int mod12Test(int value) {
+    return ((value % 12) + 12) % 12;
+}
+
+}  // namespace
+
+TEST_CASE("colourTone: the chord's own seventh or sixth") {
+    // Step 1, the smallest interval lettered a seventh (chordToneDegree 6), root C = 0.
+    CHECK(colourOf(chordOf(0, "maj7"), kCMajorKey) == "11 own");  // 11, B
+    CHECK(colourOf(chordOf(0, "7"), kCMajorKey) == "10 own");     // 10, Bb
+    CHECK(colourOf(chordOf(0, "m7"), kCMajorKey) == "10 own");    // 10, Bb
+    CHECK(colourOf(chordOf(0, "dim7"), kCMajorKey) == "9 own");   // 9 beside a b5 is lettered a seventh: Bbb
+    CHECK(colourOf(chordOf(0, "m7b5"), kCMajorKey) == "10 own");  // 10, Bb
+    // Step 2, no seventh: the interval below 12 lettered a sixth (chordToneDegree 5).
+    CHECK(colourOf(chordOf(0, "6"), kCMajorKey) == "9 own");   // 9, A
+    CHECK(colourOf(chordOf(0, "m6"), kCMajorKey) == "9 own");  // 9, A
+    CHECK(colourOf(chordOf(0, "69"), kCMajorKey) == "9 own");  // 9, A (14 is the ninth, degree 1)
+    CHECK(colourOf(chordOf(0, "9"), kCMajorKey) == "10 own");  // step 1: 10, Bb (14 is degree 1)
+}
+
+TEST_CASE("colourTone: from the key, C major") {
+    // Step 3 over the key's own chords: the root's letter, six letters up, the key's tone on that letter.
+    // Chord scale = C D E F G A B for every chord here (no chord tone outside the key).
+    CHECK(colourOf(chordOf(0, "maj"), kCMajorKey) == "11 key");  // C -> B: B = 11, 11 above C, Tension
+    CHECK(colourOf(chordOf(2, "min"), kCMajorKey) == "0 key");   // D -> C: C = 0, 10 above D, Tension
+    CHECK(colourOf(chordOf(4, "min"), kCMajorKey) == "2 key");   // E -> D: D = 2, 10 above E, Tension
+    CHECK(colourOf(chordOf(5, "maj"), kCMajorKey) == "4 key");   // F -> E: E = 4, 11 above F, Tension
+    CHECK(colourOf(chordOf(7, "maj"), kCMajorKey) == "5 key");   // G -> F: F = 5, 10 above G, Tension (not above B/D)
+    CHECK(colourOf(chordOf(9, "min"), kCMajorKey) == "7 key");   // A -> G: G = 7, 10 above A, Tension
+    CHECK(colourOf(chordOf(11, "dim"), kCMajorKey) == "9 key");  // B -> A: A = 9, 10 above B, Tension
+    CHECK(colourOf(chordOf(0, "sus4"), kCMajorKey) == "11 key");  // C -> B: 11; B is not a semitone above C F G
+    CHECK(colourOf(chordOf(0, "5"), kCMajorKey) == "11 key");     // C -> B: 11
+    CHECK(colourOf(chordOf(0, "add9"), kCMajorKey) == "11 key");  // C -> B: 11 (add9 has no seventh or sixth)
+}
+
+TEST_CASE("colourTone: chords from outside the key") {
+    // In C major; each chord tone outside the key replaces the key's tone on its letter (guide.h step 2).
+    // D (D F# A): scale C D E F# G A B; D -> C: C = 0, 10 above D, Tension (the applied dominant's minor seventh).
+    CHECK(colourOf(chordOf(2, "maj"), kCMajorKey) == "0 key");
+    // E (E G# B): scale C D E F G# A B; E -> D: D = 2, 10 above E, Tension.
+    CHECK(colourOf(chordOf(4, "maj"), kCMajorKey) == "2 key");
+    // Fm (F Ab C): scale C D E F G Ab B; F -> E: E = 4, 11 above F, Tension (the key's note, a major seventh).
+    CHECK(colourOf(chordOf(5, "min"), kCMajorKey) == "4 key");
+    // Bb (Bb D F): scale C D E F G A Bb; B -> A: A = 9, 11 above Bb, Tension.
+    CHECK(colourOf(chordOf(10, "maj"), kCMajorKey) == "9 key");
+    // Ab (Ab C Eb): scale C D Eb F G Ab B; A -> G: G = 7, 11 above Ab, Tension.
+    CHECK(colourOf(chordOf(8, "maj"), kCMajorKey) == "7 key");
+    // Eb (Eb G Bb): scale C D Eb F G A Bb; E -> D: D = 2, 11 above Eb, Tension.
+    CHECK(colourOf(chordOf(3, "maj"), kCMajorKey) == "2 key");
+    // Db (Db F Ab): scale C Db E F G Ab B; D -> C: C = 0, 11 above Db, Tension.
+    CHECK(colourOf(chordOf(1, "maj"), kCMajorKey) == "0 key");
+}
+
+TEST_CASE("colourTone: the key decides") {
+    // C in F major (F G A Bb C D E): C -> B: Bb = 10, 10 above C, Tension.
+    CHECK(colourOf(chordOf(0, "maj"), Key{Tonic{'F', 0}, Mode::Ionian}) == "10 key");
+    // C in G major (G A B C D E F#): C -> B: B = 11, 11 above C, Tension.
+    CHECK(colourOf(chordOf(0, "maj"), Key{Tonic{'G', 0}, Mode::Ionian}) == "11 key");
+    const Key cHarmonicMinor{Tonic{'C', 0}, Mode::HarmonicMinor};  // C D Eb F G Ab B
+    // Bdim (B D F): B -> A: Ab = 8, 8 - 11 = -3, 9 above B, Tension.
+    CHECK(colourOf(chordOf(11, "dim"), cHarmonicMinor) == "8 key");
+    // Cm (C Eb G): C -> B: B = 11, 11 above C, Tension (not a semitone above Bb, which is no chord tone).
+    CHECK(colourOf(chordOf(0, "min"), cHarmonicMinor) == "11 key");
+    // Cm in C minor (C D Eb F G Ab Bb): C -> B: Bb = 10, 10 above C, Tension.
+    CHECK(colourOf(chordOf(0, "min"), Key{Tonic{'C', 0}, Mode::Aeolian}) == "10 key");
+}
+
+TEST_CASE("colourTone: the flat seventh when the key's note clashes or is too low") {
+    // F#aug (F# A# Cx = D) in C Dorian (C D Eb F G A Bb): F# replaces F, A# and D are key pitch classes, so the
+    // scale is C D Eb F# G A Bb. F -> E: Eb = 3, 3 - 6 = -3, 9 above F#, but a semitone above the chord's D: Avoid.
+    // Step 4: 6 + 10 = 16 = 4, E (generators plan clarification 5).
+    CHECK(colourOf(chordOf(6, "aug"), Key{Tonic{'C', 0}, Mode::Dorian}) == "4 key");
+    // Caug (C E G#) in C major: scale C D E F G# A B; C -> B: B = 11, 11 above C, Tension: step 3.
+    CHECK(colourOf(chordOf(0, "aug"), kCMajorKey) == "11 key");
+    // B (B D# F#) in Fb Locrian (Fb Gbb Abb Bbb Cbb Dbb Ebb = 4 5 7 9 10 0 2), a spelling the engine accepts but
+    // never chooses. B -> A: Abb = 7, 7 - 11 = -4, 8 above B: too low, so step 4: 11 + 10 = 21 = 9, A natural.
+    // A is the key's Bbb, which the chord's B replaced in the chord scale, so its guide role is Avoid: step 4
+    // promises no role.
+    const Key fFlatLocrian{Tonic{'F', -1}, Mode::Locrian};
+    const Chord bMajor = chordOf(11, "maj");
+    CHECK(colourOf(bMajor, fFlatLocrian) == "9 key");
+    CHECK(harmonicGuide(bMajor, fFlatLocrian).role[9] == GuideRole::Avoid);
+}
+
+TEST_CASE("colourTone: a sweep") {
+    int cases = 0;
+    for (PitchClass pc = 0; pc < 12; ++pc) {
+        for (int m = 0; m < kNumModes; ++m) {
+            const Key key{canonicalTonic(pc, Mode(m)), Mode(m)};
+            for (PitchClass root = 0; root < 12; ++root) {
+                for (const ChordType& type : allChordTypes()) {
+                    const Chord chord{root, &type};
+                    const ColourTone tone = colourTone(chord, key);
+                    const int interval = mod12Test(tone.pitchClass - root);
+                    bool hasSeventh = false;
+                    bool hasSixth = false;
+                    bool holds = false;
+                    for (int i : type.intervals) {
+                        hasSeventh = hasSeventh || chordToneDegree(type, i) == 6;
+                        hasSixth = hasSixth || (i < 12 && chordToneDegree(type, i) == 5);
+                        holds = holds || mod12Test(i) == interval;
+                    }
+                    // Not own: 9, 10 or 11 above the root and never Avoid (canonical keys only). Own: a chord tone.
+                    bool bad = tone.pitchClass < 0 || tone.pitchClass > 11 || tone.own != (hasSeventh || hasSixth);
+                    if (!bad && tone.own) {
+                        bad = !holds;
+                    } else if (!bad) {
+                        const Guide guide = harmonicGuide(chord, key);
+                        bad = interval < 9 || guide.role[static_cast<std::size_t>(tone.pitchClass)] == GuideRole::Avoid;
+                    }
+                    if (bad) {
+                        CAPTURE(pc);
+                        CAPTURE(m);
+                        CAPTURE(root);
+                        CAPTURE(type.id);
+                        CAPTURE(tone.pitchClass);
+                        CAPTURE(tone.own);
+                        CHECK_FALSE(bad);
+                    }
+                    ++cases;
+                }
+            }
+        }
+    }
+    CHECK(cases == 12 * kNumModes * 12 * static_cast<int>(allChordTypes().size()));
 }
 
 // --- the common hit builder --------------------------------------------------------------
