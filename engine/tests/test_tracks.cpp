@@ -3251,6 +3251,103 @@ TEST_CASE("replaceChord: the chord's notes, the sections and both selections sta
     }
 }
 
+// --- the new generate patterns through the store (generators design G3-G8) ----------------------
+
+TEST_CASE("generate: each new pattern writes into a track in one undo step, and undo restores the track") {
+    // One note already in the track (owned by C, so the generation replaces it): the step both removes and adds.
+    const auto check = [](TrackRole role, const auto& generate, const char* name) {
+        for (bool sevenths : {false, true}) {
+            for (int take : {0, 9}) {
+                CAPTURE(std::string(name));
+                CAPTURE(sevenths);
+                CAPTURE(take);
+                DocumentStore store = threeChords();
+                REQUIRE(store.addTrack(role) == 1);
+                REQUIRE(store.insertNotes(1, {ns(48, 100, 480)}).size() == 1);
+                const std::vector<TrackNote> before = notesOf(store);
+                checkOneStep(store, [&](DocumentStore& s) { REQUIRE(generate(s, GenerateOptions{take, sevenths})); });
+                CHECK_FALSE(notesOf(store).empty());
+                CHECK_FALSE(notesOf(store) == before);
+                REQUIRE(store.undo());
+                CHECK(notesOf(store) == before);
+            }
+        }
+    };
+    for (BassPattern pattern : {BassPattern::Arpeggio, BassPattern::RootFifthSeventh, BassPattern::Riff}) {
+        // A take is refused for every bass pattern but Riff (G12): the others get take 0 only, so for them the
+        // take-9 pass runs with variation 0 as well.
+        check(TrackRole::Bass,
+              [&](DocumentStore& s, GenerateOptions options) {
+                  options.variation = hasTakes(pattern) ? options.variation : 0;
+                  return s.generateBass(1, pattern, {}, options);
+              },
+              bassPatternName(pattern));
+    }
+    for (LeadPattern pattern : {LeadPattern::ColourTone, LeadPattern::ArpeggioDown, LeadPattern::ArpeggioUpDown,
+                                LeadPattern::ArpeggioBroken, LeadPattern::PentatonicRiff}) {
+        check(TrackRole::Lead,
+              [&](DocumentStore& s, GenerateOptions options) {
+                  options.variation = hasTakes(pattern) ? options.variation : 0;
+                  return s.generateLead(1, pattern, {}, options);
+              },
+              leadPatternName(pattern));
+    }
+}
+
+TEST_CASE("generateBass: Arpeggio at the 1024-note limit is accepted, one note more is refused") {
+    // A 64-beat chord in 4/4 is 61440 ticks, 128 subdivisions of 480: Arpeggio rides Octaves' hits, one note each.
+    // 8 chords * 128 = 1024 = kMaxNotesPerTrack; a ninth chord asks for 1152.
+    const auto build = [](int chords) {
+        DocumentStore store;
+        for (int i = 0; i < chords; ++i) {
+            REQUIRE(store.appendChord(kC, kMaxLengthBeats) == i + 1);
+        }
+        REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+        return store;
+    };
+    DocumentStore atLimit = build(8);
+    std::string refusal = "stale";
+    CHECK(atLimit.generateBass(1, BassPattern::Arpeggio, {}, {}, &refusal));
+    CHECK(refusal.empty());
+    CHECK(notesOf(atLimit).size() == 8 * 128);
+    CHECK(notesOf(atLimit).size() == static_cast<std::size_t>(kMaxNotesPerTrack));
+    DocumentStore over = build(9);
+    const DocumentStore reference = over;
+    CHECK_FALSE(over.generateBass(1, BassPattern::Arpeggio, {}, {}, &refusal));
+    CHECK(refusal == "At most 1024 notes per track");
+    checkRefused(over, reference);
+}
+
+TEST_CASE("generateBass: a non-contiguous scope keeps exactly the whole line's notes of chords 1 and 3") {
+    // C -> G -> Am, four beats each (ids 1, 2, 3): scope {3, 1}, in that order, writes what the whole line holds
+    // over chords 1 and 3 and nothing over G.
+    for (BassPattern pattern : {BassPattern::Arpeggio, BassPattern::RootFifthSeventh, BassPattern::Riff}) {
+        for (bool sevenths : {false, true}) {
+            CAPTURE(std::string(bassPatternName(pattern)));
+            CAPTURE(sevenths);
+            DocumentStore store;
+            REQUIRE(store.appendChord(kC, 4.0) == 1);
+            REQUIRE(store.appendChord(chord(7, "maj"), 4.0) == 2);
+            REQUIRE(store.appendChord(chord(9, "min"), 4.0) == 3);
+            REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+            const GenerateOptions options{0, sevenths};
+            std::vector<GeneratedNote> expected;
+            for (const GeneratedNote& n : generateBass(store.doc(), pattern, {}, options)) {
+                if (n.anchorEventId != 2) {
+                    expected.push_back(n);
+                }
+            }
+            REQUIRE_FALSE(expected.empty());
+            REQUIRE(store.generateBass(1, pattern, {3, 1}, options));
+            REQUIRE(notesOf(store).size() == expected.size());
+            for (std::size_t i = 0; i < expected.size(); ++i) {
+                const TrackNote& n = notesOf(store)[i];
+                CHECK(GeneratedNote{n.anchorEventId, n.offsetTick, n.lengthTicks, n.pitch, n.velocity} == expected[i]);
+            }
+        }
+    }
+}
+
 // --- fit target (fit design F8, live state) -------------------------------------------------
 
 /// `threeChordsAndLead` with the worked check's shape: two notes of the Lead track (id 1) over chord 2, the note

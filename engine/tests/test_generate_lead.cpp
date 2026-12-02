@@ -18,6 +18,7 @@
 #include <ostream>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace chordlab;
@@ -1099,6 +1100,97 @@ TEST_CASE("Pentatonic riff: scope {3, 1} of C -> G -> Am keeps exactly chords 1 
         REQUIRE_FALSE(expected.empty());
         CHECK(lead(doc, LeadPattern::PentatonicRiff, {3, 1}, v) == expected);
     }
+}
+
+TEST_CASE("the new patterns keep the track domain") {
+    // The new lead patterns (generators design G6-G8), every one a single voice: whatever the meter, progression,
+    // first chord length, sevenths and take, each chord gets a note, every note lies inside its chord, lasts at least
+    // kMinBassHitTicks (the lead's hits share the bass's floor) and ends by the chord's end, pitches stay in
+    // kLeadLowest..kLeadHighest, and no two notes overlap in time.
+    struct MeterCase {
+        const char* name;
+        Meter meter;
+    };
+    const MeterCase meters[] = {{"4/4", {4, 4}}, {"3/4", {3, 4}}, {"6/8", {6, 8}}, {"7/8", {7, 8}}, {"2/2", {2, 2}},
+                                {"5/4", {5, 4}}};
+    struct Progression {
+        const char* name;
+        std::vector<ChordEvent> events;
+    };
+    const Progression progressions[] = {
+        {"C -> G", {ev(1, kC, 4.0), ev(2, kG, 4.0)}},
+        {"Am7 -> Dm7 -> G7 -> Cmaj7",
+         {ev(1, chordOf(9, "m7"), 4.0), ev(2, chordOf(2, "m7"), 4.0), ev(3, chordOf(7, "7"), 4.0),
+          ev(4, chordOf(0, "maj7"), 4.0)}}};
+    const LeadPattern patterns[] = {LeadPattern::ColourTone, LeadPattern::ArpeggioDown, LeadPattern::ArpeggioUpDown,
+                                    LeadPattern::ArpeggioBroken, LeadPattern::PentatonicRiff};
+    // 0.75 beats is 720 ticks, off the 480-tick subdivision grid of 4/4 and every pulse of the other meters.
+    constexpr double kOffGridBeats = 0.75;
+    int combinations = 0;
+    int chordsChecked = 0;
+    for (const MeterCase& m : meters) {
+        CAPTURE(std::string(m.name));
+        for (const Progression& progression : progressions) {
+            CAPTURE(std::string(progression.name));
+            for (bool offGrid : {false, true}) {
+                CAPTURE(offGrid);
+                std::vector<ChordEvent> events = progression.events;
+                if (offGrid) {
+                    events.front().lengthBeats = kOffGridBeats;
+                }
+                const Document doc = docOf(events, m.meter);
+                const ChordTimeline timeline = chordTimeline(doc);
+                REQUIRE(timeline.boundaries.size() == events.size() + 1);
+                for (LeadPattern pattern : patterns) {
+                    CAPTURE(std::string(leadPatternName(pattern)));
+                    for (bool sevenths : {false, true}) {
+                        CAPTURE(sevenths);
+                        // The take patterns get takes 0, 9 and 63; the others read no variation, so one call.
+                        const Ints takes = hasTakes(pattern) ? Ints{0, 9, 63} : Ints{0};
+                        for (int take : takes) {
+                            CAPTURE(take);
+                            const std::vector<GeneratedNote> notes =
+                                generateLead(doc, pattern, {}, GenerateOptions{take, sevenths});
+                            ++combinations;
+                            std::vector<int> perChord(events.size(), 0);
+                            std::vector<std::pair<int, int>> spans;  // absolute [start, end) of every note
+                            for (const GeneratedNote& n : notes) {
+                                const int index = timeline.indexOf(n.anchorEventId);
+                                REQUIRE(index >= 0);
+                                CAPTURE(index);
+                                const int start = timeline.boundaries[static_cast<std::size_t>(index)];
+                                const int end = timeline.boundaries[static_cast<std::size_t>(index) + 1];
+                                CHECK(n.offsetTick >= 0);
+                                CHECK(start + n.offsetTick < end);
+                                CHECK(n.lengthTicks >= kMinBassHitTicks);
+                                CHECK(start + n.offsetTick + n.lengthTicks <= end);
+                                CHECK(n.pitch >= kLeadLowest);
+                                CHECK(n.pitch <= kLeadHighest);
+                                ++perChord[static_cast<std::size_t>(index)];
+                                spans.emplace_back(start + n.offsetTick, start + n.offsetTick + n.lengthTicks);
+                            }
+                            for (std::size_t chord = 0; chord < events.size(); ++chord) {
+                                CAPTURE(chord);
+                                CHECK(perChord[chord] >= 1);
+                                ++chordsChecked;
+                            }
+                            std::sort(spans.begin(), spans.end());
+                            for (std::size_t i = 1; i < spans.size(); ++i) {
+                                CAPTURE(i);
+                                CHECK(spans[i].first >= spans[i - 1].second);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Calls: 6 meters * 2 progressions * 2 first chords * 2 switch values = 48 documents-with-switch, each making
+    // 7 calls (Colour tone, the three arpeggios 1 each, Pentatonic riff 3): 48 * 7 = 336.
+    CHECK(combinations == 6 * 2 * 2 * 2 * (1 + 1 + 1 + 1 + 3));
+    // Chords: the two progressions have 2 and 4 chords, and each call checks all of its document's chords:
+    // 6 meters * (2 + 4) * 2 first chords * 2 switch values * 7 calls = 1008.
+    CHECK(chordsChecked == 6 * (2 + 4) * 2 * 2 * 7);
 }
 
 TEST_CASE("Motif with sevenths, C -> G, take 0") {
