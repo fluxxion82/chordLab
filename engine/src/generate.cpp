@@ -243,7 +243,7 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey) {
 }
 
 std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern,
-                                        const std::vector<int>& scopeEventIds) {
+                                        const std::vector<int>& scopeEventIds, GenerateOptions /*options*/) {
     std::vector<GeneratedNote> out;
     const std::size_t count = doc.events.size();
     if (count == 0) {
@@ -697,7 +697,7 @@ int motifReflectIndex(int n, int base, int offset) noexcept {
 }
 
 std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern,
-                                        const std::vector<int>& scopeEventIds, int variation) {
+                                        const std::vector<int>& scopeEventIds, GenerateOptions options) {
     std::vector<GeneratedNote> out;
     const std::size_t count = doc.events.size();
     if (count == 0) {
@@ -723,7 +723,8 @@ std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern
     const int pulse = pulseTicks(meter);
     const int subdivision = subdivisionTicks(meter);
     const int bar = barTicks(meter);
-    const int take = ((variation % kMotifVariationCount) + kMotifVariationCount) % kMotifVariationCount;
+    const int take =
+        ((options.variation % kMotifVariationCount) + kMotifVariationCount) % kMotifVariationCount;
     const std::vector<int>& rhythm = motifRhythm(take % 8);
     const std::array<int, 4>& contour = motifContour(take / 8);
 

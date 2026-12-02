@@ -2667,7 +2667,7 @@ TEST_CASE("generateBass: replaces the notes the scope's chords own, one undo ste
     store.setNoteSelection(1, {1, 2});
     const std::uint64_t revision = store.revision();
     std::string refusal = "stale";
-    CHECK(store.generateBass(1, BassPattern::Roots, {3, 1}, &refusal));  // a non-contiguous scope, in any order
+    CHECK(store.generateBass(1, BassPattern::Roots, {3, 1}, {}, &refusal));  // a non-contiguous scope, in any order
     CHECK(refusal.empty());
     // C and G7 now hold their Roots notes (fresh ids, in chord order); F's note is untouched.
     CHECK(notesOf(store) == std::vector<TrackNote>{TrackNote{4, 36, 1, 0, kBar, 100}, TrackNote{2, 50, 2, 200, 480, 100},
@@ -2720,16 +2720,16 @@ TEST_CASE("generateBass: refused for an unknown track, no chords, an unknown sco
     DocumentStore store = threeChordsAndBass();
     const DocumentStore reference = store;
     std::string refusal;
-    CHECK_FALSE(store.generateBass(9, BassPattern::Roots, {}, &refusal));
+    CHECK_FALSE(store.generateBass(9, BassPattern::Roots, {}, {}, &refusal));
     CHECK(refusal == "No track with id 9");
     checkRefused(store, reference);
-    CHECK_FALSE(store.generateBass(1, BassPattern::Roots, {1, 42, 43}, &refusal));
+    CHECK_FALSE(store.generateBass(1, BassPattern::Roots, {1, 42, 43}, {}, &refusal));
     CHECK(refusal == "No chord with id 42");
     checkRefused(store, reference);
     DocumentStore empty;
     REQUIRE(empty.addTrack(TrackRole::Bass) == 1);
     const DocumentStore emptyReference = empty;
-    CHECK_FALSE(empty.generateBass(1, BassPattern::Walking, {}, &refusal));
+    CHECK_FALSE(empty.generateBass(1, BassPattern::Walking, {}, {}, &refusal));
     CHECK(refusal == "Add chords first");
     checkRefused(empty, emptyReference);
     // The note id counter: four Root pulse notes need four ids below INT_MAX, one Roots note one.
@@ -2739,10 +2739,10 @@ TEST_CASE("generateBass: refused for an unknown track, no chords, an unknown sco
     doc.tracks.push_back(Track{1, "Bass", TrackRole::Bass});
     late.replace(doc, 2, 0, 0, INT_MAX - 2);
     const DocumentStore lateReference = late;
-    CHECK_FALSE(late.generateBass(1, BassPattern::RootPulse, {}, &refusal));
+    CHECK_FALSE(late.generateBass(1, BassPattern::RootPulse, {}, {}, &refusal));
     CHECK(refusal == "No note ids are left");
     checkRefused(late, lateReference);
-    CHECK(late.generateBass(1, BassPattern::Roots, {}, &refusal));
+    CHECK(late.generateBass(1, BassPattern::Roots, {}, {}, &refusal));
     CHECK(refusal.empty());
     CHECK(noteIdsOf(late) == std::vector<int>{INT_MAX - 2});
     CHECK(late.nextNoteId() == INT_MAX - 1);
@@ -2750,12 +2750,12 @@ TEST_CASE("generateBass: refused for an unknown track, no chords, an unknown sco
     // next generation is refused.
     DocumentStore last;
     last.replace(doc, 2, 0, 0, INT_MAX - 4);
-    CHECK(last.generateBass(1, BassPattern::RootPulse, {}, &refusal));
+    CHECK(last.generateBass(1, BassPattern::RootPulse, {}, {}, &refusal));
     CHECK(refusal.empty());
     CHECK(noteIdsOf(last) == std::vector<int>{INT_MAX - 4, INT_MAX - 3, INT_MAX - 2, INT_MAX - 1});
     CHECK(last.nextNoteId() == INT_MAX);
     const DocumentStore lastReference = last;
-    CHECK_FALSE(last.generateBass(1, BassPattern::Roots, {}, &refusal));
+    CHECK_FALSE(last.generateBass(1, BassPattern::Roots, {}, {}, &refusal));
     CHECK(refusal == "No note ids are left");
     checkRefused(last, lastReference);
 }
@@ -2787,7 +2787,7 @@ TEST_CASE("generateBass: refused whole by validateTracks, in its words; the repl
         store.setNoteSelection(3, {});
         const DocumentStore reference = store;
         std::string refusal;
-        CHECK_FALSE(store.generateBass(1, BassPattern::Roots, {2}, &refusal));
+        CHECK_FALSE(store.generateBass(1, BassPattern::Roots, {2}, {}, &refusal));
         CHECK(refusal == kPolyphonyMessage);
         checkRefused(store, reference);
     }
@@ -2805,10 +2805,10 @@ TEST_CASE("generateBass: refused whole by validateTracks, in its words; the repl
         store.setNoteSelection(kNoTrackId, {});
         const DocumentStore reference = store;
         std::string refusal;
-        CHECK_FALSE(store.generateBass(1, BassPattern::RootPulse, {1}, &refusal));
+        CHECK_FALSE(store.generateBass(1, BassPattern::RootPulse, {1}, {}, &refusal));
         CHECK(refusal == kOnsetMessage);
         checkRefused(store, reference);
-        CHECK(store.generateBass(1, BassPattern::RootPulse, {2}, &refusal));
+        CHECK(store.generateBass(1, BassPattern::RootPulse, {2}, {}, &refusal));
         CHECK(refusal.empty());
         CHECK(densestOnsetWindow(store.doc()) == kMaxTrackOnsetsPerBeat);
     }
@@ -2822,10 +2822,10 @@ TEST_CASE("generateBass: refused whole by validateTracks, in its words; the repl
         REQUIRE(store.addTrack(TrackRole::Bass) == 1);
         const DocumentStore reference = store;
         std::string refusal;
-        CHECK_FALSE(store.generateBass(1, BassPattern::Octaves, {}, &refusal));
+        CHECK_FALSE(store.generateBass(1, BassPattern::Octaves, {}, {}, &refusal));
         CHECK(refusal == "At most " + std::to_string(kMaxNotesPerTrack) + " notes per track");
         checkRefused(store, reference);
-        CHECK(store.generateBass(1, BassPattern::Octaves, {1, 2, 3, 4}, &refusal));  // exactly 1024
+        CHECK(store.generateBass(1, BassPattern::Octaves, {1, 2, 3, 4}, {}, &refusal));  // exactly 1024
         CHECK(notesOf(store).size() == static_cast<std::size_t>(kMaxNotesPerTrack));
     }
 }
@@ -2841,11 +2841,11 @@ TEST_CASE("generateBass: nothing owned and nothing generated is a no-op; silence
     store.setFeel(down);  // [0, 480) plays G then E: Follow feel finds no C
     const DocumentStore reference = store;
     std::string refusal = "stale";
-    CHECK_FALSE(store.generateBass(1, BassPattern::FollowFeel, {}, &refusal));
+    CHECK_FALSE(store.generateBass(1, BassPattern::FollowFeel, {}, {}, &refusal));
     CHECK(refusal.empty());
     checkRefused(store, reference);
     REQUIRE(store.insertNotes(1, {ns(36, 0, 240)}).size() == 1);
-    CHECK(store.generateBass(1, BassPattern::FollowFeel, {1}, &refusal));
+    CHECK(store.generateBass(1, BassPattern::FollowFeel, {1}, {}, &refusal));
     CHECK(refusal.empty());
     CHECK(notesOf(store).empty());
 }
@@ -2896,7 +2896,7 @@ TEST_CASE("generateLead: replaces the notes the scope's chords own, one undo ste
     std::string refusal = "stale";
     // Held tone over C and G7 (a non-contiguous scope, in any order): C holds C5; F, outside the scope, still moves
     // the line (to C5); G7 holds B4, nearest C5.
-    CHECK(store.generateLead(1, LeadPattern::HeldTone, {3, 1}, 0, &refusal));
+    CHECK(store.generateLead(1, LeadPattern::HeldTone, {3, 1}, GenerateOptions{0}, &refusal));
     CHECK(refusal.empty());
     CHECK(notesOf(store) == std::vector<TrackNote>{TrackNote{4, 72, 1, 0, kBar, 100}, TrackNote{2, 62, 2, 200, 480, 100},
                                                    TrackNote{5, 71, 3, 0, kBar, 100}});
@@ -2914,7 +2914,7 @@ TEST_CASE("generateLead: replaces the notes the scope's chords own, one undo ste
         CAPTURE(leadPatternName(pattern));
         DocumentStore fresh = threeChordsAndLead();
         const std::vector<GeneratedNote> expected = generateLead(fresh.doc(), pattern, {});
-        checkOneStep(fresh, [&](DocumentStore& s) { REQUIRE(s.generateLead(1, pattern, {}, 0)); });
+        checkOneStep(fresh, [&](DocumentStore& s) { REQUIRE(s.generateLead(1, pattern, {}, GenerateOptions{0})); });
         REQUIRE(notesOf(fresh).size() == expected.size());
         for (std::size_t i = 0; i < expected.size(); ++i) {
             const TrackNote& n = notesOf(fresh)[i];
@@ -2932,7 +2932,7 @@ TEST_CASE("generateLead: owned notes go, inactive ones included; notes of other 
     REQUIRE(store.setLength(1, 2.0));  // C ends at 1920: note 1 (offset 3000) is inactive, kept
     REQUIRE_FALSE(noteActive(store.doc(), notesOf(store).back()));
     const Track bass = trackAt(store, 1);
-    REQUIRE(store.generateLead(1, LeadPattern::HeldTone, {1}, 0));
+    REQUIRE(store.generateLead(1, LeadPattern::HeldTone, {1}, GenerateOptions{0}));
     // C's inactive note went; F's note, lasting into G7, stays.
     const std::vector<TrackNote>& notes = notesOf(store);
     REQUIRE(notes.size() == 2);
@@ -2943,14 +2943,14 @@ TEST_CASE("generateLead: owned notes go, inactive ones included; notes of other 
 
 TEST_CASE("generateLead: Motif's variation; non-zero variation refused for the other patterns, negatives for all") {
     DocumentStore store = threeChordsAndLead();
-    REQUIRE(store.generateLead(1, LeadPattern::Motif, {}, 9));
-    const std::vector<GeneratedNote> nine = generateLead(store.doc(), LeadPattern::Motif, {}, 9);
+    REQUIRE(store.generateLead(1, LeadPattern::Motif, {}, GenerateOptions{9}));
+    const std::vector<GeneratedNote> nine = generateLead(store.doc(), LeadPattern::Motif, {}, GenerateOptions{9});
     REQUIRE(notesOf(store).size() == nine.size());
     CHECK(notesOf(store).front().pitch == nine.front().pitch);
     // 73 is 9 again (modulo 64): the same notes, fresh ids, a new step.
     const std::vector<TrackNote> before = notesOf(store);
     const std::uint64_t revision = store.revision();
-    REQUIRE(store.generateLead(1, LeadPattern::Motif, {}, 73));
+    REQUIRE(store.generateLead(1, LeadPattern::Motif, {}, GenerateOptions{73}));
     CHECK(store.revision() == revision + 1);
     REQUIRE(notesOf(store).size() == before.size());
     for (std::size_t i = 0; i < before.size(); ++i) {
@@ -2958,28 +2958,28 @@ TEST_CASE("generateLead: Motif's variation; non-zero variation refused for the o
         CHECK(notesOf(store)[i].pitch == before[i].pitch);
         CHECK(notesOf(store)[i].offsetTick == before[i].offsetTick);
     }
-    CHECK(store.generateLead(1, LeadPattern::Motif, {}, INT_MAX));
+    CHECK(store.generateLead(1, LeadPattern::Motif, {}, GenerateOptions{INT_MAX}));
     const DocumentStore reference = store;
     std::string refusal;
     for (int p = 0; p < kLeadPatternCount; ++p) {
         const auto pattern = static_cast<LeadPattern>(p);
         CAPTURE(leadPatternName(pattern));
-        CHECK_FALSE(store.generateLead(1, pattern, {}, -1, &refusal));
+        CHECK_FALSE(store.generateLead(1, pattern, {}, GenerateOptions{-1}, &refusal));
         CHECK(refusal == "variation must not be negative");
         checkRefused(store, reference);
-        CHECK_FALSE(store.generateLead(1, pattern, {}, INT_MIN, &refusal));
+        CHECK_FALSE(store.generateLead(1, pattern, {}, GenerateOptions{INT_MIN}, &refusal));
         CHECK(refusal == "variation must not be negative");
         checkRefused(store, reference);
         if (pattern != LeadPattern::Motif) {
             for (int variation : {1, 64, INT_MAX}) {
-                CHECK_FALSE(store.generateLead(1, pattern, {}, variation, &refusal));
+                CHECK_FALSE(store.generateLead(1, pattern, {}, GenerateOptions{variation}, &refusal));
                 CHECK(refusal == "variation is only supported for motif");
                 checkRefused(store, reference);
             }
         }
     }
     // The arguments are checked first: a bad variation is reported even for an unknown track.
-    CHECK_FALSE(store.generateLead(9, LeadPattern::HeldTone, {}, 1, &refusal));
+    CHECK_FALSE(store.generateLead(9, LeadPattern::HeldTone, {}, GenerateOptions{1}, &refusal));
     CHECK(refusal == "variation is only supported for motif");
     checkRefused(store, reference);
 }
@@ -2988,16 +2988,16 @@ TEST_CASE("generateLead: refused for an unknown track, no chords, an unknown sco
     DocumentStore store = threeChordsAndLead();
     const DocumentStore reference = store;
     std::string refusal;
-    CHECK_FALSE(store.generateLead(9, LeadPattern::Motif, {}, 0, &refusal));
+    CHECK_FALSE(store.generateLead(9, LeadPattern::Motif, {}, GenerateOptions{0}, &refusal));
     CHECK(refusal == "No track with id 9");
     checkRefused(store, reference);
-    CHECK_FALSE(store.generateLead(1, LeadPattern::Motif, {1, 42, 43}, 0, &refusal));
+    CHECK_FALSE(store.generateLead(1, LeadPattern::Motif, {1, 42, 43}, GenerateOptions{0}, &refusal));
     CHECK(refusal == "No chord with id 42");
     checkRefused(store, reference);
     DocumentStore empty;
     REQUIRE(empty.addTrack(TrackRole::Lead) == 1);
     const DocumentStore emptyReference = empty;
-    CHECK_FALSE(empty.generateLead(1, LeadPattern::Stepwise, {}, 0, &refusal));
+    CHECK_FALSE(empty.generateLead(1, LeadPattern::Stepwise, {}, GenerateOptions{0}, &refusal));
     CHECK(refusal == "Add chords first");
     checkRefused(empty, emptyReference);
     // Four Motif notes need four ids below INT_MAX, one Held tone note one.
@@ -3007,10 +3007,10 @@ TEST_CASE("generateLead: refused for an unknown track, no chords, an unknown sco
     doc.tracks.push_back(Track{1, "Lead", TrackRole::Lead});
     late.replace(doc, 2, 0, 0, INT_MAX - 2);
     const DocumentStore lateReference = late;
-    CHECK_FALSE(late.generateLead(1, LeadPattern::Motif, {}, 0, &refusal));
+    CHECK_FALSE(late.generateLead(1, LeadPattern::Motif, {}, GenerateOptions{0}, &refusal));
     CHECK(refusal == "No note ids are left");
     checkRefused(late, lateReference);
-    CHECK(late.generateLead(1, LeadPattern::HeldTone, {}, 0, &refusal));
+    CHECK(late.generateLead(1, LeadPattern::HeldTone, {}, GenerateOptions{0}, &refusal));
     CHECK(refusal.empty());
     CHECK(noteIdsOf(late) == std::vector<int>{INT_MAX - 2});
 }
@@ -3025,7 +3025,7 @@ TEST_CASE("generateLead: the capacity pin is refused whole; a smaller scope of t
     REQUIRE(store.addTrack(TrackRole::Lead) == 1);
     const DocumentStore reference = store;
     std::string refusal;
-    CHECK_FALSE(store.generateLead(1, LeadPattern::FollowFeel, {}, 0, &refusal));
+    CHECK_FALSE(store.generateLead(1, LeadPattern::FollowFeel, {}, GenerateOptions{0}, &refusal));
     CHECK(refusal == "At most " + std::to_string(kMaxNotesPerTrack) + " notes per track");
     checkRefused(store, reference);
     // Capacity is the replacement's own: 21 chords are 1,008 notes.
@@ -3033,7 +3033,7 @@ TEST_CASE("generateLead: the capacity pin is refused whole; a smaller scope of t
     for (int id = 1; id <= 21; ++id) {
         scope.push_back(id);
     }
-    CHECK(store.generateLead(1, LeadPattern::FollowFeel, scope, 0, &refusal));
+    CHECK(store.generateLead(1, LeadPattern::FollowFeel, scope, GenerateOptions{0}, &refusal));
     CHECK(notesOf(store).size() == 21u * 48u);
 }
 
@@ -3048,11 +3048,11 @@ TEST_CASE("generateLead: nothing owned and nothing generated is a no-op; silence
     store.setFeel(up);  // [0, 480) plays C then E: Follow feel finds no G, the top note's class
     const DocumentStore reference = store;
     std::string refusal = "stale";
-    CHECK_FALSE(store.generateLead(1, LeadPattern::FollowFeel, {}, 0, &refusal));
+    CHECK_FALSE(store.generateLead(1, LeadPattern::FollowFeel, {}, GenerateOptions{0}, &refusal));
     CHECK(refusal.empty());
     checkRefused(store, reference);
     REQUIRE(store.insertNotes(1, {ns(72, 0, 240)}).size() == 1);
-    CHECK(store.generateLead(1, LeadPattern::FollowFeel, {1}, 0, &refusal));
+    CHECK(store.generateLead(1, LeadPattern::FollowFeel, {1}, GenerateOptions{0}, &refusal));
     CHECK(refusal.empty());
     CHECK(notesOf(store).empty());
 }
@@ -3067,7 +3067,7 @@ TEST_CASE("generateLead: every Follow feel note is audible in compilePlayback, n
     REQUIRE(store.addTrack(TrackRole::Lead) == 1);
     const std::size_t chordEvents = compilePlayback(store.doc()).events.size();
     REQUIRE(chordEvents == compile(store.doc()).events.size());
-    REQUIRE(store.generateLead(1, LeadPattern::FollowFeel, {}, 0));
+    REQUIRE(store.generateLead(1, LeadPattern::FollowFeel, {}, GenerateOptions{0}));
     REQUIRE(notesOf(store).size() == 4);
     const Compiled played = compilePlayback(store.doc());
     CHECK(played.events.size() == chordEvents + 2 * notesOf(store).size());
@@ -3088,10 +3088,39 @@ TEST_CASE("generateLead: a role never limits the track it writes to") {
     DocumentStore store = threeChords();
     REQUIRE(store.addTrack(TrackRole::Bass) == 1);
     REQUIRE(store.addTrack(TrackRole::Other) == 2);
-    CHECK(store.generateLead(1, LeadPattern::Arpeggio, {1}, 0));
-    CHECK(store.generateLead(2, LeadPattern::GuideTones, {3}, 0));
+    CHECK(store.generateLead(1, LeadPattern::Arpeggio, {1}, GenerateOptions{0}));
+    CHECK(store.generateLead(2, LeadPattern::GuideTones, {3}, GenerateOptions{0}));
     CHECK(notesOf(store, 0).size() == 8);
     CHECK(notesOf(store, 1).size() == 2);
+}
+
+TEST_CASE("generate: sevenths is never refused and changes nothing yet") {
+    // Generators design G12: `sevenths` rides along with every pattern; no pattern reads it yet (Task 2), so a store
+    // generated with it on holds exactly the notes a store generated with it off holds, in one undo step each.
+    for (int p = 0; p < kBassPatternCount; ++p) {
+        const auto pattern = static_cast<BassPattern>(p);
+        CAPTURE(bassPatternName(pattern));
+        DocumentStore off = threeChordsAndBass();
+        DocumentStore on = threeChordsAndBass();
+        std::string refusal = "stale";
+        checkOneStep(off, [&](DocumentStore& s) { REQUIRE(s.generateBass(1, pattern, {}, GenerateOptions{0, false})); });
+        checkOneStep(on, [&](DocumentStore& s) { REQUIRE(s.generateBass(1, pattern, {}, GenerateOptions{0, true}, &refusal)); });
+        CHECK(refusal.empty());
+        CHECK(notesOf(on) == notesOf(off));
+        CHECK(on.nextNoteId() == off.nextNoteId());
+    }
+    for (int p = 0; p < kLeadPatternCount; ++p) {
+        const auto pattern = static_cast<LeadPattern>(p);
+        CAPTURE(leadPatternName(pattern));
+        DocumentStore off = threeChordsAndLead();
+        DocumentStore on = threeChordsAndLead();
+        std::string refusal = "stale";
+        checkOneStep(off, [&](DocumentStore& s) { REQUIRE(s.generateLead(1, pattern, {}, GenerateOptions{0, false})); });
+        checkOneStep(on, [&](DocumentStore& s) { REQUIRE(s.generateLead(1, pattern, {}, GenerateOptions{0, true}, &refusal)); });
+        CHECK(refusal.empty());
+        CHECK(notesOf(on) == notesOf(off));
+        CHECK(on.nextNoteId() == off.nextNoteId());
+    }
 }
 
 TEST_CASE("replaceChord: the chord's notes, the sections and both selections stay") {

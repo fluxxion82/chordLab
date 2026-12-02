@@ -136,6 +136,14 @@ constexpr bool operator!=(const GeneratedNote& a, const GeneratedNote& b) noexce
     return !(a == b);
 }
 
+/// What a generate command says besides its pattern and scope (generators design G12).
+struct GenerateOptions {
+    /// The take of a take pattern, reduced modulo its take count by the generator; read by no other pattern.
+    int variation = 0;
+    /// Add sevenths (G2): a chord without a seventh or sixth of its own gains its colour note in the patterns G9 lists.
+    bool sevenths = false;
+};
+
 /// A chord's colour note (generators design G1): the pitch class the seventh-playing patterns add, absolute (C = 0),
 /// and whether the chord's own type holds it.
 struct ColourTone {
@@ -188,10 +196,11 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey);
 ///   chord is the document's next chord, in the scope or not; after the last chord, the first chord when the
 ///   document's Loop (`progressionLoop`) is on, else none (the walk continues to the end). A one-hit chord plays `B`;
 ///   repeated pitches stay separate notes.
-/// The result is baked: a later chord, feel or Loop change does not regenerate it. The document must satisfy the
-/// store's invariants (as for `compile`).
+/// `options` is read by no bass pattern yet: `variation` and `sevenths` are accepted and ignored (generators design
+/// G12). The result is baked: a later chord, feel or Loop change does not regenerate it. The document must satisfy
+/// the store's invariants (as for `compile`).
 std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern,
-                                        const std::vector<int>& scopeEventIds);
+                                        const std::vector<int>& scopeEventIds, GenerateOptions options = {});
 
 // --- the lead generator (tracks design D22) ------------------------------------------------------------------------
 
@@ -209,6 +218,9 @@ constexpr int kLeadPatternCount = 6;
 
 /// How many takes Motif has (D22): a variation is reduced modulo this, 8 rhythms times 8 contours.
 constexpr int kMotifVariationCount = 64;
+
+/// Whether `pattern` has takes (reads `GenerateOptions::variation`).
+constexpr bool hasTakes(LeadPattern pattern) noexcept { return pattern == LeadPattern::Motif; }
 
 /// The wire and menu name of a lead pattern: "heldTone", "guideTones", "arpeggio", "stepwise", "motif" or
 /// "followFeel". The one table of lead pattern names: the `generateLead` command and its messages use it.
@@ -339,10 +351,10 @@ int motifReflectIndex(int n, int base, int offset) noexcept;
 ///   `kMinBassHitTicks`, at the raw start, end and velocity, at the voicing's top note + `kFollowFeelOctave`
 ///   (replacing D22's nearest-previous placement; at most 124 with the dictionary's voicings); one note per hit, strum
 ///   and humanise ignored; no qualifying hit means silence.
-/// `variation` is read by Motif only and must be non-negative (the store refuses anything else; a negative value is
-/// reduced mathematically here). The result is baked: a later harmony, key, meter, feel, Loop or role change does not
+/// `options.variation` is read by Motif only and must be non-negative (the store refuses anything else; a negative
+/// value is reduced mathematically here); `options.sevenths` is read by no pattern yet. The result is baked: a later harmony, key, meter, feel, Loop or role change does not
 /// regenerate it. The document must satisfy the store's invariants (as for `compile`).
 std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern,
-                                        const std::vector<int>& scopeEventIds, int variation = 0);
+                                        const std::vector<int>& scopeEventIds, GenerateOptions options = {});
 
 }  // namespace chordlab

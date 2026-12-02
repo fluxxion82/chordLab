@@ -706,7 +706,7 @@ public:
     /// Writes the bass line `pattern` gives the chords of `scopeEventIds` (every chord when empty; a repeat counts
     /// once) into track `trackId`, as ONE candidate document and ONE undoable step (tracks design D16): the notes the
     /// scope's chords own in that track (`anchorEventId` one of them, inactive notes included, D3) are removed, and
-    /// `generateBass(doc, pattern, scopeEventIds)`'s notes (generate.h) are inserted, anchored to their chords, with
+    /// `generateBass(doc, pattern, scopeEventIds, options)`'s notes (generate.h) are inserted, anchored to their chords, with
     /// fresh increasing ids in the generator's order; the track's notes are then re-sorted by (derived start, pitch,
     /// id). Notes anchored to chords outside the scope stay, also when they sound over a scope chord, and so does
     /// every other track. Works on a track of any role (a role never limits what may be written, D2). The candidate
@@ -720,22 +720,26 @@ public:
     /// `insertNotes`). A no-op (false, no reason) when the candidate equals the current document: nothing owned to
     /// remove and nothing generated (Follow feel finding no bass-class hit over an empty stretch). Regenerating the
     /// same pattern is a new step all the same (the notes get fresh ids). The generated notes are not selected: the
-    /// note selection only drops the ids that went, as after any commit.
+    /// note selection only drops the ids that went, as after any commit. `options` (generate.h) is read by no bass
+    /// pattern yet: `sevenths` is accepted with every pattern and ignored where the pattern does not read it (generators
+    /// design G9), never refused, and a bass pattern does not look at `variation` either.
     bool generateBass(int trackId, BassPattern pattern, const std::vector<int>& scopeEventIds,
-                      std::string* refusal = nullptr);
+                      GenerateOptions options = {}, std::string* refusal = nullptr);
 
     /// Writes the lead line `pattern` gives the chords of `scopeEventIds` into track `trackId` (tracks design D22),
     /// exactly as `generateBass` writes a bass line: the same single transaction (ownership removal of active and
     /// inactive notes anchored to the scope's chords, insertion of `generateLead(doc, pattern, scopeEventIds,
-    /// variation)`'s notes with fresh increasing ids in the generator's order, re-sorting, whole validation), the same
+    /// options)`'s notes with fresh increasing ids in the generator's order, re-sorting, whole validation), the same
     /// refusals in the same order with the same words, the same no-op rule, one undo step, any role, and the generated
     /// notes are not selected. The line is computed over the whole progression and filtered by ownership, so chords
     /// outside the scope still steer it (generate.h); the capacity limits apply to the replacement actually written.
-    /// `variation` is Motif's take (reduced modulo `kMotifVariationCount` by the generator); it is checked before
-    /// anything else: a negative value is refused ("variation must not be negative"), and so is a non-zero one for any
-    /// other pattern ("variation is only supported for motif"), each with no history, no id consumed, no revision.
-    bool generateLead(int trackId, LeadPattern pattern, const std::vector<int>& scopeEventIds, int variation,
-                      std::string* refusal = nullptr);
+    /// `options.variation` is a take pattern's take (Motif's, reduced modulo `kMotifVariationCount` by the generator);
+    /// it is checked before anything else, on the value as given: a negative value is refused ("variation must not be
+    /// negative"), and so is a non-zero one for a pattern without takes (`!hasTakes`: "variation is only supported for
+    /// motif"), each with no history, no id consumed, no revision. `options.sevenths` is accepted with every pattern and
+    /// ignored where the pattern does not read it (generators design G9); it is never refused.
+    bool generateLead(int trackId, LeadPattern pattern, const std::vector<int>& scopeEventIds,
+                      GenerateOptions options = {}, std::string* refusal = nullptr);
 
     /// Live state (tracks design D4, D8): mutes or soloes track `id`. Never recorded in the history and leaves the
     /// revision alone; undo and redo keep each track's current flags by track id (a restored track that the

@@ -102,10 +102,10 @@ Feel arp(ArpPattern pattern, ArpRate rate = ArpRate::Subdivision, ArpRange range
 }
 
 /// `generateLead` as pins, each start made absolute through its anchor's boundary.
-Pins rawPins(const Document& doc, LeadPattern pattern, const std::vector<int>& scope, int variation) {
+Pins rawPins(const Document& doc, LeadPattern pattern, const std::vector<int>& scope, GenerateOptions options) {
     const ChordTimeline timeline = chordTimeline(doc);
     Pins pins;
-    for (const GeneratedNote& n : generateLead(doc, pattern, scope, variation)) {
+    for (const GeneratedNote& n : generateLead(doc, pattern, scope, options)) {
         const int index = timeline.indexOf(n.anchorEventId);
         REQUIRE(index >= 0);
         pins.push_back(Pin{timeline.boundaries[static_cast<std::size_t>(index)] + n.offsetTick, n.lengthTicks, n.pitch,
@@ -116,25 +116,27 @@ Pins rawPins(const Document& doc, LeadPattern pattern, const std::vector<int>& s
 
 /// `generateLead` as pins, checking on the way two of D22's invariants for every fixture: turning Loop on changes
 /// nothing, and neither do notes already in a track (the generator never reads them). Every pitch lies in 60..84.
-Pins lead(const Document& doc, LeadPattern pattern, const std::vector<int>& scope = {}, int variation = 0) {
-    const Pins pins = rawPins(doc, pattern, scope, variation);
+Pins lead(const Document& doc, LeadPattern pattern, const std::vector<int>& scope = {}, int variation = 0,
+          bool sevenths = false) {
+    const GenerateOptions options{variation, sevenths};
+    const Pins pins = rawPins(doc, pattern, scope, options);
     Document looped = doc;
     looped.progressionLoop = !doc.progressionLoop;
-    CHECK_MESSAGE(rawPins(looped, pattern, scope, variation) == pins, "Loop changed the line");
+    CHECK_MESSAGE(rawPins(looped, pattern, scope, options) == pins, "Loop changed the line");
     if (!doc.events.empty()) {
         Document withNotes = doc;
         Track track{1, "Lead", TrackRole::Lead};
         track.notes.push_back(TrackNote{1, 61, doc.events.front().id, 0, 480, 100});
         track.notes.push_back(TrackNote{2, 83, doc.events.back().id, 30, 960, 64});
         withNotes.tracks.push_back(track);
-        CHECK_MESSAGE(rawPins(withNotes, pattern, scope, variation) == pins, "track notes changed the line");
+        CHECK_MESSAGE(rawPins(withNotes, pattern, scope, options) == pins, "track notes changed the line");
     }
     // The register holds for every pattern but Follow feel, whose notes are each the chord's voicing top + 12 (unless
     // the feel is over budget and it falls back to Held tone, inside the register).
     const bool octaveUp = pattern == LeadPattern::FollowFeel && !(feelPerforms(doc.feel) && compile(doc).feelLimited);
     const ChordTimeline timeline = chordTimeline(doc);
     const std::vector<std::vector<int>> voiced = voicings(doc);
-    for (const GeneratedNote& n : generateLead(doc, pattern, scope, variation)) {
+    for (const GeneratedNote& n : generateLead(doc, pattern, scope, options)) {
         if (octaveUp) {
             CHECK(n.pitch == voiced[static_cast<std::size_t>(timeline.indexOf(n.anchorEventId))].back() + 12);
         } else {
@@ -391,7 +393,7 @@ TEST_CASE("C -> G: Motif, variation 9 (rhythm 1, contour 1); 73 equals 9") {
 TEST_CASE("variation is read by Motif only") {
     for (LeadPattern pattern : kAllLead) {
         if (pattern != LeadPattern::Motif) {
-            CHECK(rawPins(cThenG(), pattern, {}, 9) == rawPins(cThenG(), pattern, {}, 0));
+            CHECK(rawPins(cThenG(), pattern, {}, GenerateOptions{9}) == rawPins(cThenG(), pattern, {}, GenerateOptions{}));
         }
     }
 }

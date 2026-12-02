@@ -92,10 +92,11 @@ Feel arp(ArpPattern pattern, ArpRate rate = ArpRate::Subdivision, ArpRange range
 }
 
 /// `generateBass` as pins, each start made absolute through its anchor's boundary.
-Pins generated(const Document& doc, BassPattern pattern, const std::vector<int>& scope = {}) {
+Pins generated(const Document& doc, BassPattern pattern, const std::vector<int>& scope = {},
+               GenerateOptions options = {}) {
     const ChordTimeline timeline = chordTimeline(doc);
     Pins pins;
-    for (const GeneratedNote& n : generateBass(doc, pattern, scope)) {
+    for (const GeneratedNote& n : generateBass(doc, pattern, scope, options)) {
         const int index = timeline.indexOf(n.anchorEventId);
         REQUIRE(index >= 0);
         pins.push_back(Pin{timeline.boundaries[static_cast<std::size_t>(index)] + n.offsetTick, n.lengthTicks, n.pitch,

@@ -5163,7 +5163,7 @@ TEST_CASE("generateLead: Motif's variation, reduced modulo 64") {
     CHECK(changes(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "motif"}, {"variation", 9}}));
     const auto nine = pitchesAndOffsets(store);
     std::vector<std::pair<int, int>> expected;
-    for (const GeneratedNote& g : generateLead(store.doc(), LeadPattern::Motif, {}, 9)) {
+    for (const GeneratedNote& g : generateLead(store.doc(), LeadPattern::Motif, {}, GenerateOptions{9})) {
         expected.emplace_back(g.offsetTick, g.pitch);
     }
     CHECK(nine == expected);
@@ -5295,6 +5295,37 @@ TEST_CASE("generateLead: every field's type and range error names the field") {
     // A field error comes before the store's checks: a bad variation on an unknown track is the field's error.
     checkError(store, {{"cmd", "generateLead"}, {"trackId", 9}, {"pattern", "heldTone"}, {"variation", -1}},
                variationRange);
+}
+
+TEST_CASE("generateBass and generateLead: \"sevenths\" is a boolean, accepted with every pattern, changes nothing yet") {
+    // Generators design G9, G12: only true and false; any other JSON type is the field's error and leaves the store alone.
+    const std::string sevenths = "\"sevenths\" must be true or false";
+    for (const char* cmd : {"generateBass", "generateLead"}) {
+        const char* pattern = std::string(cmd) == "generateBass" ? "roots" : "heldTone";
+        CAPTURE(cmd);
+        DocumentStore store = chordsAndNotes();
+        for (const json& v : {json(1), json(0), json(1.5), json(nullptr), json("true"), json::array(), json::object()}) {
+            CAPTURE(v.dump());
+            checkError(store, {{"cmd", cmd}, {"trackId", 1}, {"pattern", pattern}, {"sevenths", v}}, sevenths);
+        }
+        // A field error comes before the store's checks: a bad sevenths on an unknown track is the field's error.
+        checkError(store, {{"cmd", cmd}, {"trackId", 9}, {"pattern", pattern}, {"sevenths", 1}}, sevenths);
+        // true and false are accepted and write the notes the command without the field writes.
+        DocumentStore plain = chordsAndNotes();
+        REQUIRE(changes(plain, {{"cmd", cmd}, {"trackId", 1}, {"pattern", pattern}}));
+        for (bool value : {true, false}) {
+            CAPTURE(value);
+            DocumentStore with = chordsAndNotes();
+            CHECK(changes(with, {{"cmd", cmd}, {"trackId", 1}, {"pattern", pattern}, {"sevenths", value}}));
+            CHECK(notesOfTrack(with) == notesOfTrack(plain));
+        }
+    }
+    // Both fields together on a lead command, and with a pattern that does not read either.
+    DocumentStore plain = chordsAndNotes();
+    REQUIRE(changes(plain, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "motif"}, {"variation", 9}}));
+    DocumentStore with = chordsAndNotes();
+    CHECK(changes(with, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "motif"}, {"variation", 9}, {"sevenths", true}}));
+    CHECK(notesOfTrack(with) == notesOfTrack(plain));
 }
 
 TEST_CASE("updateNotes: absolute values, a moved start re-anchors, an absent field keeps the note's, no-ops accepted") {

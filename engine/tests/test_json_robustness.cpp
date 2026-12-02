@@ -530,6 +530,8 @@ std::vector<std::string> trackCommandCorpus(std::uint64_t revision) {
         {{"cmd", "generateLead"}, {"trackId", 3}, {"pattern", "followFeel"}, {"scope", json::array()}, {"variation", 0}},
         {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "heldTone"}, {"variation", 0}, {"baseRevision", 1}},
         {{"cmd", "generateLead"}, {"trackId", 2}, {"pattern", "guideTones"}, {"scope", json::array({4})}},
+        {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "roots"}, {"sevenths", true}},
+        {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "heldTone"}, {"sevenths", true}, {"variation", 0}},
         {{"cmd", "selectNotes"}, {"trackId", 1}, {"ids", json::array({3, 1, 77})}},
         {{"cmd", "selectNotes"}, {"trackId", nullptr}, {"ids", json::array()}},
         {{"cmd", "setFitTarget"}, {"trackId", 1}},
