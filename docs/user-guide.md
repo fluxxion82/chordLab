@@ -756,15 +756,17 @@ ChordLab can hold".
 ### Generate a line
 
 **Generate** in the toolbar writes a line on the open track. What it offers follows the track's role: a **Bass**
-track gets the six bass patterns, a **Lead** track the six lead patterns, and an **Other** track both, each in
-its own submenu ("Lead line", "Bass line"). The menu's header says what it replaces ("Replace notes in all 4
-chords", "Replace notes in the 2 selected chords", "Replace notes in the selected chord"), then the patterns. It works on the selected chords, or on every chord when none or all
+track gets the nine bass patterns, a **Lead** track the eleven lead patterns, and an **Other** track both, each in
+its own submenu ("Lead line", "Bass line"). At the top of the menu is the **Add sevenths** switch (see below). The
+menu's header says what it replaces ("Replace notes in all 4
+chords", "Replace notes in the 2 selected chords", "Replace notes in the selected chord"), then the patterns; the
+three that come in takes (Riff, Motif, Pentatonic riff) and the lead Arpeggio open a submenu of their own. It works on the selected chords, or on every chord when none or all
 are selected; with some chords selected, a second group below does the same for every chord. Choosing a pattern
 replaces the track's notes that start in those chords (dashed ones too) with the new line and leaves every other
 note alone. The roll then scrolls to the new notes if they are out of view. There is no confirmation: ⌘Z takes the whole line back in one step. On an empty progression the menu
 is greyed ("Add chords first").
 
-**Bass patterns.** Common to all six: the bass note is the lowest note of the chord as voiced (so its inversion, and Auto
+**Bass patterns.** Common to all nine: the bass note is the lowest note of the chord as voiced (so its inversion, and Auto
 voice-lead, count), placed between E1 and D♯2. Notes are placed on the meter's pulse (a quarter in 4/4, a dotted
 quarter in 6/8, an eighth in 7/8) or subdivision (an eighth in 4/4 and 6/8, a sixteenth in 7/8), counted from the
 bar lines of the whole progression: a chord that starts off that grid gets its first note at its own start. A
@@ -777,29 +779,64 @@ afresh.
 | **Roots** | One note per chord, the bass note, lasting the whole chord, at velocity 100. |
 | **Root pulse** | The bass note on every pulse. |
 | **Root–fifth** | On the pulses, the bass note and the chord's fifth above it in turn, starting with the bass. A diminished chord takes its diminished fifth, an augmented one its augmented fifth. Under an inversion it alternates the actual bass and the fifth above it (C/E: E and G); when the fifth is itself in the bass (C/G), or the chord has no fifth, every note is the bass. |
+| **Root–fifth–seventh** | On the pulses, four notes in turn: the bass note, the chord's fifth above it, the chord's seventh, and the octave above the bass note (C in C major: C, G, B, C). A sixth chord plays its sixth where other chords play a seventh. The seventh is always played, with **Add sevenths** on or off. The fifth is found as in Root–fifth: when it is itself in the bass (C/G), or the chord has none, the bass note takes its place. The four notes start afresh on each chord and on every bar line. In 6/8 a chord one bar long has only two pulses, so it plays just the bass note and the fifth. |
 | **Octaves** | On the subdivisions, the bass note and the octave above in turn. |
+| **Arpeggio** | On the subdivisions, the chord's notes in turn, upward from the bass note: the bass note, the third (the 4 of a sus4, the 2 of a sus2), the fifth, and the chord's seventh, or its sixth for a sixth chord, when it has one; otherwise the fourth note is the octave above the bass note (C: C E G C; Cmaj7: C E G B; C6: C E G A; a power chord: bass note, fifth, octave). With **Add sevenths** a triad plays its seventh instead of the octave (C in C major: C E G B). Under an inversion the root is one of the upper notes (C/E: E G C E). The notes start afresh on each chord and on every bar line. |
+| **Walking** | One note per pulse, each lasting until the next. It starts on the bass note and climbs through the chord's notes (extensions included) between E1 and E3, turning round at either end. With **Add sevenths** a chord with no seventh or sixth of its own walks through its seventh as well. When the chord has at least two pulses, the last one is a half step below the next chord's bass note (above it, F1, when that is the lowest E). After the last chord it leads into the first one if **Loop** is on when you generate, and simply walks on if it is off; the menu's last line says which. A chord one pulse long gets its bass note. In a chord that leads into another, the last pulse is the approach note, so in root position the added seventh, which comes fourth, shows only when the chord is more than four pulses long. |
+| **Riff** | A figure of four notes restated in every bar, in a rhythm of three or more notes per bar. It is one of 64 takes (see Takes below). The figure moves through the bass note, the fifth above it and the octave above it, and, when the chord has a seventh or sixth of its own or **Add sevenths** is on, that seventh or sixth as well. Every bar, and every chord, starts on the bass note. Each note lasts nine tenths of the gap to the next, however long the gap. |
 | **Follow feel** | The bass note wherever the progression's [feel](#feel) plays a note with the bass note's name, with that hit's timing, length and velocity (strum and humanise left out). With Block chords that is one note per chord at the chord's velocity; under an arpeggio, only the steps that reach that note. A chord where the feel never plays it gets no notes (its old ones still go). When the feel is too dense and the chords fall back to block chords, Follow feel writes Roots. |
-| **Walking** | One note per pulse, each lasting until the next. It starts on the bass note and climbs through the chord's notes (extensions included) between E1 and E3, turning round at either end. When the chord has at least two pulses, the last one is a half step below the next chord's bass note (above it, F1, when that is the lowest E). After the last chord it leads into the first one if **Loop** is on when you generate, and simply walks on if it is off; the menu's last line says which. A chord one pulse long gets its bass note. |
 
 **Lead patterns.** They write between C4 and C6 (Follow feel may go higher), use the same pulse and subdivision
 grid and the same velocities (100 on a chord's start or a bar line, 90 on another pulse, 80 between), and the same
-notes every time for the same chords: nothing is random. The line starts near C5, and in Held tone, Guide tones,
-Arpeggio and Stepwise each chord carries on from the last note of the chord before, also when you generate for a
-selection only. Loop makes no difference to a lead line.
+notes every time for the same chords: nothing is random. The line starts near C5, and in Held tone, Colour tone,
+Guide tones, the four arpeggios and Stepwise each chord carries on from the last note of the chord before, also when
+you generate for a selection only. Loop makes no difference to a lead line.
 
 | Pattern | What it writes |
 |---|---|
-| **Motif** | A short figure repeated in every bar and fitted to each chord: a rhythm of three to five notes per bar and a shape through the chord's notes, starting each bar on the chord note nearest C5. There are 64 of them, called takes. **Motif, take N of 64** writes the take named; **Motif, next take** writes the one after and moves on to it, so you can step through takes until one fits (⌘Z brings the previous notes back, not the take number). A loaded project starts again at take 1. |
+| **Motif** | A short figure repeated in every bar and fitted to each chord: a rhythm of three to five notes per bar and a shape through the chord's notes, starting each bar on the chord note nearest C5. There are 64 of them, called takes (see Takes below). With **Add sevenths** a chord's seventh joins the notes the shape moves through. |
+| **Pentatonic riff** | Motif's rhythms, shapes and 64 takes, played through the key's five-note scale instead of the chord's notes: C D E G A in C major, A C D E G in A minor, always notes of the key itself. Only the scale notes that suit the chord are used: notes that clash with it (avoid notes, and notes outside its scale) are left out. Each bar starts on the chord note in the scale nearest C5. Over a chord none of whose notes is in the scale (D♭ in C major) it plays Motif's notes for that chord instead, so the line can leave the key there. **Add sevenths** makes no difference to it. |
 | **Held tone** | One note per chord, lasting the whole chord: the chord note nearest the note before. |
-| **Guide tones** | Two notes per chord, changing at the pulse nearest its middle: the chord's third and seventh (third and fifth on a triad; the 4 or 2 of a sus chord in place of the third), placed so the line moves by small steps. A chord too short to split gets one note. |
-| **Arpeggio** | On the subdivisions, up through the chord's notes from where the last chord ended, turning round at the top and bottom of the range; each chord starts upwards again. |
+| **Colour tone** | One note per chord, lasting the whole chord: the chord's seventh, or its sixth for a sixth chord, in the octave nearest the note before. A chord with neither gets its seventh from the key (C in C major: B), whether **Add sevenths** is on or off. |
+| **Guide tones** | Two notes per chord, changing at the pulse nearest its middle: the chord's third and seventh (third and fifth on a triad; the 4 or 2 of a sus chord in place of the third), placed so the line moves by small steps. With **Add sevenths**, a chord with no seventh or sixth of its own gets its seventh as the second note (C: E, then B). A chord too short to split gets one note. |
+| **Arpeggio → Up** | On the subdivisions, up through the chord's notes from where the last chord ended, turning round at the top and bottom of the range; each chord starts upwards again. |
+| **Arpeggio → Down** | The same, but each chord starts downwards. |
+| **Arpeggio → Up and down** | On the subdivisions, from the chord note nearest the note before, up through the chord's notes to the same note an octave higher, back down to the first note, and round again. When the octave above would pass the top of the range, it goes down an octave and back up instead. |
+| **Arpeggio → Broken** | On the subdivisions, a four-note figure over the chord's notes, starting from the chord note nearest the note before: first, third, second and last of the notes from there upward, which is 1-5-3-5 on a triad started on its root and 1-5-3-7 on a seventh chord. When the chord's notes do not all fit above the start note inside the range, the same figure runs downward from it. |
 | **Stepwise** | On the subdivisions, a scale run: chord notes on the pulses, moving in one direction until the range ends, and scale notes passing between them. A note that clashes with the chord is used only as a quick passing note between two that fit. |
 | **Follow feel** | The chord's top note, one octave higher, wherever the progression's [feel](#feel) plays that note, with that hit's timing, length and velocity. With Block chords that is one note per chord. A chord where the feel never plays its top note gets no notes. When the feel is too dense and the chords fall back to block chords, Follow feel writes Held tone. |
+
+**Takes.** Riff on a bass track, and Motif and Pentatonic riff on a lead track, come in 64 takes each: eight rhythms
+times eight shapes, so every take is a different figure. Each of the three has a submenu with two items. **Next take
+(4 of 64)** writes the take after the track's current one and moves on to it, so you can step through the takes until
+one fits; **Take 3 of 64** writes the current take again. After take 64 comes take 1. A track keeps one take for each
+of the three patterns, so Motif and Pentatonic riff on the same track count apart, and a loaded project starts every
+track at take 1 again. ⌘Z brings the previous notes back, not the take number. On an **Other** track a take pattern
+sits one level further down (Generate → Lead line → Motif → Next take).
+
+**Add sevenths.** The switch at the top of the Generate menu, off until you turn it on, lets patterns play a seventh
+over chords written as plain triads. Every chord has one colour note: its own seventh when its type has one, else its
+own sixth, so a sixth chord keeps its sixth and a seventh chord its own seventh. A chord with neither gets its
+seventh from the key: C gains B in C major and B♭ in F major; in C major Dm gains C and G gains F. A chord from
+outside the key takes the seventh its chord scale has in that key where one fits, and a flat seventh otherwise (in C
+major D gains C and B♭ gains A).
+
+With the switch on, a chord with no seventh or sixth of its own counts that note among its notes in these patterns:
+the bass Arpeggio, Walking and Riff, and the lead Arpeggio in all four directions, Guide tones and Motif. It leaves
+Roots, Root pulse, Root–fifth, Octaves, Held tone, Stepwise, Pentatonic riff and both Follow feel patterns alone.
+Root–fifth–seventh and Colour tone always play the colour note, whatever the switch says. The bass Arpeggio over C in
+C major writes C E G C with the switch off and C E G B with it on.
+
+The switch acts only when you generate: notes already written do not change, and turning it on or off rewrites
+nothing; choose the pattern again for that. It is one setting for the whole editor, the same on every track and in
+every open ChordLab, and it is remembered from one session to the next; it is not saved in the project. Because it
+gives Riff and Motif another note to use, a take with the switch on can differ from the same take with it off (many
+takes come out the same).
 
 Very short notes are left out: a pattern never writes a note under 1/32 of a beat. The result is ordinary notes:
 edit them like any other. Nothing regenerates when you later change the chords, the feel or Loop; choose the
 pattern again to rewrite the line. Generated notes are not selected. The track limits apply: a long progression
-can pass 1024 notes per track with Octaves, Arpeggio, Stepwise or Motif, and the menu's choice is then refused
+can pass 1024 notes per track with Octaves, either Arpeggio, Stepwise or Motif, and the menu's choice is then refused
 with the limit's message (a refused "next take" still moves on to that take, so the one after can be tried).
 
 ### Fit chords to notes

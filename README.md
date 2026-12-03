@@ -25,7 +25,7 @@ plug-ins send MIDI and make no sound of their own, so put an instrument after th
 - **Tracks and a piano roll.** Up to four bass, lead or other tracks over the chords. Each is edited in a piano roll
   whose rows are shaded by what each pitch is over the current chord: root, chord tone, tension or avoid note.
   Notes move with their chords.
-- **Generated lines.** Six bass patterns, from roots to a walking bass, and six lead patterns, including motifs
+- **Generated lines.** Nine bass patterns, from roots to a walking bass, and eleven lead patterns, including motifs
   with 64 takes, guide tones, arpeggios and stepwise runs. Each is one undo step.
 - **Chords that fit your notes.** Draw a melody or bass line and Fit lists the chords that would carry its notes
   over one chord, ranked and explained. Hold a row to hear it, click to put it in place; the notes stay.
