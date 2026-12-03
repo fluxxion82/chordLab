@@ -87,8 +87,8 @@ The **Heard** group above the palette names the chord you hold and, after a few 
    takes the palette's place.
 2. Click **Generate** in the roll's toolbar and choose **Walking**. A walking bass line fills every chord. Try
    **Root–fifth**, **Octaves** or **Arpeggio** too: each choice replaces the line, and ⌘Z brings the last one back.
-   Turn on **Add sevenths**, the first item of the menu, and **Arpeggio** and **Walking** play a seventh over plain
-   triads the next time you generate.
+   Turn on **Add sevenths**, the first item of the menu, and **Arpeggio** plays a seventh over plain triads the next
+   time you generate.
 3. Look at the shading behind the notes. In each chord's stretch, the root's row is gold and the other chord tones'
    rows are light blue, labelled "R", "3", "5". **View** in the toolbar turns on tensions and avoid notes as well.
 4. Edit by hand:
