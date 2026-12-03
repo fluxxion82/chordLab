@@ -86,7 +86,9 @@ The **Heard** group above the palette names the chord you hold and, after a few 
 1. In the tab row under the sequence bar, click **+** and choose **Bass**. A **Bass** tab opens, and a piano roll
    takes the palette's place.
 2. Click **Generate** in the roll's toolbar and choose **Walking**. A walking bass line fills every chord. Try
-   **Root–fifth** or **Octaves** too: each choice replaces the line, and ⌘Z brings the last one back.
+   **Root–fifth**, **Octaves** or **Arpeggio** too: each choice replaces the line, and ⌘Z brings the last one back.
+   Turn on **Add sevenths**, the first item of the menu, and **Arpeggio** plays a seventh over plain triads the next
+   time you generate.
 3. Look at the shading behind the notes. In each chord's stretch, the root's row is gold and the other chord tones'
    rows are light blue, labelled "R", "3", "5". **View** in the toolbar turns on tensions and avoid notes as well.
 4. Edit by hand:
@@ -101,9 +103,9 @@ The bass plays along with the chords straight away, on the same instrument for n
 ## 8. Add a lead
 
 1. Click **+** again and choose **Lead**.
-2. Choose **Generate → Motif, next take**: a short figure, repeated each bar and fitted to each chord. Choose
-   **Motif, next take** again to step through the 64 takes until one fits. **Guide tones** and **Stepwise** are
-   worth a listen too.
+2. Choose **Generate → Motif → Next take**: a short figure, repeated each bar and fitted to each chord. Choose
+   **Motif → Next take** again to step through the 64 takes until one fits. **Pentatonic riff** has takes in the
+   same way, and **Guide tones** and **Stepwise** are worth a listen too.
 3. Click the **Chords** tab and drag a chord block to a new place, or make it longer. The bass and lead notes that
    start in a chord move with it. ⌘Z puts it back.
 4. Every tab has **M** (mute) and **S** (solo). Solo the lead to hear it alone.

@@ -161,9 +161,13 @@ notes sounding at once").
 ### The bass and lead generators
 
 `generateBass` and `generateLead` (`engine/include/chordlab/generate.h`) are pure functions of the document: they read chords,
-voicings, meter, feel and loop, never a track, and return anchored notes for each chord in scope. Bass has six patterns (Roots, Root
-pulse, Root-fifth, Octaves, Follow feel, Walking). Lead has six (Held tone, Guide tones, Arpeggio, Stepwise, Motif with a
-`variation` choosing one of 64 takes, Follow feel). `DocumentStore` replaces the track's notes anchored to the scope chords with the
+voicings, meter, feel and loop, never a track, and return anchored notes for each chord in scope. Bass has nine patterns (Roots, Root
+pulse, Root-fifth, Root-fifth-seventh, Octaves, Arpeggio, Walking, Follow feel, Riff). Lead has eleven (Held tone, Colour tone,
+Guide tones, Arpeggio in four directions, Stepwise, Motif, Pentatonic riff, Follow feel). Both commands carry one options value
+(`GenerateOptions`): `variation` chooses one of the 64 takes of Riff, Motif or Pentatonic riff, and `sevenths` (off unless sent)
+lets the patterns that read it add a chord's colour note. `colourTone(chord, key)` is the one helper that names that note: the
+chord's own seventh, else its own sixth, else the seventh its chord scale has in the project key, else a flat seventh.
+`DocumentStore` replaces the track's notes anchored to the scope chords with the
 new ones in one validated candidate and one undo step. The output is ordinary notes and nothing regenerates afterwards. See
 [Generate a line](user-guide.md#generate-a-line).
 
