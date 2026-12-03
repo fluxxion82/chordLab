@@ -829,9 +829,10 @@ C major writes C E G C with the switch off and C E G B with it on.
 
 The switch acts only when you generate: notes already written do not change, and turning it on or off rewrites
 nothing; choose the pattern again for that. It is one setting for the whole editor, the same on every track and in
-every open ChordLab, and it is remembered from one session to the next; it is not saved in the project. Because it
-gives Riff and Motif another note to use, a take with the switch on can differ from the same take with it off (many
-takes come out the same).
+every ChordLab open in the same host, and it is remembered from one session to the next; it is not saved in the
+project. Each host keeps its own: every ChordLab in Live shares one switch, and the standalone app has another.
+Because it gives Riff and Motif another note to use, a take with the switch on can differ from the same take with
+it off (many takes come out the same).
 
 Very short notes are left out: a pattern never writes a note under 1/32 of a beat. The result is ordinary notes:
 edit them like any other. Nothing regenerates when you later change the chords, the feel or Loop; choose the
