@@ -41,7 +41,9 @@
 #
 # Sanitizers: UBSan, ASan and TSan each get their own build directory. On Apple clang 17 (Xcode 16) ASan
 # deadlocked before main() and TSan hung, which is why every sanitizer step has a hard timeout; since
-# Apple clang 21 (Xcode 27.1, 2026-10-24) all three run the full suite cleanly. `--all` includes them.
+# Apple clang 21 (Xcode 27.1, 2026-10-24) all three run the full suite cleanly. `--all` includes them. TSan has
+# its own, longer limit: its test run is the slowest step by far (about 500 s here and on the hosted runner in
+# 2026-12, when it shared the 600 s limit of the other two).
 
 set -u
 
@@ -50,7 +52,8 @@ SELF="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"   # for --help after t
 cd "$ROOT" || exit 2
 
 DEFAULT_TIMEOUT=300
-UBSAN_TIMEOUT=600
+UBSAN_TIMEOUT=600    # each step of the UBSan and ASan sections
+TSAN_TIMEOUT=1200    # each step of the TSan section: twice what its test run needed in 2026-12
 PLUGIN_TIMEOUT=600   # a cold xcodebuild of the plug-in exceeds the default
 
 want_ubsan=0 want_asan=0 want_tsan=0 want_swift=0 want_bridge=0 want_plugin=0 want_shell=0 want_au=0 want_views=0 want_release=0
@@ -162,17 +165,18 @@ engine_ubsan() {
     (cd engine/build-ubsan && step "$UBSAN_TIMEOUT" ctest -C Debug --output-on-failure) || return 1
 }
 
-# One sanitizer build: $1 = directory suffix, $2 = -fsanitize value, $3 = extra compile flags.
+# One sanitizer build: $1 = directory suffix, $2 = -fsanitize value, $3 = extra compile flags, $4 = the time limit
+# of each step in seconds.
 engine_sanitized() {
-    local dir="engine/build-$1"
-    step "$UBSAN_TIMEOUT" cmake -S engine -B "$dir" -DCMAKE_BUILD_TYPE=Debug \
+    local dir="engine/build-$1" limit="$4"
+    step "$limit" cmake -S engine -B "$dir" -DCMAKE_BUILD_TYPE=Debug \
         -DCMAKE_CXX_FLAGS="-fsanitize=$2 $3" \
         -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=$2" || return 1
-    step "$UBSAN_TIMEOUT" cmake --build "$dir" --config Debug -j8 || return 1
-    (cd "$dir" && step "$UBSAN_TIMEOUT" ctest -C Debug --output-on-failure) || return 1
+    step "$limit" cmake --build "$dir" --config Debug -j8 || return 1
+    (cd "$dir" && step "$limit" ctest -C Debug --output-on-failure) || return 1
 }
-engine_asan() { engine_sanitized asan address "-fno-omit-frame-pointer"; }
-engine_tsan() { engine_sanitized tsan thread ""; }
+engine_asan() { engine_sanitized asan address "-fno-omit-frame-pointer" "$UBSAN_TIMEOUT"; }
+engine_tsan() { engine_sanitized tsan thread "" "$TSAN_TIMEOUT"; }
 
 swift_tests() {
     (cd ChordLab && step "$DEFAULT_TIMEOUT" swift test) || return 1
