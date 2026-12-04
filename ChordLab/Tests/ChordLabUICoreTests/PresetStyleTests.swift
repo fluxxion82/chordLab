@@ -67,7 +67,7 @@ final class PresetStyleTests: XCTestCase {
   // MARK: - Sections
 
   private static let minorKey = "D♯ Phrygian"
-  private static let caption = "They still load, played in D♯ Phrygian, so they sound different."
+  private static let caption = "They still load, starting on D♯; some of their chords fall outside D♯ Phrygian."
 
   /// A minor key: the Major presets leave the first section for "Written for major keys" with the caption; Any stays.
   func testMinorKeyPutsMajorPresetsInASecondSection() {
@@ -75,7 +75,7 @@ final class PresetStyleTests: XCTestCase {
                    Self.preset("blues", genre: "Blues", tonality: "Any"),
                    Self.preset("lament", genre: "Classical", tonality: "Minor"),
                    Self.preset("rock", genre: "Rock", tonality: "Major", fits: false)]
-    let sections = PresetStyle.sections(presets, keyName: Self.minorKey)
+    let sections = PresetStyle.sections(presets, keyName: Self.minorKey, tonicName: "D♯")
     XCTAssertEqual(sections.map(\.title), ["For minor keys like D♯ Phrygian", "Written for major keys"])
     XCTAssertEqual(sections.map(\.caption), [nil, Self.caption])
     XCTAssertEqual(sections[0].groups.map(\.genre), ["Blues", "Classical"])
@@ -86,15 +86,15 @@ final class PresetStyleTests: XCTestCase {
   func testMajorKeyPutsMinorPresetsInASecondSection() {
     let presets = [Self.preset("axis", genre: "Pop"), Self.preset("blues", genre: "Blues", tonality: "Any"),
                    Self.preset("lament", genre: "Classical", tonality: "Minor", fits: false)]
-    let sections = PresetStyle.sections(presets, keyName: "C Major")
+    let sections = PresetStyle.sections(presets, keyName: "C Major", tonicName: "C")
     XCTAssertEqual(sections.map(\.title), ["For major keys like C Major", "Written for minor keys"])
-    XCTAssertEqual(sections[1].caption, "They still load, played in C Major, so they sound different.")
+    XCTAssertEqual(sections[1].caption, "They still load, starting on C; some of their chords fall outside C Major.")
     XCTAssertEqual(sections[0].groups.flatMap(\.presets).map(\.id), ["axis", "blues"])
   }
 
   func testEverythingFittingIsOneSection() {
     let presets = [Self.preset("axis", genre: "Pop"), Self.preset("blues", genre: "Blues", tonality: "Any")]
-    let sections = PresetStyle.sections(presets, keyName: "C Major")
+    let sections = PresetStyle.sections(presets, keyName: "C Major", tonicName: "C")
     XCTAssertEqual(sections.map(\.title), ["For major keys like C Major"])
     XCTAssertNil(sections[0].caption)
   }
@@ -102,21 +102,25 @@ final class PresetStyleTests: XCTestCase {
   func testOnlyAnyFittingSaysForThisKey() {
     let presets = [Self.preset("blues", genre: "Blues", tonality: "Any"),
                    Self.preset("axis", genre: "Pop", fits: false)]
-    XCTAssertEqual(PresetStyle.sections(presets, keyName: "C Major").map(\.title), ["For this key", "Written for major keys"])
+    XCTAssertEqual(PresetStyle.sections(presets, keyName: "C Major", tonicName: "C").map(\.title), ["For this key", "Written for major keys"])
   }
 
   /// Fitting presets that disagree about their tonality also say "For this key".
   func testDisagreeingFittingPresetsSayForThisKey() {
     let presets = [Self.preset("a", genre: "Pop"), Self.preset("b", genre: "Pop", tonality: "Minor")]
-    XCTAssertEqual(PresetStyle.sections(presets, keyName: "C Major").map(\.title), ["For this key"])
+    XCTAssertEqual(PresetStyle.sections(presets, keyName: "C Major", tonicName: "C").map(\.title), ["For this key"])
   }
 
   func testAnUnknownTonalityGetsOtherKeys() {
     let presets = [Self.preset("a", genre: "Pop"), Self.preset("x", genre: "Pop", tonality: "Modal", fits: false),
-                   Self.preset("y", genre: "Pop", tonality: "Modal", fits: false)]
-    let sections = PresetStyle.sections(presets, keyName: "C Major")
-    XCTAssertEqual(sections.map(\.title), ["For major keys like C Major", "Written for other keys"])
+                   Self.preset("y", genre: "Pop", tonality: "Modal", fits: false),
+                   Self.preset("z", genre: "Pop", tonality: "Dorian", fits: false),
+                   Self.preset("w", genre: "Pop", tonality: "", fits: false)]
+    let sections = PresetStyle.sections(presets, keyName: "C Major", tonicName: "C")
+    XCTAssertEqual(sections.map(\.title), ["For major keys like C Major", "Written for modal keys",
+                                           "Written for dorian keys", "Written for other keys"])
     XCTAssertEqual(sections[1].groups.flatMap(\.presets).map(\.id), ["x", "y"])
+    XCTAssertEqual(Set(sections.map(\.id)).count, 4)
   }
 
   /// Sections follow each tonality's first appearance; genres and presets keep the table order inside them.
@@ -127,7 +131,7 @@ final class PresetStyleTests: XCTestCase {
                    Self.preset("a2", genre: "Jazz", tonality: "Major", fits: false),
                    Self.preset("m3", genre: "Jazz", tonality: "Minor", fits: false),
                    Self.preset("f1", genre: "Rock", tonality: "Any"), Self.preset("f2", genre: "Pop", tonality: "Any")]
-    let sections = PresetStyle.sections(presets, keyName: "C Major")
+    let sections = PresetStyle.sections(presets, keyName: "C Major", tonicName: "C")
     XCTAssertEqual(sections.map(\.title), ["For this key", "Written for minor keys", "Written for major keys"])
     XCTAssertEqual(sections[0].groups.map(\.genre), ["Rock", "Pop"])
     XCTAssertEqual(sections[1].groups.map(\.genre), ["Jazz", "Rock"])
@@ -171,12 +175,14 @@ final class PresetStyleTests: XCTestCase {
     let lament = Self.preset("lament", genre: "Classical", tonality: "Minor", fits: false, name: "Lament",
                              numerals: "i – bVII – bVI – V")
     XCTAssertEqual(PresetStyle.accessibilityLabel(lament),
-                   "Lament, Classical, i – ♭VII – ♭VI – V, written for a minor key")
+                   "Lament, Classical, i – ♭VII – ♭VI – V, written for a minor key, does not fit the project key")
   }
 
   func testAccessibilityLabelForAnyAndUnknownTonality() {
     let blues = Self.preset("blues-12", genre: "Blues", tonality: "Any", name: "12-bar blues", numerals: "I7 – IV7")
     XCTAssertEqual(PresetStyle.accessibilityLabel(blues), "12-bar blues, Blues, I7 – IV7, fits any key")
+    let anyNotFitting = Self.preset("b2", genre: "Blues", tonality: "Any", fits: false, name: "B", numerals: "I7")
+    XCTAssertEqual(PresetStyle.accessibilityLabel(anyNotFitting), "B, Blues, I7, fits any key")
     let odd = Self.preset("x", genre: "Pop", tonality: "Modal", name: "X", numerals: "I")
     XCTAssertEqual(PresetStyle.accessibilityLabel(odd), "X, Pop, I")
   }

@@ -24,12 +24,8 @@ struct PresetsPopoverView: View {
   static let padding: CGFloat = 12
 
   private var sections: [PresetSection] {
-    PresetStyle.sections(state.snapshot?.presets ?? [], keyName: state.snapshot.map { KeyNames.displayName($0.projectKey) })
-  }
-  /// The first and last preset shown (the harness probes them).
-  private var firstLastIds: (first: String?, last: String?) {
-    let all = sections.flatMap(\.groups).flatMap(\.presets)
-    return (all.first?.id, all.last?.id)
+    PresetStyle.sections(state.snapshot?.presets ?? [], keyName: state.snapshot.map { KeyNames.displayName($0.projectKey) },
+                          tonicName: state.snapshot.map { KeyNames.tonicName($0.projectKey.tonic) } ?? "")
   }
   /// Whether any track has notes: Replace then reads "Replace progression and notes" and the popover widens to fit it.
   private var tracksHaveNotes: Bool { PresetStyle.tracksHaveNotes(state.snapshot?.tracks) }
@@ -76,8 +72,7 @@ struct PresetsPopoverView: View {
                     .accessibilityAddTraits(.isHeader)
                   ForEach(group.presets) { preset in
                     PresetRowView(preset: preset) { load(preset) }
-                      .probeFrame(preset.id == firstLastIds.first ? "presets.row.first"
-                                  : preset.id == firstLastIds.last ? "presets.row.last" : "presets.row")
+                      .probeFrame("presets.row.\(preset.id)")
                   }
                 }
               }

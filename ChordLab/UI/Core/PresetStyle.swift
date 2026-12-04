@@ -60,9 +60,9 @@ enum PresetStyle {
   /// grouping. With it: first the presets that fit (`fits`, `Any` included), titled "For major keys like C Major" /
   /// "For minor keys like D♯ Phrygian" (the kind is the Major or Minor tonality the fitting presets share; "For this
   /// key" when none is Major or Minor, or they disagree); then one section per tonality among the presets that do not
-  /// fit, in order of first appearance ("Written for major keys" / "minor keys" / "other keys"), each with a caption.
+  /// fit, in order of first appearance ("Written for major keys" / "minor keys" / "other keys"), each with a caption (they load on the project tonic, `tonicName`, with their own chord qualities). A tonality the UI does not know is titled by its own lowercased name ("Written for modal keys"; "other" when empty), one section per distinct value.
   /// Empty sections are left out; genre groups inside follow `groups`.
-  static func sections(_ presets: [PresetJSON], keyName: String?) -> [PresetSection] {
+  static func sections(_ presets: [PresetJSON], keyName: String?, tonicName: String = "") -> [PresetSection] {
     guard let keyName else {
       return presets.isEmpty ? [] : [PresetSection(id: "all", title: nil, caption: nil, groups: groups(presets))]
     }
@@ -77,9 +77,9 @@ enum PresetStyle {
     var order: [String] = []
     for preset in others where !order.contains(preset.tonality) { order.append(preset.tonality) }
     for tonality in order {
-      let kind = keyKind(tonality) ?? "other"
+      let kind = keyKind(tonality) ?? (tonality.isEmpty ? "other" : tonality.lowercased())
       result.append(PresetSection(id: "other-\(tonality)", title: "Written for \(kind) keys",
-                                  caption: "They still load, played in \(keyName), so they sound different.",
+                                  caption: "They still load, starting on \(tonicName); some of their chords fall outside \(keyName).",
                                   groups: groups(others.filter { $0.tonality == tonality })))
     }
     return result
@@ -89,7 +89,7 @@ enum PresetStyle {
   /// – V7"), as every other numeral in the editor is shown.
   static func numerals(_ preset: PresetJSON) -> String { ChordSymbol.glyphs(preset.numerals) }
 
-  /// VoiceOver's label for a row: "Axis, Pop, I – V – vi – IV, written for a major key"; "fits any key" for `Any`.
+  /// VoiceOver's label for a row: "Axis, Pop, I – V – vi – IV, written for a major key", with ", does not fit the project key" when it does not fit; "fits any key" for `Any`.
   static func accessibilityLabel(_ preset: PresetJSON) -> String {
     var parts = [preset.name, preset.genre, numerals(preset)]
     if let kind = keyKind(preset.tonality) {
@@ -97,6 +97,7 @@ enum PresetStyle {
     } else if preset.tonality == "Any" {
       parts.append("fits any key")
     }
+    if !preset.fits && preset.tonality != "Any" { parts.append("does not fit the project key") }
     return parts.joined(separator: ", ")
   }
 
