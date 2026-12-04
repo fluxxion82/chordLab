@@ -394,15 +394,18 @@ the set.
 ## Presets
 
 **Presets** in the transport row opens a list of well-known progressions (pop, rock, blues, jazz, folk
-and country, EDM, R&B and neo-soul, film, gospel, classical), grouped by genre. Each row shows the
-preset's name, its roman numerals and a badge saying whether it was written for a *major* or *minor* key
-or works in *any*.
+and country, EDM, R&B and neo-soul, film, gospel, classical). Each row shows the preset's name and its
+roman numerals.
 
 The numerals are read against the project key: the Axis progression, I – V – vi – IV, loads as
-C – G – Am – F in C major and as D – A – Bm – G in D major. Change the key first, then load. A preset
-written for the other kind of key (a major-key preset while the project key is minor, or the reverse) is
-greyed, with a line saying "Written for a major key" or "Written for a minor key". It still loads: you
-get the chords the numerals name, and those outside the key wear the usual out-of-key rings.
+C – G – Am – F in C major and as D – A – Bm – G in D major. Change the key first, then load.
+
+The list comes in sections, each grouped by genre. The first holds the presets written for the project
+key's kind of key, and those that work in any key: "For major keys like C Major" (Ionian, Lydian and
+Mixolydian count as major, the other modes as minor, so D♯ Phrygian shows "For minor keys like D♯
+Phrygian"). The rest follow under "Written for minor keys" or "Written for major keys". They still load,
+transposed to the project key's tonic: you get the chords the numerals name, and those outside the key
+wear the usual out-of-key rings.
 
 The choice at the top of the list decides what a click does, and is remembered:
 
@@ -1047,7 +1050,8 @@ work.
   marks the line this ChordLab plays now. A line another ChordLab already plays says "(1 other ChordLab plays it)";
   you may still pick it, which puts two instruments on the one line.
 - **Stop following** makes this ChordLab play its own chords and tracks again, and the main ChordLab plays that
-  track itself again, at once.
+  track itself again, at once. A copy, or a ChordLab with nothing in it, shows its banner again, so you can pick
+  another track.
 - A ChordLab that is not playing another's track has a **Follow** menu in its transport row, after **Length**,
   whenever another ChordLab in the set has something to offer. It has the same entries. If other ChordLabs play
   tracks of this one, the menu's first (greyed) line says "Tracks that play from this ChordLab will stop.": a
@@ -1063,7 +1067,7 @@ work.
   fit on the banner's line is in **More…**, which opens the same menu as **Change…** (with the full names). Resting
   the mouse on a button says "Another ChordLab already plays it." or "2 other ChordLabs already play it." when
   another ChordLab plays that track.
-- **Not now** hides the banner for this project in this ChordLab, and so does **Stop following**. It stays hidden
+- **Not now** hides the banner for this project in this ChordLab (**Stop following** does not). It stays hidden
   when you close and reopen the window, until Live quits; loading another project into that ChordLab lets it offer
   again.
 
