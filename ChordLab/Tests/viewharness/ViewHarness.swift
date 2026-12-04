@@ -579,6 +579,32 @@ struct Scenario {
       h.checkPanel(r, rows: ["status", "actions", "controls", "notes"], absent: ["switch", "notice"])
       h.check(r.state.followNotice == nil && r.state.lastError == nil, "no sentence, no error")
     }),
+    Scenario(name: "unfollow-applied", setup: { h, state, shell in
+      // A copy that follows A's chords presses Stop following; the shell answers with the link state of a copy that no
+      // longer follows. The editor comes back and offers the banner again.
+      state.applySnapshot(json: h.data("snapshot-home-progression.json"))
+      let copy = h.data("link-state-copy.json")
+      state.applyLinkState(json: h.json("link-state-copy.json") { object in
+        object["following"] = ["leader": "id-original", "leaderLabel": "ChordLab A", "lane": "chords",
+                               "laneName": "Chords", "role": "", "status": "playing",
+                               "switchTo": NSNull()] as [String: Any]
+      })
+      shell.onLink = { _ in state.applyLinkState(json: copy) }
+      state.unfollow()
+      shell.onLink = nil
+    }, checks: { h, r in
+      h.checkEditor(r, banner: true, followMenu: true)
+      h.checkBanner(r)
+      let offer = r.state.followOffer
+      h.check(offer?.isCopy == true && offer?.text(compact: false)
+                == "This ChordLab is a copy of ChordLab A. Make it play only one of its tracks:",
+              "the banner shows in its copy wording")
+      h.check(!(offer?.buttons.isEmpty ?? true) && r.frames.keys.contains { $0.hasPrefix("banner.button.") },
+              "the banner has its buttons")
+      h.check(r.state.followNotice == nil && r.state.lastError == nil, "no sentence, no error")
+      r.state.dismissFollowBanner()
+      h.check(r.state.followOffer == nil, "Not now hides the banner")
+    }),
     Scenario(name: "unfollow-stale", setup: { h, state, shell in
       // Stop following with a stale own lineage: the panel stays and says that this ChordLab changed.
       state.applySnapshot(json: h.data("snapshot-tracks.json"))

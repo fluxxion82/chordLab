@@ -10,8 +10,8 @@ import Foundation
 /// - the instance is a **copy** of a leader the picker offers (`self.copyOf`; a duplicated rack chain, plan I13), or it
 ///   is **fresh**: its snapshot has arrived and holds no chords in the sequence and no tracks;
 /// - the user has not dismissed it for this document (`FollowDismissals`, by document lineage, for the life of the
-///   process; a new document may offer again). Stopping following counts as a dismissal
-///   (`dismissedLineage(afterStopFollowing:)`), so the banner does not come back at once.
+///   process; a new document may offer again). Stopping following is not a dismissal: the editor that comes back
+///   offers the banner again at once, so the user can pick another track.
 ///
 /// The wording never says "on this track": in the recommended set-up the instance is a chain of the main ChordLab's
 /// Instrument Rack, not a Live track of its own, and a copy plays everything until told to play one track.
@@ -46,12 +46,6 @@ struct FollowOffer: Equatable {
     case (true, true): return "A copy of \(leaderName). Play only:"
     }
   }
-
-  /// The dismissal the state records when the user stops following, in the document of lineage `lineage`: the
-  /// instance is no longer following and may be fresh, and the banner must not come back at once. It is the same
-  /// per-document dismissal the banner's own button records (`FollowDismissals`, which `make` consults); a new document may offer
-  /// again.
-  static func dismissedLineage(afterStopFollowing lineage: String) -> String { lineage }
 
   /// Whether a window of this height takes the compact form.
   static func isCompact(height: CGFloat) -> Bool { height < compactHeight }
