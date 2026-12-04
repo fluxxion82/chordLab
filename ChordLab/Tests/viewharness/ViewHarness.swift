@@ -642,6 +642,8 @@ struct Scenario {
     .custom(name: "fit-lifecycle", sizes: [ViewHarness.sizes[0]]) { h, _ in h.checkFitLifecycle() },
     // The fit popover rendered alone (fit chords plan Task 15; fit design F10): one render per list, no window size.
     .custom(name: "fit-popover", sizes: [ViewHarness.sizes[0]]) { h, _ in h.checkFitPopover() },
+    // The Presets popover rendered alone (the sections by key; the list's width): C Major and a minor-key patch.
+    .custom(name: "presets-popover", sizes: [ViewHarness.sizes[0]]) { h, _ in h.checkPresetsPopover() },
     // The roll toolbar with Fit at both sizes, default and widest titles, and an open list across a row switch.
     .custom(name: "roll-toolbar") { h, size in h.checkRollToolbar(size: size) },
     // The Generate menu's state (generators plan Task 10; generators design G11): the takes and Add sevenths, no
@@ -1683,6 +1685,91 @@ extension Harness {
     }
     check(!empty.keys.contains { $0.hasPrefix("fit.row.") }, "empty: no row")
     check(empty["fit.count"] == nil, "empty: no count line")
+  }
+
+  static let presetsPopoverCanvas = CGSize(width: 460, height: 700)
+
+  /// `PresetsPopoverView` alone (the real popover cannot be presented offscreen), from `snapshot`, written to
+  /// `<mode>-<name>-<w>x<h>.png`. Returns the frames.
+  func renderPresetsPopover(_ name: String, snapshot: Data) -> [String: CGRect] {
+    print("  -- \(name)")
+    let defaults = MemoryDefaults()
+    let shell = ShellStub()
+    let state = ChordLabState(sendCommand: { tag, data in shell.receive(tag: tag, data: data) },
+                              mouseButtonsDown: { false }, clipboardToken: "doc-1", defaults: defaults,
+                              followDismissals: FollowDismissals())
+    state.applySnapshot(json: snapshot)
+    let probe = FrameProbe()
+    let size = Self.presetsPopoverCanvas
+    let root = PresetsPopoverView(dismiss: {})
+      .probeFrame("presets.container")
+      .environmentObject(state)
+      .environment(\.frameProbe, probe)
+      .defaultAppStorage(defaults)
+      .frame(width: size.width, height: size.height, alignment: .topLeading)
+      .background(Color(nsColor: .windowBackgroundColor))
+    let (host, window) = render(root, size: size, probe: probe)
+    printFrames(probe.frames)
+    writePNG(host, to: out.appendingPathComponent("\(currentMode)-\(name)-\(Int(size.width))x\(Int(size.height)).png"))
+    check(window.isVisible == false, "\(name): the window was never on screen")
+    let frames = probe.frames
+    window.contentView = nil
+    window.close()
+    return frames
+  }
+
+  /// The Presets popover (sections by the project key; the list keeps to the popover's width). The width checks cannot
+  /// see the Live bug (offscreen lays the list out right either way); they pin what the layout promises.
+  func checkPresetsPopover() {
+    let minorKey: [String: Any] = ["tonic": ["letter": "D", "alter": 1], "mode": "Phrygian"]
+    let cases: [(name: String, snapshot: Data, titles: [String])] = [
+      ("cmajor", data("snapshot-home-empty.json"),
+       ["For major keys like C Major", "Written for minor keys"]),
+      ("minor", json("snapshot-home-empty.json") { object in
+        object["projectKey"] = minorKey
+        var presets = object["presets"] as! [[String: Any]]
+        for index in presets.indices { presets[index]["fits"] = presets[index]["tonality"] as? String != "Major" }
+        object["presets"] = presets
+      }, ["For minor keys like D♯ Phrygian", "Written for major keys"]),
+    ]
+    let contentWidth = PresetsPopoverView.contentWidth(tracksHaveNotes: false)
+    for c in cases {
+      let frames = renderPresetsPopover(c.name, snapshot: c.snapshot)
+      guard let container = frames["presets.container"] else {
+        check(false, "\(c.name): the popover was laid out")
+        continue
+      }
+      check(abs(container.width - PresetStyle.popoverWidth(tracksHaveNotes: false)) < 0.5,
+            "\(c.name): the popover is \(Int(PresetStyle.popoverWidth(tracksHaveNotes: false))) pt wide")
+      let content = CGRect(x: container.minX + PresetsPopoverView.padding, y: container.minY,
+                           width: contentWidth, height: container.height)
+      if let snap = try? JSONDecoder().decode(Snapshot.self, from: c.snapshot) {
+        let shown = PresetStyle.sections(snap.presets ?? [], keyName: KeyNames.displayName(snap.projectKey)).compactMap(\.title)
+        check(shown == c.titles, "\(c.name): the section titles read \(shown)")
+      } else {
+        check(false, "\(c.name): the snapshot decodes")
+      }
+      let titles = (0...).prefix { frames["presets.section.\($0)"] != nil }
+      check(titles.count == c.titles.count, "\(c.name): \(c.titles.count) section titles (\(titles.count))")
+      var last = -CGFloat.infinity
+      for index in titles {
+        let frame = frames["presets.section.\(index)"]!
+        check(frame.minY > last, "\(c.name): section title \(index) is below the one before")
+        last = frame.minY
+      }
+      for name in ["presets.picker", "presets.scroll", "presets.row.first", "presets.row.last"]
+        + titles.map({ "presets.section.\($0)" }) {
+        if let frame = frames[name] {
+          check(frame.minX >= content.minX - 0.5 && frame.maxX <= content.maxX + 0.5,
+                "\(c.name): \(name) \(describe(frame)) lies inside the content width \(Int(contentWidth))")
+        } else {
+          check(false, "\(c.name): \(name) was laid out")
+        }
+      }
+      if let scroll = frames["presets.scroll"] {
+        check(abs(scroll.width - contentWidth) < 0.5, "\(c.name): the scroll view is exactly the content width")
+      }
+    }
   }
 
   /// The editor fed to `state`, at `size`.

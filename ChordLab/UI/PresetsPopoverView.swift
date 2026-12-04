@@ -3,10 +3,10 @@ import SwiftUI
 /// The progression presets (plan P7), opened from the transport row's Presets button: a segmented
 /// *Add to end / Replace progression* choice (remembered per user; Replace reads "Replace progression and notes"
 /// while any track has notes, plan Task 20), then the snapshot's `presets` grouped
-/// by genre in table order. Each row is a button: the name, the numerals (read against the project key
-/// once loaded; the engine's spelling, wrapping to two lines), a tonality badge, and, when the preset does
-/// not fit the project key's mode, half opacity and a footnote ("Written for a minor key"); a greyed preset
-/// still loads.
+/// in sections (`PresetStyle.sections`): the presets that fit the project key first, then those written for
+/// another kind of key under their own title and a caption, each by genre in table order. Each row is a button: the
+/// name and the numerals (read against the project key once loaded; the engine's spelling, wrapping to two lines).
+/// A preset that does not fit still loads.
 ///
 /// Clicking a row sends `loadPreset {id, mode}` and remembers the snapshot and error serial it saw
 /// (`PresetLoadWatch`): the next snapshot means it loaded, and the popover closes; an error instead means
@@ -23,7 +23,14 @@ struct PresetsPopoverView: View {
   /// The padding around the content.
   static let padding: CGFloat = 12
 
-  private var groups: [PresetGroup] { PresetStyle.groups(state.snapshot?.presets ?? []) }
+  private var sections: [PresetSection] {
+    PresetStyle.sections(state.snapshot?.presets ?? [], keyName: state.snapshot.map { KeyNames.displayName($0.projectKey) })
+  }
+  /// The first and last preset shown (the harness probes them).
+  private var firstLastIds: (first: String?, last: String?) {
+    let all = sections.flatMap(\.groups).flatMap(\.presets)
+    return (all.first?.id, all.last?.id)
+  }
   /// Whether any track has notes: Replace then reads "Replace progression and notes" and the popover widens to fit it.
   private var tracksHaveNotes: Bool { PresetStyle.tracksHaveNotes(state.snapshot?.tracks) }
 
@@ -37,20 +44,42 @@ struct PresetsPopoverView: View {
       .pickerStyle(.segmented)
       .labelsHidden()
       .accessibilityLabel("How a preset is loaded")
+      .probeFrame("presets.picker")
       if let key = state.snapshot?.projectKey {
         Text("Numerals play in \(KeyNames.displayName(key)), the project key.")
           .font(.caption).foregroundStyle(.secondary)
       }
       ScrollView {
-        VStack(alignment: .leading, spacing: 12) {
-          ForEach(groups) { group in
-            VStack(alignment: .leading, spacing: 2) {
-              Text(group.genre)
-                .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                .padding(.horizontal, 6)
-                .accessibilityAddTraits(.isHeader)
-              ForEach(group.presets) { preset in
-                PresetRowView(preset: preset) { load(preset) }
+        VStack(alignment: .leading, spacing: 14) {
+          ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
+            VStack(alignment: .leading, spacing: 12) {
+              if let title = section.title {
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(title)
+                    .font(.headline).foregroundStyle(.primary)
+                    .padding(.horizontal, 6)
+                    .accessibilityAddTraits(.isHeader)
+                    .probeFrame("presets.section.\(index)")
+                  if let caption = section.caption {
+                    Text(caption)
+                      .font(.caption).foregroundStyle(.secondary)
+                      .padding(.horizontal, 6)
+                      .fixedSize(horizontal: false, vertical: true)
+                  }
+                }
+              }
+              ForEach(section.groups) { group in
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(group.genre)
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .accessibilityAddTraits(.isHeader)
+                  ForEach(group.presets) { preset in
+                    PresetRowView(preset: preset) { load(preset) }
+                      .probeFrame(preset.id == firstLastIds.first ? "presets.row.first"
+                                  : preset.id == firstLastIds.last ? "presets.row.last" : "presets.row")
+                  }
+                }
               }
             }
           }
@@ -61,6 +90,7 @@ struct PresetsPopoverView: View {
       // rows then came out wider than the popover and were cut on both sides); the rows wrap to it.
       .frame(width: Self.contentWidth(tracksHaveNotes: tracksHaveNotes))
       .frame(maxHeight: Self.maxListHeight)
+      .probeFrame("presets.scroll")
     }
     .padding(Self.padding)
     .frame(width: PresetStyle.popoverWidth(tracksHaveNotes: tracksHaveNotes))
@@ -93,8 +123,7 @@ struct PresetsPopoverView: View {
   }
 }
 
-/// One preset row: name, numerals and the tonality badge, half opacity when the preset does not fit, then
-/// the footnote at full strength so it stays legible.
+/// One preset row: name and numerals.
 private struct PresetRowView: View {
   let preset: PresetJSON
   let action: () -> Void
@@ -112,14 +141,6 @@ private struct PresetRowView: View {
               .fixedSize(horizontal: false, vertical: true)
           }
           Spacer(minLength: 0)
-          Text(PresetStyle.badge(tonality: preset.tonality))
-            .font(.caption).foregroundStyle(.secondary)
-            .padding(.horizontal, 6).padding(.vertical, 1)
-            .background(Capsule().fill(Color.primary.opacity(0.1)))
-        }
-        .opacity(preset.fits ? 1 : 0.5)
-        if let footnote = PresetStyle.footnote(fits: preset.fits, tonality: preset.tonality) {
-          Text(footnote).font(.caption).foregroundStyle(.secondary)
         }
       }
       .padding(.vertical, 4).padding(.horizontal, 6)
