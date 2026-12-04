@@ -20,6 +20,8 @@ struct PresetsPopoverView: View {
   @State private var watch: PresetLoadWatch<Snapshot>?
 
   static let maxListHeight: CGFloat = 440
+  /// The padding around the content.
+  static let padding: CGFloat = 12
 
   private var groups: [PresetGroup] { PresetStyle.groups(state.snapshot?.presets ?? []) }
   /// Whether any track has notes: Replace then reads "Replace progression and notes" and the popover widens to fit it.
@@ -55,13 +57,21 @@ struct PresetsPopoverView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
       }
+      // A definite width: the scroll view must not report its widest row's one-line width (seen in Live, where the
+      // rows then came out wider than the popover and were cut on both sides); the rows wrap to it.
+      .frame(width: Self.contentWidth(tracksHaveNotes: tracksHaveNotes))
       .frame(maxHeight: Self.maxListHeight)
     }
-    .padding(12)
+    .padding(Self.padding)
     .frame(width: PresetStyle.popoverWidth(tracksHaveNotes: tracksHaveNotes))
     .onChange(of: state.snapshot) { _, _ in checkAnswer() }
     .onChange(of: state.errorSerial) { _, _ in checkAnswer() }
     .onExitCommand(perform: dismiss)
+  }
+
+  /// The width of the content inside the padding.
+  static func contentWidth(tracksHaveNotes: Bool) -> CGFloat {
+    PresetStyle.popoverWidth(tracksHaveNotes: tracksHaveNotes) - 2 * padding
   }
 
   private func load(_ preset: PresetJSON) {
