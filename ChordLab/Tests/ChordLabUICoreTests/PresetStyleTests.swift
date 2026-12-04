@@ -67,7 +67,7 @@ final class PresetStyleTests: XCTestCase {
   // MARK: - Sections
 
   private static let minorKey = "D♯ Phrygian"
-  private static let caption = "They still load, starting on D♯; some of their chords fall outside D♯ Phrygian."
+  private static let caption = "They still load transposed to D♯. Some chords may fall outside D♯ Phrygian."
 
   /// A minor key: the Major presets leave the first section for "Written for major keys" with the caption; Any stays.
   func testMinorKeyPutsMajorPresetsInASecondSection() {
@@ -80,7 +80,7 @@ final class PresetStyleTests: XCTestCase {
     XCTAssertEqual(sections.map(\.caption), [nil, Self.caption])
     XCTAssertEqual(sections[0].groups.map(\.genre), ["Blues", "Classical"])
     XCTAssertEqual(sections[1].groups.map { $0.presets.map(\.id) }, [["axis"], ["rock"]])
-    XCTAssertEqual(sections.map(\.id), ["fits", "other-Major"])
+    XCTAssertEqual(sections.map(\.id), ["fits", "other-major"])
   }
 
   func testMajorKeyPutsMinorPresetsInASecondSection() {
@@ -88,7 +88,7 @@ final class PresetStyleTests: XCTestCase {
                    Self.preset("lament", genre: "Classical", tonality: "Minor", fits: false)]
     let sections = PresetStyle.sections(presets, keyName: "C Major", tonicName: "C")
     XCTAssertEqual(sections.map(\.title), ["For major keys like C Major", "Written for minor keys"])
-    XCTAssertEqual(sections[1].caption, "They still load, starting on C; some of their chords fall outside C Major.")
+    XCTAssertEqual(sections[1].caption, "They still load transposed to C. Some chords may fall outside C Major.")
     XCTAssertEqual(sections[0].groups.flatMap(\.presets).map(\.id), ["axis", "blues"])
   }
 
@@ -113,7 +113,7 @@ final class PresetStyleTests: XCTestCase {
 
   func testAnUnknownTonalityGetsOtherKeys() {
     let presets = [Self.preset("a", genre: "Pop"), Self.preset("x", genre: "Pop", tonality: "Modal", fits: false),
-                   Self.preset("y", genre: "Pop", tonality: "Modal", fits: false),
+                   Self.preset("y", genre: "Pop", tonality: "modal", fits: false),
                    Self.preset("z", genre: "Pop", tonality: "Dorian", fits: false),
                    Self.preset("w", genre: "Pop", tonality: "", fits: false)]
     let sections = PresetStyle.sections(presets, keyName: "C Major", tonicName: "C")

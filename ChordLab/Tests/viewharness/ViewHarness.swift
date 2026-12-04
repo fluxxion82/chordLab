@@ -1759,8 +1759,8 @@ extension Harness {
       let tracks = (try? JSONSerialization.jsonObject(with: self.data("snapshot-tracks.json")) as? [String: Any])?["tracks"]
       object["tracks"] = tracks
     }
-    let cMajorCaption = "They still load, starting on C; some of their chords fall outside C Major."
-    let minorCaption = "They still load, starting on D♯; some of their chords fall outside D♯ Phrygian."
+    let cMajorCaption = "They still load transposed to C. Some chords may fall outside C Major."
+    let minorCaption = "They still load transposed to D♯. Some chords may fall outside D♯ Phrygian."
     let cases: [(name: String, snapshot: Data, titles: [String], captions: [String], wide: Bool)] = [
       ("cmajor", data("snapshot-home-empty.json"),
        ["For major keys like C Major", "Written for minor keys"], [cMajorCaption], false),
@@ -1768,6 +1768,9 @@ extension Harness {
        ["For minor keys like D♯ Phrygian", "Written for major keys"], [minorCaption], false),
       ("cmajor-notes", json("snapshot-home-empty.json", edit: withNotes),
        ["For major keys like C Major", "Written for minor keys"], [cMajorCaption], true),
+      ("short", json("snapshot-home-empty.json") { object in
+         object["presets"] = Array((object["presets"] as! [[String: Any]]).prefix(2))
+       }, ["For major keys like C Major"], [], false),
       ("minor-notes", json("snapshot-home-empty.json") { object in minorPatch(&object); withNotes(&object) },
        ["For minor keys like D♯ Phrygian", "Written for major keys"], [minorCaption], true),
     ]
@@ -1788,7 +1791,12 @@ extension Harness {
                                             tonicName: KeyNames.tonicName(snap.projectKey.tonic))
         check(sections.compactMap(\.title) == c.titles, "\(c.name): the section titles read \(sections.compactMap(\.title))")
         check(sections.compactMap(\.caption) == c.captions, "\(c.name): the caption reads \(sections.compactMap(\.caption))")
-        rowNames = sections.flatMap(\.groups).flatMap(\.presets).map { "presets.row.\($0.id)" }
+        // Straight from the snapshot: a preset the sectioning drops must fail here.
+        let ids = (snap.presets ?? []).map(\.id)
+        let shown = sections.flatMap(\.groups).flatMap(\.presets).map(\.id)
+        check(shown.count == ids.count && Set(shown) == Set(ids) && Set(ids).count == ids.count,
+              "\(c.name): every one of the snapshot's \(ids.count) presets is in a section exactly once (\(shown.count) shown)")
+        rowNames = ids.map { "presets.row.\($0)" }
       } else {
         check(false, "\(c.name): the snapshot decodes")
       }

@@ -75,12 +75,12 @@ enum PresetStyle {
     }
     let others = presets.filter { !$0.fits }
     var order: [String] = []
-    for preset in others where !order.contains(preset.tonality) { order.append(preset.tonality) }
+    for preset in others where !order.contains(preset.tonality.lowercased()) { order.append(preset.tonality.lowercased()) }
     for tonality in order {
-      let kind = keyKind(tonality) ?? (tonality.isEmpty ? "other" : tonality.lowercased())
+      let kind = tonality == "major" || tonality == "minor" ? tonality : (tonality.isEmpty ? "other" : tonality)
       result.append(PresetSection(id: "other-\(tonality)", title: "Written for \(kind) keys",
-                                  caption: "They still load, starting on \(tonicName); some of their chords fall outside \(keyName).",
-                                  groups: groups(others.filter { $0.tonality == tonality })))
+                                  caption: "They still load transposed to \(tonicName). Some chords may fall outside \(keyName).",
+                                  groups: groups(others.filter { $0.tonality.lowercased() == tonality })))
     }
     return result
   }
