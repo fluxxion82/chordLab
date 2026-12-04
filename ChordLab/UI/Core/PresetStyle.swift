@@ -32,6 +32,15 @@ struct PresetGroup: Equatable, Identifiable {
   var id: String { genre }
 }
 
+/// One section of the Presets popover: an optional title (nil for the plain grouping before a project key is known),
+/// an optional caption line under it, and the genre groups in table order.
+struct PresetSection: Equatable, Identifiable {
+  let id: String
+  let title: String?
+  let caption: String?
+  let groups: [PresetGroup]
+}
+
 /// The Presets popover's text and grouping (plan P7). Nothing here computes theory: the numerals, the
 /// tonality and `fits` are the snapshot's.
 enum PresetStyle {
@@ -47,22 +56,40 @@ enum PresetStyle {
     return order.map { PresetGroup(genre: $0, presets: byGenre[$0] ?? []) }
   }
 
+  /// The popover's sections. Without `keyName` (no project key yet) one untitled section with today's genre
+  /// grouping. With it: first the presets that fit (`fits`, `Any` included), titled "For major keys like C Major" /
+  /// "For minor keys like D♯ Phrygian" (the kind is the Major or Minor tonality the fitting presets share; "For this
+  /// key" when none is Major or Minor, or they disagree); then one section per tonality among the presets that do not
+  /// fit, in order of first appearance ("Written for major keys" / "minor keys" / "other keys"), each with a caption (they load on the project tonic, `tonicName`, with their own chord qualities). A tonality the UI does not know is titled by its own lowercased name ("Written for modal keys"; "other" when empty), one section per distinct value.
+  /// Empty sections are left out; genre groups inside follow `groups`.
+  static func sections(_ presets: [PresetJSON], keyName: String?, tonicName: String = "") -> [PresetSection] {
+    guard let keyName else {
+      return presets.isEmpty ? [] : [PresetSection(id: "all", title: nil, caption: nil, groups: groups(presets))]
+    }
+    var result: [PresetSection] = []
+    let fitting = presets.filter(\.fits)
+    if !fitting.isEmpty {
+      let kinds = Set(fitting.compactMap { keyKind($0.tonality) })
+      let title = kinds.count == 1 ? "For \(kinds.first!) keys like \(keyName)" : "For this key"
+      result.append(PresetSection(id: "fits", title: title, caption: nil, groups: groups(fitting)))
+    }
+    let others = presets.filter { !$0.fits }
+    var order: [String] = []
+    for preset in others where !order.contains(preset.tonality.lowercased()) { order.append(preset.tonality.lowercased()) }
+    for tonality in order {
+      let kind = tonality == "major" || tonality == "minor" ? tonality : (tonality.isEmpty ? "other" : tonality)
+      result.append(PresetSection(id: "other-\(tonality)", title: "Written for \(kind) keys",
+                                  caption: "They still load transposed to \(tonicName). Some chords may fall outside \(keyName).",
+                                  groups: groups(others.filter { $0.tonality.lowercased() == tonality })))
+    }
+    return result
+  }
+
   /// The row's numerals text: the engine's spelling with its ASCII accidentals as glyphs ("i – ♭VII – ♭VI
   /// – V7"), as every other numeral in the editor is shown.
   static func numerals(_ preset: PresetJSON) -> String { ChordSymbol.glyphs(preset.numerals) }
 
-  /// The row's tonality badge: "major", "minor", "any"; a tonality this UI does not know, lowercased.
-  static func badge(tonality: String) -> String { tonality.lowercased() }
-
-  /// The line under a greyed row: "Written for a major key" / "… minor key" when the preset does not fit
-  /// the project key; nil when it fits, for `Any` (which always fits) and for an unknown tonality.
-  static func footnote(fits: Bool, tonality: String) -> String? {
-    guard !fits, let kind = keyKind(tonality) else { return nil }
-    return "Written for a \(kind) key"
-  }
-
-  /// VoiceOver's label for a row: "Axis, Pop, I – V – vi – IV, written for a major key", with
-  /// ", does not fit the project key" when greyed; "fits any key" for `Any`.
+  /// VoiceOver's label for a row: "Axis, Pop, I – V – vi – IV, written for a major key", with ", does not fit the project key" when it does not fit; "fits any key" for `Any`.
   static func accessibilityLabel(_ preset: PresetJSON) -> String {
     var parts = [preset.name, preset.genre, numerals(preset)]
     if let kind = keyKind(preset.tonality) {

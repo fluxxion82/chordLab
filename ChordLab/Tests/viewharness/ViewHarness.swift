@@ -579,6 +579,58 @@ struct Scenario {
       h.checkPanel(r, rows: ["status", "actions", "controls", "notes"], absent: ["switch", "notice"])
       h.check(r.state.followNotice == nil && r.state.lastError == nil, "no sentence, no error")
     }),
+    Scenario(name: "unfollow-applied", setup: { h, state, shell in
+      // A copy that follows A's chords presses Stop following; the shell answers with the link state of a copy that no
+      // longer follows. The editor comes back and offers the banner again.
+      state.applySnapshot(json: h.data("snapshot-home-progression.json"))
+      let copy = h.data("link-state-copy.json")
+      state.applyLinkState(json: h.json("link-state-copy.json") { object in
+        object["following"] = ["leader": "id-original", "leaderLabel": "ChordLab A", "lane": "chords",
+                               "laneName": "Chords", "role": "", "status": "playing",
+                               "switchTo": NSNull()] as [String: Any]
+      })
+      shell.onLink = { _ in state.applyLinkState(json: copy) }
+      state.unfollow()
+      shell.onLink = nil
+    }, checks: { h, r in
+      h.checkEditor(r, banner: true, followMenu: true)
+      h.checkBanner(r)
+      let offer = r.state.followOffer
+      h.check(offer?.isCopy == true && offer?.text(compact: false)
+                == "This ChordLab is a copy of ChordLab A. Make it play only one of its tracks:",
+              "the banner shows in its copy wording")
+      h.check(!(offer?.buttons.isEmpty ?? true) && r.frames.keys.contains { $0.hasPrefix("banner.button.") },
+              "the banner has its buttons")
+      h.check(r.state.followNotice == nil && r.state.lastError == nil, "no sentence, no error")
+      r.state.dismissFollowBanner()
+      h.check(r.state.followOffer == nil, "Not now hides the banner")
+    }),
+    Scenario(name: "unfollow-applied-fresh", setup: { h, state, shell in
+      // A fresh instance that follows ChordLab A's chords presses Stop following; the shell answers with the link state
+      // of a fresh instance that follows nothing. The banner comes back in the fresh wording.
+      state.applySnapshot(json: h.data("snapshot-home-empty.json"))
+      let fresh = h.freshLink()
+      state.applyLinkState(json: h.json("link-state-follower.json") { object in
+        var following = object["following"] as! [String: Any]
+        following["status"] = "playing"
+        following["switchTo"] = NSNull()
+        object["following"] = following
+      })
+      shell.onLink = { _ in state.applyLinkState(json: fresh) }
+      state.unfollow()
+      shell.onLink = nil
+    }, checks: { h, r in
+      h.checkEditor(r, banner: true, followMenu: true)
+      h.checkBanner(r)
+      let offer = r.state.followOffer
+      h.check(offer?.isCopy == false && offer?.text(compact: false) == "Make this ChordLab play one track of ChordLab A:",
+              "the banner shows in its fresh wording")
+      h.check(!(offer?.buttons.isEmpty ?? true) && r.frames.keys.contains { $0.hasPrefix("banner.button.") },
+              "the banner has its buttons")
+      h.check(r.state.followNotice == nil && r.state.lastError == nil, "no sentence, no error")
+      r.state.dismissFollowBanner()
+      h.check(r.state.followOffer == nil, "Not now hides the banner")
+    }),
     Scenario(name: "unfollow-stale", setup: { h, state, shell in
       // Stop following with a stale own lineage: the panel stays and says that this ChordLab changed.
       state.applySnapshot(json: h.data("snapshot-tracks.json"))
@@ -616,6 +668,8 @@ struct Scenario {
     .custom(name: "fit-lifecycle", sizes: [ViewHarness.sizes[0]]) { h, _ in h.checkFitLifecycle() },
     // The fit popover rendered alone (fit chords plan Task 15; fit design F10): one render per list, no window size.
     .custom(name: "fit-popover", sizes: [ViewHarness.sizes[0]]) { h, _ in h.checkFitPopover() },
+    // The Presets popover rendered alone (the sections by key; the list's width): C Major and a minor-key patch.
+    .custom(name: "presets-popover", sizes: [ViewHarness.sizes[0]]) { h, _ in h.checkPresetsPopover() },
     // The roll toolbar with Fit at both sizes, default and widest titles, and an open list across a row switch.
     .custom(name: "roll-toolbar") { h, size in h.checkRollToolbar(size: size) },
     // The Generate menu's state (generators plan Task 10; generators design G11): the takes and Add sevenths, no
@@ -1657,6 +1711,116 @@ extension Harness {
     }
     check(!empty.keys.contains { $0.hasPrefix("fit.row.") }, "empty: no row")
     check(empty["fit.count"] == nil, "empty: no count line")
+  }
+
+  static let presetsPopoverCanvas = CGSize(width: 460, height: 700)
+
+  /// `PresetsPopoverView` alone (the real popover cannot be presented offscreen), from `snapshot`, written to
+  /// `<mode>-<name>-<w>x<h>.png`. Returns the frames.
+  func renderPresetsPopover(_ name: String, snapshot: Data) -> [String: CGRect] {
+    print("  -- \(name)")
+    let defaults = MemoryDefaults()
+    let shell = ShellStub()
+    let state = ChordLabState(sendCommand: { tag, data in shell.receive(tag: tag, data: data) },
+                              mouseButtonsDown: { false }, clipboardToken: "doc-1", defaults: defaults,
+                              followDismissals: FollowDismissals())
+    state.applySnapshot(json: snapshot)
+    let probe = FrameProbe()
+    let size = Self.presetsPopoverCanvas
+    let root = PresetsPopoverView(dismiss: {})
+      .probeFrame("presets.container")
+      .environmentObject(state)
+      .environment(\.frameProbe, probe)
+      .defaultAppStorage(defaults)
+      .frame(width: size.width, height: size.height, alignment: .topLeading)
+      .background(Color(nsColor: .windowBackgroundColor))
+    let (host, window) = render(root, size: size, probe: probe)
+    printFrames(probe.frames)
+    writePNG(host, to: out.appendingPathComponent("\(currentMode)-\(name)-\(Int(size.width))x\(Int(size.height)).png"))
+    check(window.isVisible == false, "\(name): the window was never on screen")
+    let frames = probe.frames
+    window.contentView = nil
+    window.close()
+    return frames
+  }
+
+  /// The Presets popover (sections by the project key; the list keeps to the popover's width). The width checks cannot
+  /// see the Live bug (offscreen lays the list out right either way); they pin what the layout promises.
+  func checkPresetsPopover() {
+    let minorKey: [String: Any] = ["tonic": ["letter": "D", "alter": 1], "mode": "Phrygian"]
+    let minorPatch: (inout [String: Any]) -> Void = { object in
+      object["projectKey"] = minorKey
+      var presets = object["presets"] as! [[String: Any]]
+      for index in presets.indices { presets[index]["fits"] = presets[index]["tonality"] as? String != "Major" }
+      object["presets"] = presets
+    }
+    // A track with notes widens the popover to 450 pt (`tracksHaveNotes`).
+    let withNotes: (inout [String: Any]) -> Void = { object in
+      let tracks = (try? JSONSerialization.jsonObject(with: self.data("snapshot-tracks.json")) as? [String: Any])?["tracks"]
+      object["tracks"] = tracks
+    }
+    let cMajorCaption = "They still load transposed to C. Some chords may fall outside C Major."
+    let minorCaption = "They still load transposed to D♯. Some chords may fall outside D♯ Phrygian."
+    let cases: [(name: String, snapshot: Data, titles: [String], captions: [String], wide: Bool)] = [
+      ("cmajor", data("snapshot-home-empty.json"),
+       ["For major keys like C Major", "Written for minor keys"], [cMajorCaption], false),
+      ("minor", json("snapshot-home-empty.json", edit: minorPatch),
+       ["For minor keys like D♯ Phrygian", "Written for major keys"], [minorCaption], false),
+      ("cmajor-notes", json("snapshot-home-empty.json", edit: withNotes),
+       ["For major keys like C Major", "Written for minor keys"], [cMajorCaption], true),
+      ("short", json("snapshot-home-empty.json") { object in
+         object["presets"] = Array((object["presets"] as! [[String: Any]]).prefix(2))
+       }, ["For major keys like C Major"], [], false),
+      ("minor-notes", json("snapshot-home-empty.json") { object in minorPatch(&object); withNotes(&object) },
+       ["For minor keys like D♯ Phrygian", "Written for major keys"], [minorCaption], true),
+    ]
+    for c in cases {
+      let width = PresetStyle.popoverWidth(tracksHaveNotes: c.wide)
+      let contentWidth = PresetsPopoverView.contentWidth(tracksHaveNotes: c.wide)
+      let frames = renderPresetsPopover(c.name, snapshot: c.snapshot)
+      guard let container = frames["presets.container"] else {
+        check(false, "\(c.name): the popover was laid out")
+        continue
+      }
+      check(abs(container.width - width) < 0.5, "\(c.name): the popover is \(Int(width)) pt wide")
+      let content = CGRect(x: container.minX + PresetsPopoverView.padding, y: container.minY,
+                           width: contentWidth, height: container.height)
+      var rowNames: [String] = []
+      if let snap = try? JSONDecoder().decode(Snapshot.self, from: c.snapshot) {
+        let sections = PresetStyle.sections(snap.presets ?? [], keyName: KeyNames.displayName(snap.projectKey),
+                                            tonicName: KeyNames.tonicName(snap.projectKey.tonic))
+        check(sections.compactMap(\.title) == c.titles, "\(c.name): the section titles read \(sections.compactMap(\.title))")
+        check(sections.compactMap(\.caption) == c.captions, "\(c.name): the caption reads \(sections.compactMap(\.caption))")
+        // Straight from the snapshot: a preset the sectioning drops must fail here.
+        let ids = (snap.presets ?? []).map(\.id)
+        let shown = sections.flatMap(\.groups).flatMap(\.presets).map(\.id)
+        check(shown.count == ids.count && Set(shown) == Set(ids) && Set(ids).count == ids.count,
+              "\(c.name): every one of the snapshot's \(ids.count) presets is in a section exactly once (\(shown.count) shown)")
+        rowNames = ids.map { "presets.row.\($0)" }
+      } else {
+        check(false, "\(c.name): the snapshot decodes")
+      }
+      let titles = (0...).prefix { frames["presets.section.\($0)"] != nil }
+      check(titles.count == c.titles.count, "\(c.name): \(c.titles.count) section titles (\(titles.count))")
+      var last = -CGFloat.infinity
+      for index in titles {
+        let frame = frames["presets.section.\(index)"]!
+        check(frame.minY > last, "\(c.name): section title \(index) is below the one before")
+        last = frame.minY
+      }
+      var outside: [String] = []
+      for name in ["presets.picker", "presets.scroll"] + titles.map({ "presets.section.\($0)" }) + rowNames {
+        guard let frame = frames[name] else {
+          check(false, "\(c.name): \(name) was laid out")
+          continue
+        }
+        if frame.minX < content.minX - 0.5 || frame.maxX > content.maxX + 0.5 { outside.append(name) }
+      }
+      check(outside.isEmpty, "\(c.name): the picker, scroll view, titles and all \(rowNames.count) rows lie inside the content width \(Int(contentWidth)) (outside: \(outside))")
+      if let scroll = frames["presets.scroll"] {
+        check(abs(scroll.width - contentWidth) < 0.5, "\(c.name): the scroll view is exactly the content width")
+      }
+    }
   }
 
   /// The editor fed to `state`, at `size`.

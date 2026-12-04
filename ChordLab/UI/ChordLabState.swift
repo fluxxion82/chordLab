@@ -47,7 +47,7 @@ class ChordLabState: NSObject, ObservableObject {
   /// state's token differs from it as the answer arrives, the shell answered a stale own lineage (it pushed the current
   /// document's token and snapshot first, or the entry was drawn before a load). Nil outside such a send.
   private var followSendToken: String?
-  /// The documents the user dismissed the Follow banner in (`FollowOffer`; Stop following counts as a dismissal), for
+  /// The documents the user dismissed the Follow banner in (`FollowOffer`; only Not now records one, Stop following does not), for
   /// the life of the process: `FollowDismissals.shared` unless a harness passes its own. A new document may offer again.
   let followDismissals: FollowDismissals
   /// Whether a text field (a section rename) is being edited: the key routes (`EditorKeyRouter`) stand
@@ -1116,11 +1116,9 @@ class ChordLabState: NSObject, ObservableObject {
 
   /// The panel's Stop following: `kMsgTagLink` `unfollow`, stamped with the own lineage, judged like a follow
   /// (`FollowAttempt.sentUnfollow`: a stale own lineage leaves the panel with the sentence that this ChordLab changed;
-  /// an error inside the send is the request's, never a refused editor command's). It also dismisses the banner for
-  /// this document (`FollowOffer.dismissedLineage(afterStopFollowing:)`), so the editor that comes back does not offer
-  /// at once.
+  /// an error inside the send is the request's, never a refused editor command's). It does not dismiss the banner: the
+  /// editor that comes back offers it again at once, when its own conditions hold.
   @MainActor func unfollow() {
-    dismissFollowBanner(in: FollowOffer.dismissedLineage(afterStopFollowing: clipboardToken))
     let token = actionLineage.lineage(current: clipboardToken)
     followAttempt.sentUnfollow()
     syncFollowNotice()

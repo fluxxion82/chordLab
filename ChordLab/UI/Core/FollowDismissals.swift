@@ -1,6 +1,6 @@
 import Foundation
 
-/// The documents in which the user dismissed the Follow banner ("Not now", or Stop following), for the life of the
+/// The documents in which the user dismissed the Follow banner ("Not now"; Stop following is not one), for the life of the
 /// process: the editor's state is made anew on every window open, and a dismissal must outlive it, or the banner comes
 /// back on every reopen. Keyed by the document lineage (the instance's clipboard token: unique per instance and per
 /// document, renewed by every state load), so a new document may offer again. Bounded: the last `capacity` tokens are

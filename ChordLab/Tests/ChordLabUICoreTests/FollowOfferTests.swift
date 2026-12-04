@@ -127,16 +127,19 @@ final class FollowOfferTests: XCTestCase {
     XCTAssertNil(offer(link([leader("a", "ChordLab A")], copyOf: "a", routed: routed), try fresh()))
   }
 
-  /// After Stop following the instance is not following any more, and may be fresh: the banner must not come back at
-  /// once. The state records `dismissedLineage(afterStopFollowing:)` as the dismissal.
-  func testTheBannerDoesNotComeBackRightAfterStopFollowing() throws {
-    let l = link([leader("a", "ChordLab A")])
-    XCTAssertNotNil(offer(l, try fresh()))
-    let recorded = FollowOffer.dismissedLineage(afterStopFollowing: "doc-1")
-    XCTAssertNil(offer(l, try fresh(), dismissed: recorded))
-    let dismissals = FollowDismissals()
-    dismissals.dismiss(recorded)
-    XCTAssertNotNil(FollowOffer.make(link: l, snapshot: try fresh(), lineage: "doc-2", dismissals: dismissals))
+  /// Offer eligibility only (the stopped follow records no dismissal in `ChordLabState`, which the harness's
+  /// `unfollow-applied` modes cover): an instance with no `following` is offered the banner, in the copy wording for a
+  /// copy and the fresh wording for a fresh instance. Not now's dismissal still hides it.
+  func testAnInstanceWithNoFollowingIsOfferedTheBannerAgainRegardlessOfAStoppedFollow() throws {
+    let copy = try XCTUnwrap(offer(link([leader("a", "ChordLab A")], copyOf: "a"), try fresh()))
+    XCTAssertTrue(copy.isCopy)
+    XCTAssertEqual(copy.text(compact: false), "This ChordLab is a copy of ChordLab A. Make it play only one of its tracks:")
+    let plain = try XCTUnwrap(offer(link([leader("a", "ChordLab A")]), try fresh()))
+    XCTAssertFalse(plain.isCopy)
+    XCTAssertEqual(plain.text(compact: false), "Make this ChordLab play one track of ChordLab A:")
+    // Not now's dismissal still hides both.
+    XCTAssertNil(offer(link([leader("a", "ChordLab A")], copyOf: "a"), try fresh(), dismissed: "doc-1"))
+    XCTAssertNil(offer(link([leader("a", "ChordLab A")]), try fresh(), dismissed: "doc-1"))
   }
 
   // MARK: - Fixtures
