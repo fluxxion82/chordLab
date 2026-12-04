@@ -127,10 +127,10 @@ final class FollowOfferTests: XCTestCase {
     XCTAssertNil(offer(link([leader("a", "ChordLab A")], copyOf: "a", routed: routed), try fresh()))
   }
 
-  /// Stopping following records no dismissal: the instance is back in the editor with no `following`, and the banner
-  /// shows again at once, in the copy wording for a copy and the fresh wording for a fresh instance. Not now still
-  /// hides it.
-  func testTheBannerComesBackRightAfterStopFollowing() throws {
+  /// Offer eligibility only (the stopped follow records no dismissal in `ChordLabState`, which the harness's
+  /// `unfollow-applied` modes cover): an instance with no `following` is offered the banner, in the copy wording for a
+  /// copy and the fresh wording for a fresh instance. Not now's dismissal still hides it.
+  func testAnInstanceWithNoFollowingIsOfferedTheBannerAgainRegardlessOfAStoppedFollow() throws {
     let copy = try XCTUnwrap(offer(link([leader("a", "ChordLab A")], copyOf: "a"), try fresh()))
     XCTAssertTrue(copy.isCopy)
     XCTAssertEqual(copy.text(compact: false), "This ChordLab is a copy of ChordLab A. Make it play only one of its tracks:")

@@ -605,6 +605,32 @@ struct Scenario {
       r.state.dismissFollowBanner()
       h.check(r.state.followOffer == nil, "Not now hides the banner")
     }),
+    Scenario(name: "unfollow-applied-fresh", setup: { h, state, shell in
+      // A fresh instance that follows ChordLab A's chords presses Stop following; the shell answers with the link state
+      // of a fresh instance that follows nothing. The banner comes back in the fresh wording.
+      state.applySnapshot(json: h.data("snapshot-home-empty.json"))
+      let fresh = h.freshLink()
+      state.applyLinkState(json: h.json("link-state-follower.json") { object in
+        var following = object["following"] as! [String: Any]
+        following["status"] = "playing"
+        following["switchTo"] = NSNull()
+        object["following"] = following
+      })
+      shell.onLink = { _ in state.applyLinkState(json: fresh) }
+      state.unfollow()
+      shell.onLink = nil
+    }, checks: { h, r in
+      h.checkEditor(r, banner: true, followMenu: true)
+      h.checkBanner(r)
+      let offer = r.state.followOffer
+      h.check(offer?.isCopy == false && offer?.text(compact: false) == "Make this ChordLab play one track of ChordLab A:",
+              "the banner shows in its fresh wording")
+      h.check(!(offer?.buttons.isEmpty ?? true) && r.frames.keys.contains { $0.hasPrefix("banner.button.") },
+              "the banner has its buttons")
+      h.check(r.state.followNotice == nil && r.state.lastError == nil, "no sentence, no error")
+      r.state.dismissFollowBanner()
+      h.check(r.state.followOffer == nil, "Not now hides the banner")
+    }),
     Scenario(name: "unfollow-stale", setup: { h, state, shell in
       // Stop following with a stale own lineage: the panel stays and says that this ChordLab changed.
       state.applySnapshot(json: h.data("snapshot-tracks.json"))
@@ -1722,30 +1748,47 @@ extension Harness {
   /// see the Live bug (offscreen lays the list out right either way); they pin what the layout promises.
   func checkPresetsPopover() {
     let minorKey: [String: Any] = ["tonic": ["letter": "D", "alter": 1], "mode": "Phrygian"]
-    let cases: [(name: String, snapshot: Data, titles: [String])] = [
+    let minorPatch: (inout [String: Any]) -> Void = { object in
+      object["projectKey"] = minorKey
+      var presets = object["presets"] as! [[String: Any]]
+      for index in presets.indices { presets[index]["fits"] = presets[index]["tonality"] as? String != "Major" }
+      object["presets"] = presets
+    }
+    // A track with notes widens the popover to 450 pt (`tracksHaveNotes`).
+    let withNotes: (inout [String: Any]) -> Void = { object in
+      let tracks = (try? JSONSerialization.jsonObject(with: self.data("snapshot-tracks.json")) as? [String: Any])?["tracks"]
+      object["tracks"] = tracks
+    }
+    let cMajorCaption = "They still load, starting on C; some of their chords fall outside C Major."
+    let minorCaption = "They still load, starting on D♯; some of their chords fall outside D♯ Phrygian."
+    let cases: [(name: String, snapshot: Data, titles: [String], captions: [String], wide: Bool)] = [
       ("cmajor", data("snapshot-home-empty.json"),
-       ["For major keys like C Major", "Written for minor keys"]),
-      ("minor", json("snapshot-home-empty.json") { object in
-        object["projectKey"] = minorKey
-        var presets = object["presets"] as! [[String: Any]]
-        for index in presets.indices { presets[index]["fits"] = presets[index]["tonality"] as? String != "Major" }
-        object["presets"] = presets
-      }, ["For minor keys like D♯ Phrygian", "Written for major keys"]),
+       ["For major keys like C Major", "Written for minor keys"], [cMajorCaption], false),
+      ("minor", json("snapshot-home-empty.json", edit: minorPatch),
+       ["For minor keys like D♯ Phrygian", "Written for major keys"], [minorCaption], false),
+      ("cmajor-notes", json("snapshot-home-empty.json", edit: withNotes),
+       ["For major keys like C Major", "Written for minor keys"], [cMajorCaption], true),
+      ("minor-notes", json("snapshot-home-empty.json") { object in minorPatch(&object); withNotes(&object) },
+       ["For minor keys like D♯ Phrygian", "Written for major keys"], [minorCaption], true),
     ]
-    let contentWidth = PresetsPopoverView.contentWidth(tracksHaveNotes: false)
     for c in cases {
+      let width = PresetStyle.popoverWidth(tracksHaveNotes: c.wide)
+      let contentWidth = PresetsPopoverView.contentWidth(tracksHaveNotes: c.wide)
       let frames = renderPresetsPopover(c.name, snapshot: c.snapshot)
       guard let container = frames["presets.container"] else {
         check(false, "\(c.name): the popover was laid out")
         continue
       }
-      check(abs(container.width - PresetStyle.popoverWidth(tracksHaveNotes: false)) < 0.5,
-            "\(c.name): the popover is \(Int(PresetStyle.popoverWidth(tracksHaveNotes: false))) pt wide")
+      check(abs(container.width - width) < 0.5, "\(c.name): the popover is \(Int(width)) pt wide")
       let content = CGRect(x: container.minX + PresetsPopoverView.padding, y: container.minY,
                            width: contentWidth, height: container.height)
+      var rowNames: [String] = []
       if let snap = try? JSONDecoder().decode(Snapshot.self, from: c.snapshot) {
-        let shown = PresetStyle.sections(snap.presets ?? [], keyName: KeyNames.displayName(snap.projectKey)).compactMap(\.title)
-        check(shown == c.titles, "\(c.name): the section titles read \(shown)")
+        let sections = PresetStyle.sections(snap.presets ?? [], keyName: KeyNames.displayName(snap.projectKey),
+                                            tonicName: KeyNames.tonicName(snap.projectKey.tonic))
+        check(sections.compactMap(\.title) == c.titles, "\(c.name): the section titles read \(sections.compactMap(\.title))")
+        check(sections.compactMap(\.caption) == c.captions, "\(c.name): the caption reads \(sections.compactMap(\.caption))")
+        rowNames = sections.flatMap(\.groups).flatMap(\.presets).map { "presets.row.\($0.id)" }
       } else {
         check(false, "\(c.name): the snapshot decodes")
       }
@@ -1757,15 +1800,15 @@ extension Harness {
         check(frame.minY > last, "\(c.name): section title \(index) is below the one before")
         last = frame.minY
       }
-      for name in ["presets.picker", "presets.scroll", "presets.row.first", "presets.row.last"]
-        + titles.map({ "presets.section.\($0)" }) {
-        if let frame = frames[name] {
-          check(frame.minX >= content.minX - 0.5 && frame.maxX <= content.maxX + 0.5,
-                "\(c.name): \(name) \(describe(frame)) lies inside the content width \(Int(contentWidth))")
-        } else {
+      var outside: [String] = []
+      for name in ["presets.picker", "presets.scroll"] + titles.map({ "presets.section.\($0)" }) + rowNames {
+        guard let frame = frames[name] else {
           check(false, "\(c.name): \(name) was laid out")
+          continue
         }
+        if frame.minX < content.minX - 0.5 || frame.maxX > content.maxX + 0.5 { outside.append(name) }
       }
+      check(outside.isEmpty, "\(c.name): the picker, scroll view, titles and all \(rowNames.count) rows lie inside the content width \(Int(contentWidth)) (outside: \(outside))")
       if let scroll = frames["presets.scroll"] {
         check(abs(scroll.width - contentWidth) < 0.5, "\(c.name): the scroll view is exactly the content width")
       }
