@@ -62,8 +62,9 @@ struct PianoRollView: View {
                     showsOtherTracks: view.showsOtherTracks, guides: state.guideDisplay, canZoomIn: geometry.canZoomIn,
                     canZoomOut: geometry.canZoomOut,
                     nudges: RollNudge.availability(trackId: track.id, snapshot: snapshot, timing: timing, grid: view.grid),
-                    generate: GenerateOptions.menu(snapshot, trackId: track.id, role: track.role, takes: view.takes,
-                                                   sevenths: state.generateSevenths, lineage: state.clipboardToken),
+                    generate: GenerateOptions.menu(snapshot, trackId: track.id, role: track.role,
+                                                   refused: view.refusedTakes, sevenths: state.generateSevenths,
+                                                   lineage: state.clipboardToken),
                     fitAvailable: FitModel.isAvailable(track: track), fitHelp: FitModel.help(track: track),
                     fitShowing: fitShowing,
                     actions: .roll(of: state, trackId: track.id))
@@ -390,9 +391,10 @@ struct RollToolbar: View, Equatable {
   /// own, bound to `GenerateMenu.sevenths` and `actions.setGenerateSevenths`; then a header per group naming what it
   /// replaces; under it the items of the track's one family listed flat, or, when the track offers two
   /// (`nestsFamilies`, an Other track), a submenu per family ("Lead line", "Bass line"): an entry as a button showing
-  /// its `menuTitle`, a submenu (a take pattern's next and current take, the four lead arpeggios) as a menu of such
-  /// buttons; the Walking note when bass patterns are offered, last in a flat menu, last inside each Bass line submenu
-  /// of a nested one (`GenerateMenu.Section.note`). Choosing an entry sends its one `generateLead` or `generateBass`.
+  /// its `menuTitle`, a submenu (the four lead arpeggios) as a menu of such buttons; then the group's "again" entry
+  /// (`GenerateMenu.Group.again`, generate takes design K5) as a button after its sections; the Walking note when bass
+  /// patterns are offered, last in a flat menu, last inside each Bass line submenu of a nested one
+  /// (`GenerateMenu.Section.note`). Choosing an entry sends its one `generateLead` or `generateBass`.
   /// Disabled on an empty progression, its tooltip then saying why.
   /// `compact` draws only the icon, borderless and without the menu arrow, in an icon button's square.
   @ViewBuilder private func generateMenu(compact: Bool) -> some View {
@@ -414,6 +416,9 @@ struct RollToolbar: View, Equatable {
             } else {
               generateItems(section.items)
             }
+          }
+          if let again = group.again {
+            generateButton(again)
           }
         }
       }
@@ -451,7 +456,7 @@ struct RollToolbar: View, Equatable {
       switch item {
       case .entry(let entry):
         generateButton(entry)
-      case .submenu(let title, let entries):
+      case .submenu(let title, let entries, _):
         Menu(title) {
           ForEach(entries) { generateButton($0) }
         }

@@ -240,6 +240,49 @@ final class RollViewStateTests: XCTestCase {
     XCTAssertEqual(store.trackIds, [])
   }
 
+  // MARK: - The Generate menu's refused takes (generate takes plan clarification 4)
+
+  func testARefusedTakeLivesInItsRollViewStateEmptyAtFirst() {
+    var state = RollViewState()
+    XCTAssertEqual(state.refusedTakes, [:], "nothing refused yet")
+    state.refusedTakes[.lead(.motif)] = 63
+    state.refusedTakes[.bass(.followFeel)] = 0
+    XCTAssertEqual(state.refusedTakes[.lead(.motif)], 63)
+    XCTAssertEqual(state.refusedTakes[.bass(.followFeel)], 0, "a refused take 0 is kept: it is not \"none\"")
+    XCTAssertNil(state.refusedTakes[.lead(.followFeel)], "the same wire name in the other family is another pattern")
+    state.refusedTakes[.lead(.motif)] = 64
+    XCTAssertEqual(state.refusedTakes[.lead(.motif)], 64, "kept as sent: the editor never wraps a take")
+    var states = RollViewStates()
+    XCTAssertEqual(states[2].refusedTakes, [:], "a track without an entry has none")
+    states.edit(trackId: 2, timing: timing) { state, _, _ in state.refusedTakes[.lead(.motif)] = 5 }
+    XCTAssertEqual(states[2].refusedTakes, [.lead(.motif): 5])
+    XCTAssertEqual(states[1].refusedTakes, [:], "per track")
+  }
+
+  func testALoadedDocumentForgetsEveryRefusedTake() {
+    var states = RollViewStates()
+    states.edit(trackId: 1, timing: timing) { state, _, _ in
+      state.refusedTakes[.bass(.riff)] = 9
+      state.grid = .sixteenthTriplet
+    }
+    states.edit(trackId: 2, timing: timing) { state, _, _ in state.refusedTakes[.lead(.motif)] = 63 }
+    states.resetRefusedTakes()
+    XCTAssertEqual(states[1].refusedTakes, [:])
+    XCTAssertEqual(states[2].refusedTakes, [:])
+    XCTAssertEqual(states[1].grid, .sixteenthTriplet, "only the refused takes are forgotten")
+    XCTAssertEqual(states.trackIds, [1, 2])
+    var untouched = RollViewStates()
+    untouched.resetRefusedTakes()
+    XCTAssertEqual(untouched, RollViewStates(), "no entry is made")
+  }
+
+  func testARemovedTracksRefusedTakesGoWithIt() {
+    var states = RollViewStates()
+    states.edit(trackId: 2, timing: timing) { state, _, _ in state.refusedTakes[.lead(.motif)] = 5 }
+    states.snapshotApplied(tracks: [], timing: timing, openTrackId: nil)
+    XCTAssertEqual(states[2].refusedTakes, [:], "a track added again under the same id starts with none")
+  }
+
   // MARK: - The insert marker against a shorter progression (Task 20 review 2, finding 3)
 
   /// Tracks 1 (open) and 2 (parked) measured at the 14400-tick timing, each with an insert marker.

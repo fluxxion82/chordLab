@@ -499,14 +499,15 @@ class ChordLabState: NSObject, ObservableObject {
   /// tracks are not its answer), the pending key change (a stale `setKey`; a loaded document already in the target key
   /// would otherwise show a hint built from the old tonic and write `setKeyHintSeen` into it) and the row under the key
   /// bar (the hint and the moved note belong to the old document) go now, before the loaded snapshot is applied.
-  /// Every track's takes start at 0 again (`RollViewStates.resetTakes`): the loaded document's lines were not written
-  /// from this editor's takes. The Add sevenths switch is the editor's, not the document's: it stays.
+  /// Every track's refused takes are forgotten (`RollViewStates.resetRefusedTakes`): they were the old document's
+  /// refusals (the loaded document's own takes and tick arrive in its snapshot). The Add sevenths switch is the
+  /// editor's, not the document's: it stays.
   private func lineageChanged() {
     laneOpener.refused()
     pendingKeyChange = nil
     if keyRow != nil { keyRow = nil }
     var states = rolls.states
-    states.resetTakes()
+    states.resetRefusedTakes()
     publishRolls(states)
   }
 
@@ -798,26 +799,27 @@ class ChordLabState: NSObject, ObservableObject {
   }
 
   /// The toolbar's Generate menu (`GenerateOptions`): the chosen entry's one command for its track, `generateBass`
-  /// or `generateLead` (its pattern, the chord ids it was offered for or none for every chord, for a take pattern the
-  /// take as `variation`, and `"sevenths": true` when the entry was drawn with Add sevenths on): one undo step, no
+  /// or `generateLead` (its pattern, the chord ids it was offered for or none for every chord, its take as
+  /// `variation`, and `"sevenths": true` when the entry was drawn with Add sevenths on): one undo step, no
   /// confirmation. Nothing when the menu current now no longer offers the entry
-  /// (`GenerateOptions.command(for:in:takes:sevenths:lineage:)`, rebuilt from the snapshot, the track's role and
-  /// takes, `generateSevenths` and the document lineage `clipboardToken` current now): the menu was drawn for another
-  /// selection, take of the entry's pattern or switch, for a role that no longer offers the entry's family (a Lead
-  /// track made Bass; Lead to Other keeps the lead entries), or for the document a state load has since replaced. A
-  /// refusal ("Add chords first", the track limits) comes back as any refused command does (`applyError`,
-  /// `lastError`).
+  /// (`GenerateOptions.command(for:in:refused:sevenths:lineage:)`, rebuilt from the snapshot (the track's role, record
+  /// and takes), the track's refused takes, `generateSevenths` and the document lineage `clipboardToken` current
+  /// now): the menu was drawn for another selection, tick, take of the entry's pattern or switch, for a role that no
+  /// longer offers the entry's family (a Lead track made Bass; Lead to Other keeps the lead entries), or for the
+  /// document a state load has since replaced. A refusal ("Add chords first", the track limits) comes back as any
+  /// refused command does (`applyError`, `lastError`).
   ///
-  /// The engine answers inline, inside the send (its new snapshot, or an error); what happened is
-  /// `GenerateOutcome`'s reading of the error serial, the snapshot serial and the lineage around the send. The track's
-  /// take becomes what `GenerateOutcome.takeToStore(for:)` says (a "next take" entry answered by the same document,
-  /// applied or refused). Only an applied generate reveals what was written: the track's active notes in the entry's
-  /// chords (every chord's for a whole-progression entry), from the snapshot current now (`RollViewState.reveal`);
-  /// nothing scrolls when those chords hold no active note.
+  /// The engine answers inline, inside the send (its new snapshot, carrying the track's new record and takes, or an
+  /// error); what happened is `GenerateOutcome`'s reading of the error serial, the snapshot serial and the lineage
+  /// around the send. A refusal by the same document remembers the take the entry sent as the pattern's refused take
+  /// (`GenerateOutcome.refusedTake(for:)`, generate takes plan clarification 4); an applied generate forgets the
+  /// pattern's refused take. Only an applied generate reveals what was written: the track's active notes in the
+  /// entry's chords (every chord's for a whole-progression entry), from the snapshot current now
+  /// (`RollViewState.reveal`); nothing scrolls when those chords hold no active note.
   @MainActor func generate(_ entry: GenerateEntry) {
     let trackId = entry.trackId
     guard let snapshot,
-          let command = GenerateOptions.command(for: entry, in: snapshot, takes: rolls.states[trackId].takes,
+          let command = GenerateOptions.command(for: entry, in: snapshot, refused: rolls.states[trackId].refusedTakes,
                                                 sevenths: generateSevenths, lineage: clipboardToken) else { return }
     let errors = errorSerial
     let snapshots = snapshotSerial
@@ -825,8 +827,10 @@ class ChordLabState: NSObject, ObservableObject {
     send(command: command)
     let outcome = GenerateOutcome(errorsBefore: errors, errorsAfter: errorSerial, snapshotsBefore: snapshots,
                                   snapshotsAfter: snapshotSerial, lineageBefore: lineage, lineageAfter: clipboardToken)
-    if let take = outcome.takeToStore(for: entry) {
-      editRoll(trackId: trackId) { state, _, _ in state.takes.set(take, for: entry.pattern) }
+    if let take = outcome.refusedTake(for: entry) {
+      editRoll(trackId: trackId) { state, _, _ in state.refusedTakes[entry.pattern] = take }
+    } else if outcome == .applied, rolls.states[trackId].refusedTakes[entry.pattern] != nil {
+      editRoll(trackId: trackId) { state, _, _ in state.refusedTakes[entry.pattern] = nil }
     }
     guard outcome.reveals, let written = self.snapshot?.track(id: trackId),
           let span = RollNoteSpan(notes: written.notes, anchors: entry.scope.chordIds) else { return }
