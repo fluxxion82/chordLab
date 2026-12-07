@@ -1,7 +1,7 @@
 #define PLUG_NAME "ChordLab"
 #define PLUG_MFR "SterlingAlbury"
-#define PLUG_VERSION_HEX 0x00010000
-#define PLUG_VERSION_STR "1.0.0"
+#define PLUG_VERSION_HEX 0x00010100
+#define PLUG_VERSION_STR "1.1.0"
 #define PLUG_UNIQUE_ID 'pozR'
 #define PLUG_MFR_ID 'Ster'
 #define PLUG_URL_STR "https://github.com/fluxxion82"
