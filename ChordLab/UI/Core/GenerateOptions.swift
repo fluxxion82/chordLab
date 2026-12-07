@@ -103,6 +103,7 @@ enum GeneratePattern: Hashable {
   case bass(BassPattern)
   case lead(LeadPattern)
 
+  /// The pattern's family: which generator, and so which command, it uses.
   var family: GenerateFamily {
     switch self {
     case .bass: return .bass
@@ -118,6 +119,7 @@ enum GeneratePattern: Hashable {
     }
   }
 
+  /// What the menu shows: the bass or lead pattern's own title.
   var title: String {
     switch self {
     case .bass(let pattern): return pattern.title
@@ -218,8 +220,9 @@ enum GenerateScope: Equatable {
 /// (`GenerateOptions.command(for:in:refused:sevenths:lineage:)`) can tell whether the menu current at the click still
 /// offers it (its equality): the pattern (and so the family), the scope, `kind`, `take` (the variation it sends),
 /// `shownTake`, `isTicked` and `takeCount` (what its title says), `sevenths` (the Add sevenths switch it was drawn
-/// with), the track and `lineage`, the document it was offered for (the state's clipboard token, which a state load
-/// renews: "every chord" and reused chord ids look the same in any document).
+/// with), `chordIds` (the chords it writes, as drawn: "every chord" over four chords is not "every chord" over five),
+/// the track and `lineage`, the document it was offered for (the state's clipboard token, which a state load renews:
+/// "every chord" and reused chord ids look the same in any document).
 struct GenerateEntry: Equatable, Identifiable {
   /// What a click writes: the pattern's take `take` (`.pattern`), or the ticked pattern's recorded take again over
   /// the entry's chords (`.again`, generate takes design K5).
@@ -250,13 +253,32 @@ struct GenerateEntry: Equatable, Identifiable {
   /// The Add sevenths switch the entry was drawn with (generators design G11): its command carries `"sevenths": true`
   /// when on. Part of the equality, not of `id`.
   let sevenths: Bool
+  /// The chords the entry writes, as the menu it was drawn in saw them, ascending: the selection's ids for a
+  /// selection, every chord id of the progression then for every chord. Part of the equality only, so a click on an
+  /// every-chord entry drawn over other chords than the progression holds now (a chord added or removed while the
+  /// menu was open: a follower receiving its leader's change, a listening Add) is dropped, while a reorder of the
+  /// same chords is not. Never sent: an every-chord command still carries no `scope`, and `id` and the titles do not
+  /// name the chords.
+  let chordIds: [Int]
   let lineage: String
 
-  init(pattern: GeneratePattern, scope: GenerateScope, trackId: Int, take: Int = 0, shownTake: Int? = nil,
-       kind: Kind = .pattern, isTicked: Bool = false, takeCount: Int = 1, sevenths: Bool = false,
-       lineage: String = "") {
+  /// An entry for `pattern` over `scope` on track `trackId` sending `take`, titled from `shownTake`, `kind`,
+  /// `isTicked` and `takeCount`, drawn with the switch `sevenths` for the document `lineage`. `chordIds` are the
+  /// chords it writes (sorted here): nil takes a selection's ids from `scope`, and for every chord the menu passes
+  /// every chord id of the progression it was drawn for (none, the default, matches no progression that offers an
+  /// entry).
+  init(pattern: GeneratePattern, scope: GenerateScope, chordIds: [Int]? = nil, trackId: Int, take: Int = 0,
+       shownTake: Int? = nil, kind: Kind = .pattern, isTicked: Bool = false, takeCount: Int = 1,
+       sevenths: Bool = false, lineage: String = "") {
     self.pattern = pattern
     self.scope = scope
+    if let chordIds {
+      self.chordIds = chordIds.sorted()
+    } else if case .chords(let ids) = scope {
+      self.chordIds = ids.sorted()
+    } else {
+      self.chordIds = []
+    }
     self.trackId = trackId
     self.take = take
     self.shownTake = shownTake
@@ -267,6 +289,7 @@ struct GenerateEntry: Equatable, Identifiable {
     self.lineage = lineage
   }
 
+  /// The pattern's family: which command the entry sends.
   var family: GenerateFamily { pattern.family }
 
   /// Unique within one menu, across its groups and families (the same pattern appears for the selection and for the
@@ -348,8 +371,10 @@ struct GenerateEntry: Equatable, Identifiable {
 /// tick (generate takes design K2), the Walking note, its accessibility value and its tooltip. `Equatable` over plain
 /// values: the toolbar compares it to decide whether to re-render, so everything the tick needs lives in it.
 struct GenerateMenu: Equatable {
-  /// One item of a section (generators design G10, generate takes design K1): an entry, a button showing its
-  /// `menuTitle`; or a submenu titled `title` holding entries (the four lead arpeggios).
+  /// One item of a section (generators design G10, generate takes design K1): an entry, which the roll draws as a
+  /// `Toggle` showing its `menuTitle`, on while the entry is ticked (plan clarification 6; a group's "again" is not an
+  /// item but `Group.again`, drawn as a `Button`); or a submenu titled `title` holding entries (the four lead
+  /// arpeggios).
   enum Item: Equatable, Identifiable {
     case entry(GenerateEntry)
     case submenu(title: String, entries: [GenerateEntry])
@@ -393,6 +418,7 @@ struct GenerateMenu: Equatable {
     var isTicked: Bool { entries.contains(where: \.isTicked) }
   }
 
+  /// One scope's part of the menu (generate takes design K4): a header, a section per family, then "again".
   struct Group: Equatable, Identifiable {
     /// The group's header: what its entries replace ("Replace notes in the 2 selected chords", "Replace notes in all
     /// 4 chords").
@@ -449,8 +475,8 @@ struct GenerateMenu: Equatable {
 /// engine refused, per track and pattern (`RollViewState.refusedTakes`, UI-only, plan clarification 4): the next
 /// click on that pattern, ticked or not, sends the refused take + 1, so a take over a track limit is never re-sent
 /// forever. A refused "again" is not remembered (`GenerateOutcome.refusedTake(for:)`). An applied generate of the
-/// pattern, "again" included, forgets it (`ChordLabState.generate`), and so does a loaded document
-/// (`RollViewStates.resetRefusedTakes`).
+/// pattern, "again" included, forgets it (`ChordLabState.generate`; one the engine accepted without changing the
+/// notes does not, `GenerateOutcome.unchanged`), and so does a loaded document (`RollViewStates.resetRefusedTakes`).
 ///
 /// **Add sevenths:** one editor-wide switch (`GenerateSevenths`), drawn on top of the menu; every entry carries it,
 /// and its command carries `"sevenths": true` when it is on (no key when off, so a command is then today's).
@@ -562,21 +588,23 @@ enum GenerateOptions {
     return takes.take(for: pattern) + (isTicked ? 1 : 0)
   }
 
-  /// The items of `family` for `scope` on track `trackId`, whose record and takes are `takes` and whose refused takes
-  /// are `refused`, drawn with the switch `sevenths`, in the pattern order (G10; generate takes design K1): one entry
-  /// per pattern, ticked when the record names it (titled with the record's take, sending the next one); the four
-  /// lead arpeggios are one Arpeggio submenu at the place of the first (ticked when it holds the ticked entry,
-  /// `GenerateMenu.Item.isTicked`).
-  static func items(_ family: GenerateFamily, scope: GenerateScope, trackId: Int, takes: GenerateTrackTakes,
-                    refused: [GeneratePattern: Int], sevenths: Bool, lineage: String) -> [GenerateMenu.Item] {
+  /// The items of `family` for `scope` (writing the chords `chordIds`, `GenerateEntry.chordIds`) on track `trackId`,
+  /// whose record and takes are `takes` and whose refused takes are `refused`, drawn with the switch `sevenths`, in
+  /// the pattern order (G10; generate takes design K1): one entry per pattern, ticked when the record names it (titled
+  /// with the record's take, sending the next one); the four lead arpeggios are one Arpeggio submenu at the place of
+  /// the first (ticked when it holds the ticked entry, `GenerateMenu.Item.isTicked`).
+  static func items(_ family: GenerateFamily, scope: GenerateScope, chordIds: [Int], trackId: Int,
+                    takes: GenerateTrackTakes, refused: [GeneratePattern: Int], sevenths: Bool,
+                    lineage: String) -> [GenerateMenu.Item] {
     let patterns: [GeneratePattern]
     switch family {
     case .bass: patterns = bassPatterns.map(GeneratePattern.bass)
     case .lead: patterns = leadPatterns.map(GeneratePattern.lead)
     }
+    /// `pattern`'s one entry: ticked, titled with the record's take, when the record names it.
     func entry(_ pattern: GeneratePattern) -> GenerateEntry {
       let ticked = takes.ticked.flatMap { $0.pattern == pattern ? $0 : nil }
-      return GenerateEntry(pattern: pattern, scope: scope, trackId: trackId,
+      return GenerateEntry(pattern: pattern, scope: scope, chordIds: chordIds, trackId: trackId,
                            take: sentTake(pattern, isTicked: ticked != nil, takes: takes, refused: refused),
                            shownTake: ticked?.take, kind: .pattern, isTicked: ticked != nil,
                            takeCount: ticked?.takeCount ?? 1, sevenths: sevenths, lineage: lineage)
@@ -598,13 +626,14 @@ enum GenerateOptions {
     return items
   }
 
-  /// "Again" for `scope` (generate takes design K5): the recorded pattern's recorded take, titled "Write Stepwise
-  /// take 3 again"; nil when the track has no current record or its family is not among `families` (a bass record on
-  /// a track made Lead since).
-  static func again(scope: GenerateScope, trackId: Int, takes: GenerateTrackTakes, families: [GenerateFamily],
-                    sevenths: Bool, lineage: String) -> GenerateEntry? {
+  /// "Again" for `scope` (writing the chords `chordIds`, `GenerateEntry.chordIds`; generate takes design K5): the
+  /// recorded pattern's recorded take, titled "Write Stepwise take 3 again"; nil when the track has no current record
+  /// or its family is not among `families` (a bass record on a track made Lead since).
+  static func again(scope: GenerateScope, chordIds: [Int], trackId: Int, takes: GenerateTrackTakes,
+                    families: [GenerateFamily], sevenths: Bool, lineage: String) -> GenerateEntry? {
     guard let ticked = takes.ticked, families.contains(ticked.pattern.family) else { return nil }
-    return GenerateEntry(pattern: ticked.pattern, scope: scope, trackId: trackId, take: ticked.take,
+    return GenerateEntry(pattern: ticked.pattern, scope: scope, chordIds: chordIds, trackId: trackId,
+                         take: ticked.take,
                          shownTake: ticked.take, kind: .again, isTicked: false, takeCount: ticked.takeCount,
                          sevenths: sevenths, lineage: lineage)
   }
@@ -630,13 +659,21 @@ enum GenerateOptions {
     let scope = scope(snapshot)
     let note = walkingNote(loop: snapshot.progressionLoop)
     let nests = families.count > 1
+    /// The group for `scope`: its header, a section per family, then "again"; every entry carries the chords it
+    /// writes, the selection's or every chord id now (`GenerateEntry.chordIds`).
     func group(_ scope: GenerateScope) -> GenerateMenu.Group {
-      GenerateMenu.Group(title: scopeTitle(scope, chordCount: snapshot.events.count), sections: families.map {
-        GenerateMenu.Section(family: $0, items: items($0, scope: scope, trackId: trackId, takes: takes,
-                                                      refused: refused, sevenths: sevenths, lineage: lineage),
+      let chordIds: [Int]
+      switch scope {
+      case .everyChord: chordIds = snapshot.events.map(\.id)
+      case .chords(let ids): chordIds = ids
+      }
+      return GenerateMenu.Group(title: scopeTitle(scope, chordCount: snapshot.events.count), sections: families.map {
+        GenerateMenu.Section(family: $0, items: items($0, scope: scope, chordIds: chordIds, trackId: trackId,
+                                                      takes: takes, refused: refused, sevenths: sevenths,
+                                                      lineage: lineage),
                              note: nests && $0 == .bass ? note : nil)
-      }, again: again(scope: scope, trackId: trackId, takes: takes, families: families, sevenths: sevenths,
-                      lineage: lineage))
+      }, again: again(scope: scope, chordIds: chordIds, trackId: trackId, takes: takes, families: families,
+                      sevenths: sevenths, lineage: lineage))
     }
     var groups = [group(scope)]
     if scope != .everyChord { groups.append(group(.everyChord)) }
@@ -652,6 +689,7 @@ enum GenerateOptions {
   /// dropped when meanwhile the track changed role so its family is no longer offered (a Lead track became Bass), the
   /// tick or the take of the entry's own pattern changed (the entry would no longer write, or show, what it said;
   /// another pattern's take leaves it alone), the switch changed (generators design G11), the selection changed, a
+  /// chord was added or removed under an every-chord entry (it said "all 4 chords"; `GenerateEntry.chordIds`), a
   /// host state load replaced the document (another lineage: not even "every chord", which any progression offers,
   /// or chord ids the new document happens to reuse, is sent), or the track was removed. A dropped click does
   /// nothing: the reopened menu shows the current choices. Nothing is resolved again at the click: that would write
@@ -666,11 +704,18 @@ enum GenerateOptions {
 }
 
 /// What happened to a generate command the state sent (`ChordLabState.generate`), read from the state's counters
-/// around the send (the engine answers inline, inside it), in the style of `PresetLoadOutcome`. Pure; unit-tested by
-/// the `ChordLabUICore` package (Tests/ChordLabUICoreTests/GenerateOptionsTests.swift).
+/// and the snapshot's content revision around the send (the engine answers inline, inside it), in the style of
+/// `PresetLoadOutcome`. Pure; unit-tested by the `ChordLabUICore` package
+/// (Tests/ChordLabUICoreTests/GenerateOptionsTests.swift).
 enum GenerateOutcome: Equatable {
-  /// A new snapshot and no error, in the same document.
+  /// A new snapshot and no error, in the same document, and the content revision moved: the generate changed the
+  /// track's notes.
   case applied
+  /// A new snapshot and no error, in the same document, but the content revision did not move: the engine accepted
+  /// the generate and changed nothing (its result equals the current notes, plan clarification 8: a no-op that
+  /// records nothing). Not an applied generate (clarification 4): no refused take is stored or forgotten, nothing is
+  /// revealed.
+  case unchanged
   /// An error arrived (`errorSerial` bumped) in the same document, whether or not a snapshot came with it.
   case refused
   /// The document lineage changed during the send: a stale command answered with the loaded document's snapshot (and
@@ -679,16 +724,24 @@ enum GenerateOutcome: Equatable {
   /// Nothing arrived (no plug-in answering).
   case noReply
 
-  /// The outcome from the error serial, the snapshot serial and the document lineage before and after the send. A
-  /// changed lineage wins, then an error, then a snapshot.
-  init(errorsBefore: Int, errorsAfter: Int, snapshotsBefore: Int, snapshotsAfter: Int, lineageBefore: String,
-       lineageAfter: String) {
+  /// The outcome from the error serial, the snapshot serial, the snapshot's content revision (`Snapshot.revision`)
+  /// and the document lineage before and after the send. A changed lineage wins, then an error, then a snapshot:
+  /// `unchanged` when both revisions are known and equal, `applied` otherwise. The revision is the engine's
+  /// (`DocumentStore::revision`, engine/include/chordlab/document.h): it moves after every commit that changed the
+  /// document and stays on a no-op call, and the plug-in pushes a snapshot after every accepted command, no-op or
+  /// not. A snapshot without a revision (a build before tracks, which has no generate) reads as before, `applied`.
+  init(errorsBefore: Int, errorsAfter: Int, snapshotsBefore: Int, snapshotsAfter: Int, revisionBefore: UInt64?,
+       revisionAfter: UInt64?, lineageBefore: String, lineageAfter: String) {
     if lineageAfter != lineageBefore {
       self = .otherDocument
     } else if errorsAfter != errorsBefore {
       self = .refused
     } else if snapshotsAfter != snapshotsBefore {
-      self = .applied
+      if let revisionBefore, let revisionAfter, revisionAfter == revisionBefore {
+        self = .unchanged
+      } else {
+        self = .applied
+      }
     } else {
       self = .noReply
     }
@@ -697,12 +750,17 @@ enum GenerateOutcome: Equatable {
   /// Whether the roll reveals what was written: only an applied generate.
   var reveals: Bool { self == .applied }
 
+  /// Whether the editor forgets the refused take of the entry's pattern on its track (plan clarification 4,
+  /// `RollViewState.refusedTakes`): only after an applied generate of the pattern, "again" included. A generate that
+  /// changed nothing (`unchanged`) keeps it, so the next click still sends the refused take + 1.
+  var forgetsRefusedTake: Bool { self == .applied }
+
   /// The take the editor remembers as refused for `entry`'s pattern on its track after this outcome (plan
   /// clarification 4, `RollViewState.refusedTakes`): for a pattern entry, the take it sent when the same document
   /// refused it, so the next click on the pattern sends the one after; nil for a refused "again" (it rewrote the
   /// record's take, not a new one, so nothing is remembered and every entry sends what it sent before) and for every
   /// other outcome (an applied generate, "again" included, forgets the pattern's refused take instead,
-  /// `ChordLabState.generate`).
+  /// `forgetsRefusedTake`; one that changed nothing neither remembers nor forgets).
   func refusedTake(for entry: GenerateEntry) -> Int? {
     self == .refused && entry.kind == .pattern ? entry.take : nil
   }

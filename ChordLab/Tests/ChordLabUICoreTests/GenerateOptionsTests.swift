@@ -1035,10 +1035,84 @@ final class GenerateOptionsTests: XCTestCase {
       XCTAssertNil(command(stale, in: try fixture(selecting([]))), "nothing selected any more")
       XCTAssertNil(command(stale, in: try fixture(selecting([2]))), "another selection")
       XCTAssertNil(command(stale, in: try fixture { $0["events"] = [Any]() }), "no chords left")
-      let everyChord = GenerateEntry(pattern: pattern, scope: .everyChord, trackId: trackId)
+      let everyChord = GenerateEntry(pattern: pattern, scope: .everyChord, chordIds: [1, 2, 3, 4], trackId: trackId)
       XCTAssertNotNil(command(everyChord, in: try fixture(selecting([]))))
       XCTAssertNotNil(command(everyChord, in: try fixture(selecting([1]))), "every chord is offered under any selection")
       XCTAssertNil(command(everyChord, in: try fixture(emptyProgression)), "an empty progression offers nothing")
+    }
+  }
+
+  /// A fifth chord (id 5, a copy of chord 4 after it) added to the progression: what a follower receiving its leader's
+  /// change, or a listening Add, does in the same document while a menu is open.
+  private func addingChord5(_ object: inout [String: Any]) {
+    var events = object["events"] as! [[String: Any]]
+    var fifth = events[3]
+    fifth["id"] = 5
+    fifth["startBeat"] = 16.0
+    events.append(fifth)
+    object["events"] = events
+  }
+
+  /// Chord 1 removed: chords 2, 3, 4 are left.
+  private func removingChord1(_ object: inout [String: Any]) {
+    var events = object["events"] as! [[String: Any]]
+    events.removeFirst()
+    object["events"] = events
+  }
+
+  /// Chords 1 and 4 trade places in the strip: the same four chord ids in another order.
+  private func swappingChords1And4(_ object: inout [String: Any]) {
+    var events = object["events"] as! [[String: Any]]
+    events.swapAt(0, 3)
+    object["events"] = events
+  }
+
+  func testAnEveryChordEntryDrawnBeforeAChordWasAddedOrRemovedDropsTheClick() throws {
+    // The every-chord group of a menu drawn over chords 1-4 said "all 4 chords"; a fifth chord arrived in the same
+    // lineage with the record still current. Its entries ("every chord" on the wire) would write over five chords, so
+    // each is dropped, pattern entries and "again" alike; the menu drawn now sends as before, with no scope on the
+    // wire. The selection's group (chords [2, 3]) still writes what it said, so it still sends.
+    let stepwise = record("lead", "stepwise", take: 2, of: 16, on: 2)
+    let riff = record("bass", "riff", take: 1, of: 64, on: 1)
+    for (selection, everyChordGroup) in [([Int](), 0), ([2, 3], 1)] {
+      let drawnAt = try fixture(all(selecting(selection), stepwise, riff))
+      let grown = try fixture(all(selecting(selection), stepwise, riff, addingChord5))
+      let shrunk = try fixture(all(selecting(selection), stepwise, riff, removingChord1))
+      for trackId in [1, 2] {
+        let drawn = try menu(drawnAt, trackId: trackId)
+        let group = drawn.groups[everyChordGroup]
+        XCTAssertEqual(group.title, "Replace notes in all 4 chords")
+        XCTAssertNotNil(group.again, "track \(trackId): the record draws again")
+        for entry in group.entries {
+          XCTAssertEqual(entry.scope, .everyChord)
+          XCTAssertNotNil(command(entry, in: drawnAt), "track \(trackId) \(entry.title)")
+          XCTAssertNil(command(entry, in: grown),
+                       "track \(trackId) \(entry.title): drawn for all 4 chords, the progression has 5 now")
+          XCTAssertNil(command(entry, in: shrunk),
+                       "track \(trackId) \(entry.title): drawn for all 4 chords, the progression has 3 now")
+        }
+        let fresh = try menu(grown, trackId: trackId).groups[everyChordGroup]
+        XCTAssertEqual(fresh.title, "Replace notes in all 5 chords")
+        XCTAssertEqual(fresh.entries.map(\.id), group.entries.map(\.id), "ids do not name the chords")
+        XCTAssertEqual(fresh.entries.map(\.title), group.entries.map(\.title), "titles unchanged")
+        for entry in [fresh.entries[0], try XCTUnwrap(fresh.again)] {
+          let sent = try XCTUnwrap(command(entry, in: grown), "track \(trackId) \(entry.title), drawn now")
+          XCTAssertNil(sent["scope"], "track \(trackId) \(entry.title): every chord sends no scope")
+          XCTAssertEqual(try json(sent), try json(entry.command))
+        }
+        if everyChordGroup == 1 {
+          for entry in drawn.groups[0].entries {
+            XCTAssertNotNil(command(entry, in: grown),
+                            "track \(trackId) \(entry.title): the selection [2, 3] is what it was, so it still sends")
+          }
+        }
+      }
+    }
+    // Reordering the chords keeps the same chords: the every-chord entries still send.
+    let drawnAt = try fixture(all(selecting([]), stepwise))
+    let reordered = try fixture(all(selecting([]), stepwise, swappingChords1And4))
+    for entry in try menu(drawnAt, trackId: 2).groups[0].entries {
+      XCTAssertNotNil(command(entry, in: reordered), "\(entry.title): the same four chords in another order")
     }
   }
 
@@ -1115,10 +1189,34 @@ final class GenerateOptionsTests: XCTestCase {
 
   // MARK: - What happened to a sent generate, and which refused take the editor keeps
 
+  /// The outcome of the counters, revisions and lineages before and after a send; by default the content revision
+  /// moved (15 to 16), as it does whenever a generate changed the notes.
   private func outcome(errors: (Int, Int) = (3, 3), snapshots: (Int, Int) = (7, 7),
+                       revisions: (UInt64?, UInt64?) = (15, 16),
                        lineage: (String, String) = ("A", "A")) -> GenerateOutcome {
     GenerateOutcome(errorsBefore: errors.0, errorsAfter: errors.1, snapshotsBefore: snapshots.0,
-                    snapshotsAfter: snapshots.1, lineageBefore: lineage.0, lineageAfter: lineage.1)
+                    snapshotsAfter: snapshots.1, revisionBefore: revisions.0, revisionAfter: revisions.1,
+                    lineageBefore: lineage.0, lineageAfter: lineage.1)
+  }
+
+  func testAGenerateThatChangedNothingIsUnchangedNotApplied() {
+    // Plan clarification 8: a Generate whose result equals the current notes is accepted (a snapshot, no error) but
+    // commits nothing, so the content revision stays (DocumentStore::revision, document.h: "a refused or no-op call
+    // ... leave it as it is"). It is not an applied generate (clarification 4).
+    XCTAssertEqual(outcome(snapshots: (7, 8), revisions: (15, 15)), .unchanged, "a snapshot, the same revision")
+    XCTAssertEqual(outcome(snapshots: (7, 8), revisions: (15, 16)), .applied, "a snapshot, the revision moved")
+    XCTAssertEqual(outcome(snapshots: (7, 8), revisions: (nil, nil)), .applied,
+                   "a snapshot without a revision (a build before tracks, which has no generate): as before")
+    XCTAssertEqual(outcome(snapshots: (7, 8), revisions: (15, nil)), .applied)
+    XCTAssertEqual(outcome(errors: (3, 4), snapshots: (7, 8), revisions: (15, 15)), .refused, "an error wins")
+    XCTAssertEqual(outcome(snapshots: (7, 8), revisions: (15, 15), lineage: ("A", "B")), .otherDocument,
+                   "a changed lineage wins")
+    XCTAssertEqual(outcome(revisions: (15, 15)), .noReply, "no snapshot: no reply, whatever the revision")
+    XCTAssertFalse(GenerateOutcome.unchanged.reveals, "nothing was written, nothing to reveal")
+    for result in [GenerateOutcome.applied, .unchanged, .refused, .otherDocument, .noReply] {
+      XCTAssertEqual(result.forgetsRefusedTake, result == .applied,
+                     "\(result): only an applied generate forgets the pattern's refused take")
+    }
   }
 
   func testTheOutcomeOfASentGenerate() {
@@ -1152,7 +1250,7 @@ final class GenerateOptionsTests: XCTestCase {
     for (entry, sent, remembered) in [(ticked, 6, 6), (again, 5, nil), (heldTone, 2, 2), (roots, 0, 0)] {
       XCTAssertEqual(entry.take, sent, entry.title)
       XCTAssertEqual(GenerateOutcome.refused.refusedTake(for: entry), remembered, "\(entry.title): refused")
-      for result in [GenerateOutcome.applied, .otherDocument, .noReply] {
+      for result in [GenerateOutcome.applied, .unchanged, .otherDocument, .noReply] {
         XCTAssertNil(result.refusedTake(for: entry), "\(entry.title), \(result): nothing to remember")
       }
     }

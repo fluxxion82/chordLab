@@ -804,18 +804,20 @@ class ChordLabState: NSObject, ObservableObject {
   /// confirmation. Nothing when the menu current now no longer offers the entry
   /// (`GenerateOptions.command(for:in:refused:sevenths:lineage:)`, rebuilt from the snapshot (the track's role, record
   /// and takes), the track's refused takes, `generateSevenths` and the document lineage `clipboardToken` current
-  /// now): the menu was drawn for another selection, tick, take of the entry's pattern or switch, for a role that no
-  /// longer offers the entry's family (a Lead track made Bass; Lead to Other keeps the lead entries), or for the
-  /// document a state load has since replaced. A refusal ("Add chords first", the track limits) comes back as any
-  /// refused command does (`applyError`, `lastError`).
+  /// now): the menu was drawn for another selection, set of chords (an every-chord entry), tick, take of the entry's
+  /// pattern or switch, for a role that no longer offers the entry's family (a Lead track made Bass; Lead to Other
+  /// keeps the lead entries), or for the document a state load has since replaced. A refusal ("Add chords first",
+  /// the track limits) comes back as any refused command does (`applyError`, `lastError`).
   ///
   /// The engine answers inline, inside the send (its new snapshot, carrying the track's new record and takes, or an
-  /// error); what happened is `GenerateOutcome`'s reading of the error serial, the snapshot serial and the lineage
-  /// around the send. A refusal of a pattern entry by the same document remembers the take the entry sent as the
-  /// pattern's refused take (`GenerateOutcome.refusedTake(for:)`, generate takes plan clarification 4); a refused
-  /// "again" remembers nothing; an applied generate, "again" included, forgets the pattern's refused take. Only an applied generate reveals what was written: the track's active notes in the
-  /// entry's chords (every chord's for a whole-progression entry), from the snapshot current now
-  /// (`RollViewState.reveal`); nothing scrolls when those chords hold no active note.
+  /// error); what happened is `GenerateOutcome`'s reading of the error serial, the snapshot serial, the snapshot's
+  /// content revision and the lineage around the send. A refusal of a pattern entry by the same document remembers
+  /// the take the entry sent as the pattern's refused take (`GenerateOutcome.refusedTake(for:)`, generate takes plan
+  /// clarification 4); a refused "again" remembers nothing; an applied generate, "again" included, forgets the
+  /// pattern's refused take (`GenerateOutcome.forgetsRefusedTake`); an accepted generate that changed nothing (the
+  /// revision did not move, clarification 8) neither remembers nor forgets. Only an applied generate reveals what was
+  /// written: the track's active notes in the entry's chords (every chord's for a whole-progression entry), from the
+  /// snapshot current now (`RollViewState.reveal`); nothing scrolls when those chords hold no active note.
   @MainActor func generate(_ entry: GenerateEntry) {
     let trackId = entry.trackId
     guard let snapshot,
@@ -823,13 +825,16 @@ class ChordLabState: NSObject, ObservableObject {
                                                 sevenths: generateSevenths, lineage: clipboardToken) else { return }
     let errors = errorSerial
     let snapshots = snapshotSerial
+    let revision = snapshot.revision
     let lineage = clipboardToken
     send(command: command)
     let outcome = GenerateOutcome(errorsBefore: errors, errorsAfter: errorSerial, snapshotsBefore: snapshots,
-                                  snapshotsAfter: snapshotSerial, lineageBefore: lineage, lineageAfter: clipboardToken)
+                                  snapshotsAfter: snapshotSerial, revisionBefore: revision,
+                                  revisionAfter: self.snapshot?.revision, lineageBefore: lineage,
+                                  lineageAfter: clipboardToken)
     if let take = outcome.refusedTake(for: entry) {
       editRoll(trackId: trackId) { state, _, _ in state.refusedTakes[entry.pattern] = take }
-    } else if outcome == .applied, rolls.states[trackId].refusedTakes[entry.pattern] != nil {
+    } else if outcome.forgetsRefusedTake, rolls.states[trackId].refusedTakes[entry.pattern] != nil {
       editRoll(trackId: trackId) { state, _, _ in state.refusedTakes[entry.pattern] = nil }
     }
     guard outcome.reveals, let written = self.snapshot?.track(id: trackId),

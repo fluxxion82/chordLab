@@ -41,9 +41,10 @@ struct RollViewState: Equatable {
   /// The takes the engine refused on this track, by pattern (generate takes plan clarification 4), empty at first:
   /// the take a generate sent when the same document refused it (`GenerateOutcome.refusedTake(for:)`), so the next
   /// click on that pattern, ticked or not, sends this take + 1 (`GenerateOptions.sentTake`) instead of re-sending a
-  /// take over a track limit forever. An applied generate of the pattern removes its entry (`ChordLabState.generate`);
-  /// a loaded document clears them all (`RollViewStates.resetRefusedTakes`). The track's takes and its tick are the
-  /// engine's (the snapshot's `generated` and `takes`), never kept here.
+  /// take over a track limit forever. An applied generate of the pattern removes its entry (`ChordLabState.generate`;
+  /// one that changed nothing does not, `GenerateOutcome.unchanged`); a loaded document clears them all
+  /// (`RollViewStates.resetRefusedTakes`). The track's takes and its tick are the engine's (the snapshot's
+  /// `generated` and `takes`), never kept here.
   var refusedTakes: [GeneratePattern: Int] = [:]
   /// The gesture machine's state: the drag preview, the hidden notes, the rubber band and the insert marker the
   /// canvas draws.

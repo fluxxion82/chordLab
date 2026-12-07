@@ -1969,8 +1969,13 @@ extension Harness {
 /// How the stub shell answers a generate command in the `generate-state` checks (generators design G11), inside the
 /// send as the plug-in does.
 enum GenerateAnswer {
-  /// The new snapshot, in the same document: the generate was applied (`GenerateDocument.apply`).
+  /// The new snapshot, in the same document: the generate was applied (`GenerateDocument.apply`), its content
+  /// revision one higher.
   case snapshot
+  /// The current snapshot again, in the same document, its content revision unchanged: the generate was accepted but
+  /// its result equals the current notes (plan clarification 8: a no-op that records nothing), as the plug-in pushes
+  /// a snapshot after every accepted command.
+  case unchanged
   /// An error, in the same document: the generate was refused (a track limit, say); the document is unchanged.
   case error
   /// Another document's token, then its snapshot (`GenerateDocument.loaded`): a host state load replaced the
@@ -1982,8 +1987,9 @@ enum GenerateAnswer {
 
 /// One document's Generate history as the stub engine keeps it between replies (generate takes design K6): per track
 /// the record of the last generate (family, pattern, the take as the engine reduced it, the take count) and the last
-/// take written per pattern, non-zero only, as the engine writes `generated` and `takes` into a snapshot. Every
-/// applied generate counts as one that changed the notes (the stub writes no notes).
+/// take written per pattern, non-zero only, as the engine writes `generated` and `takes` into a snapshot, and the
+/// content revision. Every applied generate counts as one that changed the notes (the stub writes no notes), so it
+/// moves the revision; a no-op answer (`GenerateAnswer.unchanged`) leaves the document and its revision alone.
 struct GenerateDocument {
   /// A track's `generated` record.
   struct Record {
@@ -1996,6 +2002,9 @@ struct GenerateDocument {
   var records: [Int: Record] = [:]
   /// Track, then family, then pattern wire name, then the last take (never 0: a take 0 is left out).
   var takes: [Int: [String: [String: Int]]] = [:]
+  /// The store's content revision (`DocumentStore::revision`): `snapshot-tracks.json`'s 15 to begin with, one more
+  /// after every applied generate (a commit that changed the notes), never moved by a no-op.
+  var revision: UInt64 = 15
 
   /// The engine's take count of a pattern (`takeCount`, engine/include/chordlab/generate.h and generate_lead.h): 64
   /// for bass Riff, lead Motif and lead Pentatonic riff, 1 for every other pattern.
@@ -2008,7 +2017,8 @@ struct GenerateDocument {
 
   /// A generate command applied as the engine applies one that changes the notes (generate takes design K6, K8):
   /// `variation` reduced modulo the pattern's take count (a one-take pattern's every variation is take 0; Riff, Motif
-  /// and Pentatonic riff wrap at 64) becomes the track's record and the pattern's last take (left out when 0).
+  /// and Pentatonic riff wrap at 64) becomes the track's record and the pattern's last take (left out when 0), and
+  /// the content revision moves by one.
   mutating func apply(_ command: [String: Any]) {
     guard let cmd = command["cmd"] as? String, let trackId = command["trackId"] as? Int,
           let pattern = command["pattern"] as? String, let variation = command["variation"] as? Int else { return }
@@ -2021,13 +2031,14 @@ struct GenerateDocument {
     familyTakes[pattern] = take == 0 ? nil : take
     track[family] = familyTakes.isEmpty ? nil : familyTakes
     takes[trackId] = track.isEmpty ? nil : track
+    revision += 1
   }
 
   /// The document ("doc-2") the `otherLineage` answer loads: Lead (2) last written by Motif's take 7 of 64, with
-  /// Pentatonic riff's take 3 written before it; no other track has a record or a take.
+  /// Pentatonic riff's take 3 written before it; no other track has a record or a take; another store's revision.
   static let loaded = GenerateDocument(
     records: [2: Record(family: "lead", pattern: "motif", take: 7, takeCount: 64)],
-    takes: [2: ["lead": ["motif": 7, "pentatonicRiff": 3]]])
+    takes: [2: ["lead": ["motif": 7, "pentatonicRiff": 3]]], revision: 3)
 }
 
 /// What the stub shell answers a generate command with, and the document it keeps; a check may change the answer
@@ -2059,7 +2070,8 @@ extension Harness {
   }
 
   /// `snapshot-tracks.json` with a third track, Other (id 3, a copy of Lead): Bass 1, Lead 2, Other 3; four chords,
-  /// chords 2 and 3 selected, so every menu's first group is the selection's (`scope` [2, 3]). Each track carries
+  /// chords 2 and 3 selected, so every menu's first group is the selection's (`scope` [2, 3]); `document`'s content
+  /// revision as `revision`. Each track carries
   /// `document`'s record as `generated` and its takes as `takes`, as the engine writes them; the empty document (the
   /// first snapshot of every state) carries neither, so no entry is ticked, no group has "again", and an entry with
   /// nothing refused sends take 0.
@@ -2080,12 +2092,14 @@ extension Harness {
         if let takes = document.takes[id] { tracks[i]["takes"] = takes }
       }
       object["tracks"] = tracks
+      object["revision"] = document.revision
     }
   }
 
   /// A state on `defaults` (lineage "doc-1") fed `generateSnapshot()` of an empty document, whose stub shell answers
   /// a generate command inside the send as `box` says, keeping the document in `box` between replies: applied (the
-  /// command's record and take written into the document, then its snapshot), an error (the document unchanged),
+  /// command's record and take written into the document, its revision moved, then its snapshot), unchanged (the
+  /// same document's snapshot again, its revision too), an error (the document unchanged),
   /// another document ("doc-2", `GenerateDocument.loaded`, replacing the kept one) and its snapshot, or nothing.
   /// Other commands get no answer.
   func generateState(defaults: UserDefaults = MemoryDefaults(),
@@ -2099,6 +2113,8 @@ extension Harness {
       switch box.answer {
       case .snapshot:
         box.document.apply(message.json ?? [:])
+        state.applySnapshot(json: generateSnapshot(box.document))
+      case .unchanged:
         state.applySnapshot(json: generateSnapshot(box.document))
       case .error: state.applyError(json: Data(#"{"schema":1,"error":"a track holds at most 1024 notes"}"#.utf8))
       case .otherLineage:
@@ -2213,6 +2229,7 @@ extension Harness {
     checkGenerateSevenths()
     checkGenerateLineageReset()
     checkGenerateClicks()
+    checkGenerateUnchanged()
     checkGenerateOtherDocument()
     checkGenerateMenuMarks()
   }
@@ -2220,17 +2237,18 @@ extension Harness {
   /// `pattern` clicked on track `trackId`, every clicked pattern's refused take seeded (`seedRefusedTakes`): the
   /// entry sends the refused take + 1; a refusal by the same document remembers that take on that track and pattern
   /// only; an applied generate forgets that pattern's refused take only; another document's answer forgets them all;
-  /// no answer changes nothing; an entry drawn before its refused take changed sends nothing; with nothing refused the
-  /// entry sends the snapshot's take, 0. Every click is checked against all it sent: one message, the whole command,
-  /// or none.
+  /// an accepted no-op (the revision unchanged, plan clarification 8) and no answer change nothing; an entry drawn
+  /// before its refused take changed sends nothing; with nothing refused the entry sends the snapshot's take, 0.
+  /// Every click is checked against all it sent: one message, the whole command, or none.
   func checkGenerateRefusedTakes(_ pattern: GeneratePattern, trackId: Int) {
     let name = "\(pattern.title) on track \(trackId)"
     let key = Self.takeKey(trackId, pattern)
     print("  -- \(name)")
-    for answer in [GenerateAnswer.snapshot, .error, .otherLineage, .none] {
+    for answer in [GenerateAnswer.snapshot, .error, .otherLineage, .none, .unchanged] {
       let label: String
       switch answer {
       case .snapshot: label = "a (applied)"
+      case .unchanged: label = "g (accepted, unchanged)"
       case .error: label = "b (refused)"
       case .otherLineage: label = "c (another lineage)"
       case .none: label = "d (no answer)"
@@ -2260,14 +2278,16 @@ extension Harness {
       case .snapshot: expected[key] = nil
       case .error: expected[key] = seeded + 1
       case .otherLineage: expected = [:]
-      case .none: break
+      case .none, .unchanged: break
       }
       let after = refusedTakes(state)
       check(after == expected,
             "\(name) \(label): refused takes \(after) (expected \(expected)): "
               + (answer == .snapshot ? "the applied pattern's is forgotten, every other stays"
                  : answer == .error ? "the refused take is remembered on this track and pattern only"
-                 : answer == .otherLineage ? "the loaded document forgot them all" : "nothing changed"))
+                 : answer == .otherLineage ? "the loaded document forgot them all"
+                 : answer == .unchanged ? "a generate that changed nothing is not an applied one: nothing changed"
+                 : "nothing changed"))
       if answer == .otherLineage {
         check(state.clipboardToken == "doc-2", "\(name) \(label): the answer came from another document")
       }
@@ -2529,7 +2549,8 @@ extension Harness {
   /// A click of each kind on one state whose stub keeps each track's record and takes (generate takes plan Task 7,
   /// clarifications 4, 7, 9): Stepwise's first click and a click on it ticked; three Riff clicks counting up; "again";
   /// another pattern's stored take; a refusal, which keeps the tick and moves the next click on; a refused "again",
-  /// which remembers nothing. Every click is checked against all it sent.
+  /// which neither stores nor clears a refused take, then an applied one, which clears it. Every click is checked
+  /// against all it sent.
   func checkGenerateClicks() {
     print("  -- a click of each kind")
     let box = GenerateAnswerBox()
@@ -2609,15 +2630,66 @@ extension Harness {
           "clicks 6: applied, the title reads \"Riff · take 6 of 64\" (\(applied?.menuTitle ?? "none")) and the "
             + "refused take is forgotten")
 
-    // 7. A refused "again" remembers nothing: every entry sends what it sent before.
+    // 7. A refused "again" neither stores nor clears a refused take; an applied one clears it. Riff is recorded at
+    // take 5 (of 64) and its last take is 5: its ordinary click sends 6, "again" sends 5.
     box.answer = .error
+    clickGenerate(state, shell, patternEntry(state, 1, riff), sends: 6, "clicks 7: the ticked Riff sends 6, refused")
+    check(state.rolls.states[1].refusedTakes == [riff: 6] && patternEntry(state, 1, riff)?.take == 7,
+          "clicks 7: the editor remembers take 6 and Riff's next click sends 7 "
+            + "(\(patternEntry(state, 1, riff)?.take ?? -1))")
     let againSix = againEntry(state, 1)
     clickGenerate(state, shell, againSix, sends: 5,
-                  "clicks 7: \"\(againSix?.menuTitle ?? "again")\" sends the ticked take 5, refused")
-    check(state.rolls.states[1].refusedTakes.isEmpty && patternEntry(state, 1, riff)?.take == 6
+                  "clicks 7: \"\(againSix?.menuTitle ?? "again")\" sends the recorded take 5, refused")
+    check(state.rolls.states[1].refusedTakes == [riff: 6] && patternEntry(state, 1, riff)?.take == 7
             && againEntry(state, 1)?.take == 5,
-          "clicks 7: a refused again remembers nothing: Riff still sends 6, again still 5 (refused takes "
-            + "\(state.rolls.states[1].refusedTakes.count))")
+          "clicks 7: the refused again neither stored nor cleared a take: refused still 6, Riff still sends 7, "
+            + "again still 5 (Riff \(patternEntry(state, 1, riff)?.take ?? -1))")
+    box.answer = .snapshot
+    clickGenerate(state, shell, againEntry(state, 1), sends: 5, "clicks 7: again sends the recorded take 5, applied")
+    check(state.rolls.states[1].refusedTakes.isEmpty && patternEntry(state, 1, riff)?.take == 6
+            && patternEntry(state, 1, riff)?.menuTitle == "Riff · take 6 of 64",
+          "clicks 7: the applied again cleared the refused take: Riff, still take 6 of 64, sends its last take 5 + 1 "
+            + "(\(patternEntry(state, 1, riff)?.take ?? -1))")
+    clickGenerate(state, shell, patternEntry(state, 1, riff), sends: 6,
+                  "clicks 7: the next ordinary Riff click sends 6")
+  }
+
+  /// A generate the engine accepts but whose result equals the current notes (plan clarification 8: a no-op that
+  /// records nothing; the snapshot it answers with keeps the content revision) is not an applied generate (plan
+  /// clarification 4): it neither stores nor clears a refused take, and the menu keeps its tick and title.
+  func checkGenerateUnchanged() {
+    print("  -- a generate that changed nothing")
+    let box = GenerateAnswerBox()
+    let (state, shell) = generateState(box: box)
+    let riff = GeneratePattern.bass(.riff)
+    // Riff on Bass (1) three times: recorded at take 2 of 64, its last take 2.
+    for take in 0..<3 {
+      clickGenerate(state, shell, patternEntry(state, 1, riff), sends: take, "unchanged 1: Riff click \(take + 1)")
+    }
+    box.answer = .error
+    clickGenerate(state, shell, patternEntry(state, 1, riff), sends: 3, "unchanged 2: the ticked Riff sends 3, refused")
+    check(state.rolls.states[1].refusedTakes == [riff: 3], "unchanged 2: the editor remembers take 3")
+    box.answer = .unchanged
+    let revision = state.snapshot?.revision
+    let errors = state.errorSerial
+    clickGenerate(state, shell, patternEntry(state, 1, riff), sends: 4,
+                  "unchanged 3: Riff sends the refused take 3 + 1, answered by an unchanged snapshot")
+    let after = patternEntry(state, 1, riff)
+    check(state.snapshot?.revision == revision && revision != nil && state.errorSerial == errors,
+          "unchanged 3: the answer kept the revision (\(revision.map(String.init) ?? "none") -> "
+            + "\(state.snapshot?.revision.map(String.init) ?? "none")) and carried no error")
+    check(state.rolls.states[1].refusedTakes == [riff: 3] && after?.take == 4
+            && after?.menuTitle == "Riff · take 3 of 64" && after?.isTicked == true,
+          "unchanged 3: the refused take 3 is still remembered, Riff still sends 4 and still reads \"Riff · take 3 of "
+            + "64\" (\(after?.menuTitle ?? "none"), sends \(after?.take ?? -1), refused "
+            + "\(state.rolls.states[1].refusedTakes[riff] ?? -1))")
+    clickGenerate(state, shell, after, sends: 4, "unchanged 4: the next click on Riff sends 4 again, unchanged")
+    box.answer = .snapshot
+    clickGenerate(state, shell, patternEntry(state, 1, riff), sends: 4, "unchanged 5: Riff sends 4, applied")
+    check(state.rolls.states[1].refusedTakes.isEmpty
+            && patternEntry(state, 1, riff)?.menuTitle == "Riff · take 5 of 64",
+          "unchanged 5: the applied generate forgot the refused take; Riff reads take 5 of 64 "
+            + "(\(patternEntry(state, 1, riff)?.menuTitle ?? "none"))")
   }
 
   /// An answer from another document (a host state load during the send): the menu shows that document's own tick and
