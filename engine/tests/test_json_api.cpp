@@ -7510,7 +7510,8 @@ TEST_CASE("state: a state from before records and takes loads with neither and s
         CHECK(t.takes == TrackTakes{});
     }
     CHECK(stateJson(loaded, width, height) == text);
-    for (const json& t : shellSnapshot(loaded).at("tracks")) {
+    const json snapshot = shellSnapshot(loaded);  // named: a range-for over a temporary's member dangles in C++17
+    for (const json& t : snapshot.at("tracks")) {
         CHECK_FALSE(t.contains("generated"));
         CHECK_FALSE(t.contains("takes"));
     }
