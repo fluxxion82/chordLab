@@ -93,8 +93,9 @@ inline bool operator!=(const TrackTakes& a, const TrackTakes& b) noexcept {
 /// A lane of notes over the progression (D1). `id` is in 1..INT_MAX-1, unique within a `DocumentStore` and
 /// never reused. `name` is any UTF-8 string of at most `kMaxTrackNameBytes` bytes (it may be empty, see
 /// `DocumentStore::patchTrack`). `notes` are sorted by (derived start, pitch, id) after every store edit.
-/// `mute`, `solo` and `takes` are live state (`DocumentStore::setTrackMute` / `setTrackSolo`: no history, kept by
-/// undo and redo by track id), the rest, `generated` included, is undoable content. `operator==` compares every
+/// `mute`, `solo` and `takes` are live state (`mute` and `solo` via `setTrackMute` / `setTrackSolo`, `takes` by an
+/// applied Generate: no history, kept by undo and redo by track id), the rest, `generated` included, is undoable
+/// content. `operator==` compares every
 /// field, `takes` too.
 struct Track {
     int id;

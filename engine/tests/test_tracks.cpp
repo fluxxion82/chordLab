@@ -3490,6 +3490,12 @@ TEST_CASE("noteFingerprint: the pinned FNV-1a 64 values") {
     CHECK(noteFingerprint({b, a}, ids) == 0xb54cde3b71eec043ULL);
     const TrackNote c = fpNote(12, 1, 0, 60, 960, 100);
     CHECK(noteFingerprint({a, b, c}, ids) == 0xe9dc2e12cb0e13c2ULL);
+    // Canonical order (anchor, offset, pitch, length, velocity) differs from id order, input order and every other
+    // permutation of the five-value key, so this pin fixes the sort order, which the state stores (clarification 1).
+    const std::vector<TrackNote> mixed = {fpNote(1, 2, 0, 72, 480, 90),  fpNote(2, 1, 480, 60, 240, 100),
+                                          fpNote(3, 1, 0, 64, 480, 80),  fpNote(4, 1, 0, 60, 960, 100),
+                                          fpNote(5, 1, 0, 60, 480, 110), fpNote(6, 1, 0, 60, 960, 70)};
+    CHECK(noteFingerprint(mixed, {1, 2}) == 0x1553c794d6fa13d6ULL);  // two independent Python scripts
 }
 
 TEST_CASE("noteFingerprint: ids and input order do not matter, every other field does") {

@@ -266,8 +266,8 @@ chordlab::Document resolveDoc() {
     chordlab::Document doc;
     doc.sections.push_back(chordlab::Section{11, "Verse", 0, 0});
     doc.sections.push_back(chordlab::Section{12, "", 1, 2});
-    doc.tracks.push_back(chordlab::Track{5, "Bass", chordlab::TrackRole::Bass, false, false, {}});
-    doc.tracks.push_back(chordlab::Track{8, "Lead", chordlab::TrackRole::Lead, false, false, {}});
+    doc.tracks.push_back(chordlab::Track{5, "Bass", chordlab::TrackRole::Bass, false, false, {}, {}, {}});
+    doc.tracks.push_back(chordlab::Track{8, "Lead", chordlab::TrackRole::Lead, false, false, {}, {}, {}});
     return doc;
 }
 

@@ -44,9 +44,11 @@ std::optional<TrackRole> trackRoleFromName(std::string_view name) noexcept {
 
 std::uint64_t noteFingerprint(const std::vector<TrackNote>& notes, const std::vector<int>& chordIds) {
     using Key = std::tuple<int, std::int32_t, int, std::int32_t, int>;
+    std::vector<int> sortedIds = chordIds;
+    std::sort(sortedIds.begin(), sortedIds.end());
     std::vector<Key> keys;
     for (const TrackNote& n : notes) {
-        if (std::find(chordIds.begin(), chordIds.end(), n.anchorEventId) != chordIds.end()) {
+        if (std::binary_search(sortedIds.begin(), sortedIds.end(), n.anchorEventId)) {
             keys.emplace_back(n.anchorEventId, n.offsetTick, n.pitch, n.lengthTicks, n.velocity);
         }
     }
