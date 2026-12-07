@@ -529,6 +529,7 @@ final class SnapshotTests: XCTestCase {
     "snapshot-feel.json",
     "snapshot-tracks.json",
     "snapshot-fit.json",
+    "snapshot-generated.json",
     "state-progression.json",
     "link-state-leader.json",
     "link-state-follower.json",

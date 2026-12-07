@@ -123,6 +123,22 @@ enum GeneratePattern: Hashable {
     }
   }
 
+  /// The pattern a snapshot names by `family` and engine wire name (`TrackGeneratedJSON`, `TrackJSON.takes`): the
+  /// same wire name in two families ("followFeel", "arpeggio") is two patterns. Nil for a family or a name this
+  /// build does not know.
+  init?(family: String, wireName: String) {
+    switch GenerateFamily(rawValue: family) {
+    case .bass?:
+      guard let pattern = BassPattern(rawValue: wireName) else { return nil }
+      self = .bass(pattern)
+    case .lead?:
+      guard let pattern = LeadPattern(rawValue: wireName) else { return nil }
+      self = .lead(pattern)
+    case nil:
+      return nil
+    }
+  }
+
   /// Whether the pattern has takes (a `variation` the track keeps, `GenerateTakes`): Riff, Motif and Pentatonic riff
   /// (generators design G11), the patterns the engine accepts a non-zero `variation` for.
   var hasTakes: Bool {
@@ -140,6 +156,41 @@ enum GeneratePattern: Hashable {
     case .lead(let pattern): return hasTakes || pattern.arpeggioDirection != nil
     }
   }
+}
+
+/// What the engine's snapshot says about one track's Generate history (generate takes design K6): the pattern whose
+/// record is current (`ticked`) and the last take written per pattern. Built from the track's `generated` and `takes`;
+/// a family or pattern name this build does not know gives no tick and no take.
+struct GenerateTrackTakes: Equatable {
+  /// The ticked pattern: the track's notes were last written by `pattern`'s take `take` of `takeCount`.
+  struct Ticked: Equatable {
+    let pattern: GeneratePattern
+    let take: Int
+    let takeCount: Int
+  }
+
+  /// The pattern whose record is current, nil when there is none or this build does not know its name.
+  let ticked: Ticked?
+  private let byPattern: [GeneratePattern: Int]
+
+  /// Reads `track`'s `generated` and `takes`; unknown names are dropped.
+  init(_ track: TrackJSON) {
+    if let record = track.generated, let pattern = GeneratePattern(family: record.family, wireName: record.pattern) {
+      ticked = Ticked(pattern: pattern, take: record.take, takeCount: record.takeCount)
+    } else {
+      ticked = nil
+    }
+    var taken: [GeneratePattern: Int] = [:]
+    for (family, entries) in track.takes ?? [:] {
+      for (name, take) in entries {
+        if let pattern = GeneratePattern(family: family, wireName: name) { taken[pattern] = take }
+      }
+    }
+    byPattern = taken
+  }
+
+  /// The last take written for `pattern`: 0 when the snapshot has none.
+  func take(for pattern: GeneratePattern) -> Int { byPattern[pattern] ?? 0 }
 }
 
 /// One take number per take pattern (`GeneratePattern.hasTakes`) of one track, 0…63, all 0 at first. Stored sparsely

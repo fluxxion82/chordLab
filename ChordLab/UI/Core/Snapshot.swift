@@ -340,6 +340,21 @@ struct TrackJSON: Codable, Equatable, Identifiable {
   let solo: Bool
   let audible: Bool
   let notes: TrackNotesJSON
+  /// The last Generate that changed this track's notes, present only while it is current (every chord it wrote over
+  /// still exists and the notes are as it left them); absent from older builds (generate takes design K6).
+  var generated: TrackGeneratedJSON? = nil
+  /// The last take written per pattern, `[family: [pattern wire name: take]]`, non-zero entries only; absent when
+  /// empty and from older builds (generate takes design K6).
+  var takes: [String: [String: Int]]? = nil
+}
+
+/// A track's current Generate record (generate takes design K6): the family and wire name of the pattern that wrote
+/// the notes, the take it wrote (already reduced) and how many takes that pattern has.
+struct TrackGeneratedJSON: Codable, Equatable {
+  let family: String
+  let pattern: String
+  let take: Int
+  let takeCount: Int
 }
 
 /// One row of the fit list (fit design F6, F9): a chord that could replace the target's, with how well the notes
