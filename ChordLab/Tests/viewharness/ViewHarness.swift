@@ -2669,12 +2669,17 @@ extension Harness {
     box.answer = .error
     clickGenerate(state, shell, patternEntry(state, 1, riff), sends: 3, "unchanged 2: the ticked Riff sends 3, refused")
     check(state.rolls.states[1].refusedTakes == [riff: 3], "unchanged 2: the editor remembers take 3")
+    check(state.lastError != nil, "unchanged 2: the refusal shows its error")
     box.answer = .unchanged
     let revision = state.snapshot?.revision
     let errors = state.errorSerial
     clickGenerate(state, shell, patternEntry(state, 1, riff), sends: 4,
                   "unchanged 3: Riff sends the refused take 3 + 1, answered by an unchanged snapshot")
     let after = patternEntry(state, 1, riff)
+    // A snapshot did arrive: only `applySnapshot` clears the refusal's error, so without this the check would also pass
+    // if the unchanged answer sent nothing at all.
+    check(state.lastError == nil,
+          "unchanged 3: the answer is a snapshot, which cleared the refusal's error (\(state.lastError ?? "none"))")
     check(state.snapshot?.revision == revision && revision != nil && state.errorSerial == errors,
           "unchanged 3: the answer kept the revision (\(revision.map(String.init) ?? "none") -> "
             + "\(state.snapshot?.revision.map(String.init) ?? "none")) and carried no error")
