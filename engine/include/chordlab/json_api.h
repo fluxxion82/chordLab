@@ -119,7 +119,9 @@ struct SnapshotExtras {
 ///  "ticksPerBeat":960, "revision":7,
 ///  "tracks":[{"id":1,"name":"Bass","role":"bass","mute":false,"solo":false,"audible":true,
 ///             "notes":{"id":[1,...],"pitch":[36,...],"start":[0,...],"length":[960,...],"velocity":[100,...],
-///                      "anchor":[1,...],"offset":[0,...],"active":[true,...]}}, ...],
+///                      "anchor":[1,...],"offset":[0,...],"active":[true,...]},
+///             "generated":{"family":"bass","pattern":"riff","take":5,"takeCount":64},
+///             "takes":{"bass":{"riff":5},"lead":{"motif":3}}}, ...],
 ///  "chordsMuted":false, "chordsSolo":false, "chordsAudible":true,
 ///  "noteSelection":{"trackId":1,"ids":[1]}|null,
 ///  "trackLimits":{"maxTracks":4,"maxNotesPerTrack":1024,"minNoteTicks":30,"maxPolyphony":8,"maxOnsetsPerBeat":15},
@@ -320,7 +322,14 @@ struct SnapshotExtras {
 ///   empty array. `start` is the derived absolute tick, `noteStart` (the anchor's boundary plus the offset, so the UI
 ///   never resolves anchors), `anchor` the id of the chord it belongs to, `offset` the ticks into it, `active`
 ///   `noteActive` (false once its chord is shorter than its offset: kept and drawn, not played). `tracks` is empty
-///   without tracks. (The state JSON keeps one object per note.)
+///   without tracks. (The state JSON keeps one object per note.) Two optional members per track (generate takes
+///   design K6, K7): `generated` `{family, pattern, take, takeCount}` only while the track's record is current
+///   (`generatedIsCurrent`, tracks.h: every recorded chord still exists and the notes anchored to them match the
+///   record's fingerprint), absent otherwise and on a track that never generated: `family` "bass" or "lead"
+///   (`generateFamilyName`), `pattern` that family's wire name (`bassPatternName` / `leadPatternName`), `take` the
+///   reduced take that wrote the notes (0..takeCount - 1, wire takes count from 0), `takeCount` the pattern's
+///   `takeCount` (generate.h); no fingerprint and no chord list. `takes` the last take written per pattern, in the
+///   state's shape (below), present only when one is non-zero.
 /// - `chordsMuted`, `chordsSolo`: `Document::chordsMuted` / `chordsSolo`; `chordsAudible`: `chordsAudible(doc)`.
 /// - `noteSelection`: `extras.noteSelection` as `{"trackId":n,"ids":[...]}`, normalised against `doc` as
 ///   `selectedEventIds` is: the ids the track holds, in its note order, once each; null when the selection is empty,
@@ -604,7 +613,9 @@ bool applyCommandJson(DocumentStore& store, std::string_view json, std::string& 
 ///             "inversion":0,"octave":0,"manualVoicing":false}, ...],
 ///  "sections":[{"id":1,"name":"Verse","colourIndex":0,"firstEventIndex":0}, ...],
 ///  "tracks":[{"id":1,"name":"Bass","role":"bass","mute":false,"solo":false,
-///             "notes":[{"id":1,"pitch":36,"anchor":1,"offset":0,"length":960,"velocity":100}, ...]}, ...],
+///             "notes":[{"id":1,"pitch":36,"anchor":1,"offset":0,"length":960,"velocity":100}, ...],
+///             "generated":{"family":"bass","pattern":"riff","take":5,"chords":[1,2,3,4],"notes":"24772a61b67050b3"},
+///             "takes":{"bass":{"riff":5},"lead":{"motif":3}}}, ...],
 ///  "chordsMuted":false, "chordsSolo":false,
 ///  "nextId":2, "nextSectionId":2, "nextTrackId":2, "nextNoteId":2, "editor":{"width":900,"height":620}}
 /// ```
@@ -622,10 +633,20 @@ bool applyCommandJson(DocumentStore& store, std::string_view json, std::string& 
 /// (`anchor` its chord's id, `offset` and `length` in ticks, no derived start), and the two counters
 /// (`DocumentStore::nextTrackId` / `nextNoteId`) so ids stay unused after a reload; the note selection, the revision and the fit target
 /// are live and not written. A build from before tracks ignores these keys and drops the tracks on its next save.
+/// Two optional members per track came after those (generate takes design K6, K9), still schema 1: `generated`, the
+/// track's record of the last Generate that changed its notes (`Track::generated`), written whenever the track has
+/// one, current or not, as `{family, pattern, take, chords, notes}`: `family` "bass" or "lead", `pattern` that
+/// family's wire name, `take` the reduced take, `chords` the recorded chord ids ascending, `notes` the record's
+/// `noteFingerprint` as exactly 16 lowercase hex digits (a string: a JSON number would lose bits in Swift); and
+/// `takes` (`Track::takes`, live state saved with the set) as `{"bass": {"<wire name>": take, ...}, "lead": {...}}`
+/// holding only the non-zero entries, a family left out when it has none and the member left out when both are. A
+/// track without a record and with every take zero writes neither, so its text is what it was before them. A build
+/// from before them ignores both and drops them on its next save.
 /// Size: the largest state the store can hold (`kMaxChords` chords, a section on each, every section and track name at
 /// its byte bound of control characters, which escape to six bytes each, `kMaxTracks` tracks of `kMaxNotesPerTrack`
-/// inactive notes with eight-digit offsets and seven-digit lengths, every id ten digits) is pinned by
-/// test_json_api.cpp under `kMaxJsonBytes`, so a saved state always loads.
+/// inactive notes with eight-digit offsets and seven-digit lengths, every id ten digits, and on every track the
+/// largest valid record, the longest pattern name over all `kMaxChords` chord ids, and take 63 for each of the three
+/// patterns with takes) is pinned by test_json_api.cpp under `kMaxJsonBytes`, so a saved state always loads.
 ///
 /// The instance block (per-track instruments plan I11). With `instance == nullptr` the text is exactly the above,
 /// byte for byte. With an instance it is that text with one more top-level member appended after everything else
@@ -684,6 +705,16 @@ std::string stateJson(const DocumentStore& store, int editorWidth = kDefaultEdit
 /// outside D1's domain, repeated ids, notes out of their (start, pitch, id) order, a name over `kMaxTrackNameBytes`,
 /// more than `kMaxTracks` tracks or `kMaxNotesPerTrack` notes, or the playback limits over the active notes of every
 /// track, muted ones included) rejects the whole state as `"tracks" rejected: <validateTracks' reason>`.
+/// A track's optional `generated` and `takes` (generate takes design K9) never reject a state and never reach
+/// `error`: a newer build may write names this one does not know. Absent, the track has no record and every take is
+/// zero. `generated` is kept only when it is an object whose `family` and `pattern` are names this build knows (the
+/// pattern in that family's table), whose `take` is an integer in 0..takeCount(pattern) - 1, whose `chords` is an
+/// array of 1..`kMaxChords` entries (counted before repeats are dropped), each an integer > 0 and below the state's
+/// `nextId` (an id no chord has any more is fine: the record is then simply not current), stored ascending once each,
+/// and whose `notes` is exactly 16 lowercase hex digits; anything else drops the whole record and nothing more.
+/// `takes` is read entry by entry: an entry is kept when its family and pattern are known and its take is an integer
+/// in 0..takeCount(pattern) - 1 (so a pattern with one take holds only 0); any other entry, a family member that is
+/// not an object or an unknown family is skipped and the rest kept; a `takes` that is not an object is ignored.
 ///
 /// The instance block (`instance`, optional; see `stateJson`). On success `*instance` (when `instance` is non-null)
 /// is set: to the block when the state has one, else to empty (a state saved before linking, or by a caller that

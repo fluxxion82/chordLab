@@ -5,6 +5,8 @@
 // To regenerate after a deliberate contract change:
 //     CHORDLAB_UPDATE_FIXTURES=1 build/engine_tests -tc="golden fixtures*"
 // (the test rewrites the files, still passes, and a second run without the variable proves equality).
+// snapshot-generated.json and state-generated.json have a test case each, so either can be written alone by naming
+// exactly that test case with -tc (update mode rewrites whatever the filter selects).
 //
 // The four link-state-*.json files are `linkStateJson` of views of real registries and endpoints (link.h), built
 // with fixed instance ids, fixed lineages, a counting uid generator and a registry clock the test drives, so they
@@ -18,6 +20,7 @@
 
 #include "chordlab/chord.h"
 #include "chordlab/document.h"
+#include "chordlab/generate.h"
 #include "chordlab/json_api.h"
 #include "chordlab/link.h"
 #include "chordlab/palette.h"
@@ -237,6 +240,44 @@ std::string snapshotFit() {
     return snapshotOf(fitStore());
 }
 
+/// The progression fixture with generated tracks (generate takes design K6, K7), no note selection:
+/// - track 1 "Bass" (bass): Roots, then Riff take 5 over every chord: its record is bass Riff take 5 of 64 over
+///   chords 1-4, current; its takes {bass riff 5};
+/// - track 2 "Lead" (lead): Motif take 3 over every chord, then Stepwise over Am and F (ids 2, 3): its record is lead
+///   Stepwise take 0 of 1 over chords 2 and 3, current (the Motif notes left in C and G7 are not in it); its takes
+///   {lead motif 3};
+/// - track 3 "Other" (other): Arpeggio over C (id 1), then its first note one semitone up: its record is lead
+///   Arpeggio take 0 over chord 1 but no longer current, so the state writes it and the snapshot does not; no takes.
+DocumentStore generatedFixtureStore() {
+    DocumentStore store = progressionStore(nullptr);
+    REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+    REQUIRE(store.addTrack(TrackRole::Lead) == 2);
+    REQUIRE(store.addTrack(TrackRole::Other) == 3);
+    std::string refusal;
+    REQUIRE_MESSAGE(store.generateBass(1, BassPattern::Roots, {}, GenerateOptions{}, &refusal), refusal);
+    REQUIRE_MESSAGE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{5, false}, &refusal), refusal);
+    REQUIRE_MESSAGE(store.generateLead(2, LeadPattern::Motif, {}, GenerateOptions{3, false}, &refusal), refusal);
+    REQUIRE_MESSAGE(store.generateLead(2, LeadPattern::Stepwise, {2, 3}, GenerateOptions{}, &refusal), refusal);
+    REQUIRE_MESSAGE(store.generateLead(3, LeadPattern::Arpeggio, {1}, GenerateOptions{}, &refusal), refusal);
+    const TrackNote first = store.doc().tracks.at(2).notes.at(0);
+    REQUIRE_MESSAGE(store.updateNotes(3, {NoteEdit{first.id, first.pitch + 1, {}, {}, {}}}, &refusal), refusal);
+    store.setNoteSelection(kNoTrackId, {});
+    const Document& doc = store.doc();
+    REQUIRE(generatedIsCurrent(doc, doc.tracks.at(0)));
+    REQUIRE(generatedIsCurrent(doc, doc.tracks.at(1)));
+    REQUIRE(doc.tracks.at(2).generated.has_value());
+    REQUIRE_FALSE(generatedIsCurrent(doc, doc.tracks.at(2)));
+    return store;
+}
+
+std::string stateGenerated() {
+    return stateJson(generatedFixtureStore(), 900, 600);
+}
+
+std::string snapshotGenerated() {
+    return snapshotOf(generatedFixtureStore());
+}
+
 }  // namespace
 
 TEST_CASE("golden fixtures: snapshots and state match the committed files byte for byte") {
@@ -261,9 +302,18 @@ TEST_CASE("golden fixtures: snapshots and state match the committed files byte f
     checkGolden("snapshot-fit.json", snapshotWithFit);
 }
 
+// Each in a test case of its own, so that it is written alone: CHORDLAB_UPDATE_FIXTURES=1 with -tc naming exactly one.
+TEST_CASE("golden fixtures: snapshot-generated.json matches the committed file byte for byte") {
+    checkGolden("snapshot-generated.json", snapshotGenerated());
+}
+
+TEST_CASE("golden fixtures: state-generated.json matches the committed file byte for byte") {
+    checkGolden("state-generated.json", stateGenerated());
+}
+
 TEST_CASE("golden fixtures: generated snapshots carry the documented top-level keys") {
-    for (const std::string& text :
-         {homeEmpty(), homeProgression(), browsingProgression(), snapshotFeel(), snapshotTracks(), snapshotFit()}) {
+    for (const std::string& text : {homeEmpty(), homeProgression(), browsingProgression(), snapshotFeel(),
+                                    snapshotTracks(), snapshotFit(), snapshotGenerated()}) {
         checkSnapshotShape(text);
     }
     const json empty = json::parse(homeEmpty());
@@ -394,6 +444,36 @@ TEST_CASE("golden fixtures: the tracks fixtures carry mixed mute and solo, an in
     CHECK(loaded.nextTrackId() == store.nextTrackId());
     CHECK(loaded.nextNoteId() == store.nextNoteId());
     CHECK(stateJson(loaded, 900, 600) == stateTracks());
+}
+
+TEST_CASE("golden fixtures: the generated fixtures carry current and stale records and takes, and round-trip") {
+    const json snapTracks = json::parse(snapshotGenerated()).at("tracks");
+    REQUIRE(snapTracks.size() == 3);
+    CHECK(snapTracks[0].at("generated") ==
+          json({{"family", "bass"}, {"pattern", "riff"}, {"take", 5}, {"takeCount", 64}}));
+    CHECK(snapTracks[0].at("takes") == json({{"bass", {{"riff", 5}}}}));
+    CHECK(snapTracks[1].at("generated") ==
+          json({{"family", "lead"}, {"pattern", "stepwise"}, {"take", 0}, {"takeCount", 1}}));
+    CHECK(snapTracks[1].at("takes") == json({{"lead", {{"motif", 3}}}}));
+    CHECK_FALSE(snapTracks[2].contains("generated"));  // stale: the notes were edited after the generate
+    CHECK_FALSE(snapTracks[2].contains("takes"));      // Arpeggio's take 0 is not written
+
+    const json stateTracksJson = json::parse(stateGenerated()).at("tracks");
+    REQUIRE(stateTracksJson.size() == 3);
+    CHECK(stateTracksJson[0].at("generated").at("chords") == json({1, 2, 3, 4}));
+    CHECK(stateTracksJson[1].at("generated").at("chords") == json({2, 3}));
+    CHECK(stateTracksJson[2].at("generated").at("pattern") == "arpeggio");  // written, current or not
+    CHECK(stateTracksJson[2].at("generated").at("chords") == json({1}));
+    CHECK_FALSE(stateTracksJson[2].contains("takes"));
+    for (const json& t : stateTracksJson) {
+        CHECK(t.at("generated").at("notes").get<std::string>().size() == 16);
+    }
+
+    DocumentStore loaded;
+    std::string error;
+    REQUIRE_MESSAGE(loadStateJson(loaded, stateGenerated(), error), error);
+    CHECK(loaded.doc() == generatedFixtureStore().doc());
+    CHECK(stateJson(loaded, 900, 600) == stateGenerated());
 }
 
 TEST_CASE("legacy fixture: state-legacy-tracks.json is a state saved before tracks") {
@@ -561,8 +641,9 @@ TEST_CASE("golden fixtures: the legacy Phase 1 snapshot is well formed and a sub
 
 TEST_CASE("golden fixtures: every state fixture loads as before without an instance block and empties the out-parameter") {
     // Read only: none of these files is rewritten here, whatever CHORDLAB_UPDATE_FIXTURES says.
-    for (const char* name : {"state-progression.json", "state-feel.json", "state-tracks.json", "state-legacy-phase1.json",
-                             "state-legacy-feel.json", "state-legacy-length.json", "state-legacy-tracks.json"}) {
+    for (const char* name : {"state-progression.json", "state-feel.json", "state-tracks.json", "state-generated.json",
+                             "state-legacy-phase1.json", "state-legacy-feel.json", "state-legacy-length.json",
+                             "state-legacy-tracks.json"}) {
         CAPTURE(name);
         std::string text;
         REQUIRE_MESSAGE(readFile(name, text), name << " missing");
