@@ -715,6 +715,9 @@ std::string stateJson(const DocumentStore& store, int editorWidth = kDefaultEdit
 /// `takes` is read entry by entry: an entry is kept when its family and pattern are known and its take is an integer
 /// in 0..takeCount(pattern) - 1 (so a pattern with one take holds only 0); any other entry, a family member that is
 /// not an object or an unknown family is skipped and the rest kept; a `takes` that is not an object is ignored.
+/// This tolerance is for members of a document that parses: text the JSON parser rejects as a whole (for example a
+/// number it cannot represent, such as 1e400, anywhere in the state) is malformed JSON and refused, as for every other
+/// member.
 ///
 /// The instance block (`instance`, optional; see `stateJson`). On success `*instance` (when `instance` is non-null)
 /// is set: to the block when the state has one, else to empty (a state saved before linking, or by a caller that

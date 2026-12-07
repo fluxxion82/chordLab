@@ -256,8 +256,8 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey);
 ///   same chords writes the same notes.
 /// Root-fifth's and Octaves' alternations stay counted from each chord's first hit, not restarted at bar lines.
 /// `options.sevenths` is read by `Arpeggio`, `Walking` and `Riff`; `options.variation` by `Riff` only (the store
-/// refuses a negative one, and a non-zero one for any other pattern; a negative value is reduced mathematically
-/// here). The result is baked: a later chord, feel or Loop change does not regenerate it. The document must satisfy
+/// refuses a negative one and reduces every non-negative one modulo `takeCount(pattern)`, generate takes design K8; a
+/// negative value is reduced mathematically here). The result is baked: a later chord, feel or Loop change does not regenerate it. The document must satisfy
 /// the store's invariants (as for `compile`).
 std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern,
                                         const std::vector<int>& scopeEventIds, GenerateOptions options = {});
@@ -479,8 +479,9 @@ int motifReflectIndex(int n, int base, int offset) noexcept;
 ///   P[`motifReflectIndex`(|P|, index of base, contour[k % 4])]. A chord with no Root or ChordTone in `P` (Db in
 ///   C major) is generated exactly as Motif generates it with `options.sevenths` off (T, never T'): the one place
 ///   this pattern leaves the key. `options.sevenths` never changes this pattern.
-/// `options.variation` is read by Motif and Pentatonic riff only and must be non-negative (the store refuses anything
-/// else; a negative value is reduced mathematically here); `options.sevenths` is read by the four arpeggios and Motif,
+/// `options.variation` is read by Motif and Pentatonic riff only (the store refuses a negative one and reduces every
+/// non-negative one modulo `takeCount(pattern)`, generate takes design K8; a negative value is reduced mathematically
+/// here); `options.sevenths` is read by the four arpeggios and Motif,
 /// through T', and by Guide tones. The result is baked: a later harmony, key, meter, feel, Loop or role change does not
 /// regenerate it. The document must satisfy the store's invariants (as for `compile`).
 std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern,

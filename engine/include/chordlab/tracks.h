@@ -104,8 +104,8 @@ struct Track {
     bool mute = false;
     bool solo = false;
     std::vector<TrackNote> notes;
-    std::optional<GeneratedRecord> generated;
-    TrackTakes takes;
+    std::optional<GeneratedRecord> generated{};
+    TrackTakes takes{};
 };
 
 inline bool operator==(const Track& a, const Track& b) noexcept {

@@ -131,9 +131,10 @@ bool takesKept(const Document& restored, const Document& current, const Document
 
 /// Runs `mutate`, checks it changed the document as exactly one undo step: undo restores the document from
 /// before and redo the document from after. Leaves the store in the "after" state. A track's `takes` are live state
-/// (generate takes design K6): undo keeps their current values, so the undo side compares the documents with the takes
-/// left out and checks separately that every track holds the takes it had after `mutate`. Unless `takesMayChange`
-/// (only a generate changes takes), `mutate` must also leave the takes of every track it kept as they were.
+/// (generate takes design K6): undo keeps their current values. Unless `takesMayChange` (only a generate changes
+/// takes), `mutate` must leave the takes of every track it kept as they were and the comparisons are the full ones.
+/// With `takesMayChange` the undo side compares the documents with the takes left out and checks separately that
+/// every track holds the takes it had after `mutate`.
 template <typename Mutate>
 void checkOneStep(DocumentStore& store, Mutate mutate, bool takesMayChange = false) {
     const Document before = store.doc();
@@ -149,11 +150,15 @@ void checkOneStep(DocumentStore& store, Mutate mutate, bool takesMayChange = fal
         }
     }
     REQUIRE(store.undo());
-    CHECK(withoutTakes(store.doc()) == withoutTakes(before));
-    CHECK(takesKept(store.doc(), after, before));  // the takes kept their current values, by track id
-    // One step back is where the store was: nothing else was pushed (each undoes once, on copies, to the same
-    // document, takes left out: each copy keeps its own current takes).
-    {
+    if (!takesMayChange) {
+        // An ordinary edit leaves every track's takes alone, so the full comparison holds, as before this branch.
+        CHECK(store.doc() == before);
+        CHECK(sameHistoryTop(store, beforeStore));  // one step back is where the store was: nothing else was pushed
+    } else {
+        CHECK(withoutTakes(store.doc()) == withoutTakes(before));
+        CHECK(takesKept(store.doc(), after, before));  // the takes kept their current values, by track id
+        // One step back is where the store was: nothing else was pushed (each undoes once, on copies, to the same
+        // document, takes left out: each copy keeps its own current takes).
         DocumentStore a = store;
         DocumentStore b = beforeStore;
         const bool undoneA = a.undo();
@@ -3600,6 +3605,10 @@ TEST_CASE("generatedIsCurrent: a record is current while its chords exist and th
 
     Track empty = t;
     empty.generated->chordIds.clear();
+    // The stored fingerprint is that of no notes (FNV-1a 64 of a zero count, clarification 1), so only the empty-scope
+    // guard keeps the record from reading as current.
+    empty.generated->fingerprint = 0x4d25767f9dce13f5ULL;
+    REQUIRE(noteFingerprint(empty.notes, empty.generated->chordIds) == empty.generated->fingerprint);
     CHECK_FALSE(generatedIsCurrent(doc, empty));
 
     Document gone = doc;

@@ -818,6 +818,10 @@ public:
     /// documents from outside the process (`loadStateJson`) validate before calling.
     /// `nextTrackId` and `nextNoteId` follow `nextSectionId`'s rule: >= 1 and greater than every track id
     /// (respectively every note id of every track), or 0 to derive one past the largest (1 when there is none).
+    /// `nextId` must also be greater than every chord id recorded in any track's `generated` record, deleted
+    /// chords included (a record can outlive its chords): the state reader drops a record whose id is >= the state's
+    /// `nextId`, so a smaller one would change the text on a save-load-save round trip (asserted in debug builds;
+    /// `loadStateJson`'s reader guarantees it).
     /// The tracks must pass `validateTracks` with the counters `replace` publishes (asserted in debug builds; a
     /// loader validates first). Moves the revision.
     void replace(Document doc, int nextId, int nextSectionId = 0, int nextTrackId = 0, int nextNoteId = 0);

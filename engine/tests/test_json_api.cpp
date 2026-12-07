@@ -7511,6 +7511,7 @@ TEST_CASE("state: a state from before records and takes loads with neither and s
     }
     CHECK(stateJson(loaded, width, height) == text);
     const json snapshot = shellSnapshot(loaded);  // named: a range-for over a temporary's member dangles in C++17
+    REQUIRE(snapshot.at("tracks").size() == 2);
     for (const json& t : snapshot.at("tracks")) {
         CHECK_FALSE(t.contains("generated"));
         CHECK_FALSE(t.contains("takes"));
@@ -7534,6 +7535,34 @@ TEST_CASE("state: a fingerprint with leading zeros is written as 16 digits and r
     REQUIRE(loaded.doc().tracks.at(0).generated.has_value());
     CHECK(loaded.doc().tracks.at(0).generated->fingerprint == 0xabcdULL);
     CHECK(stateJson(loaded) == text);
+}
+
+TEST_CASE("state: a record over a removed last chord is kept (stale) and the text round-trips; replace takes nextId above it") {
+    DocumentStore store = generatedStore();
+    REQUIRE(store.nextId() == 4);
+    REQUIRE(store.removeChord(3));  // the last chord: the record still names id 3, which no chord has now
+    REQUIRE(store.doc().events.size() == 2);
+    REQUIRE(store.doc().tracks.at(0).generated.has_value());
+    CHECK(store.doc().tracks.at(0).generated->chordIds == std::vector<int>{1, 2, 3});
+    CHECK_FALSE(generatedIsCurrent(store.doc(), store.doc().tracks.at(0)));
+    REQUIRE(store.nextId() == 4);  // the high-water mark stays above the removed chord, which is what keeps the record
+
+    // replace with the store's own counters, as loadStateJson's reader guarantees: nothing trips, nothing changes.
+    DocumentStore rebuilt;
+    rebuilt.replace(store.doc(), store.nextId(), store.nextSectionId(), store.nextTrackId(), store.nextNoteId());
+    CHECK(rebuilt.doc() == store.doc());
+
+    const std::string text = stateJson(store);
+    DocumentStore loaded;
+    std::string error;
+    REQUIRE_MESSAGE(loadStateJson(loaded, text, error), error);
+    CHECK(error.empty());
+    CHECK(loaded.doc() == store.doc());
+    REQUIRE(loaded.doc().tracks.at(0).generated.has_value());  // kept, stale
+    CHECK(loaded.doc().tracks.at(0).generated->chordIds == std::vector<int>{1, 2, 3});
+    CHECK_FALSE(generatedIsCurrent(loaded.doc(), loaded.doc().tracks.at(0)));
+    CHECK(loaded.nextId() == store.nextId());
+    CHECK(stateJson(loaded) == text);  // byte-identical
 }
 
 TEST_CASE("state: a malformed generated record is ignored, never a reason to reject the state (clarification 5)") {
@@ -7635,6 +7664,19 @@ TEST_CASE("state: takes are read entry by entry; a bad entry is skipped and the 
     takesAre("an entry 6.0", [&](json& s) { takes(s)["bass"]["walking"] = 6.0; }, riffAndMotif);
     takesAre("an entry true", [&](json& s) { takes(s)["bass"]["walking"] = true; }, riffAndMotif);
     takesAre("an entry 1e30", [&](json& s) { takes(s)["bass"]["walking"] = 1e30; }, riffAndMotif);
+    // The same on the multi-take patterns, where a reader that coerced the value would show: Riff (bass) and Motif
+    // (lead). The bad entry is dropped, so its take stays 0, and the valid siblings of its family object survive.
+    TrackTakes motifOnly;  // bass Riff dropped, lead as saved
+    motifOnly.lead[static_cast<std::size_t>(LeadPattern::Motif)] = 3;
+    TrackTakes riffAndPentatonic;  // lead Motif dropped, its sibling PentatonicRiff kept
+    riffAndPentatonic.bass[static_cast<std::size_t>(BassPattern::Riff)] = 6;
+    riffAndPentatonic.lead[static_cast<std::size_t>(LeadPattern::PentatonicRiff)] = 63;
+    takesAre("riff 6.0", [&](json& s) { takes(s)["bass"] = {{"riff", 6.0}, {"walking", 0}}; }, motifOnly);
+    takesAre("riff true", [&](json& s) { takes(s)["bass"] = {{"riff", true}, {"walking", 0}}; }, motifOnly);
+    takesAre("motif 3.0", [&](json& s) { takes(s)["lead"] = {{"motif", 3.0}, {"pentatonicRiff", 63}}; },
+             riffAndPentatonic);
+    takesAre("motif true", [&](json& s) { takes(s)["lead"] = {{"motif", true}, {"pentatonicRiff", 63}}; },
+             riffAndPentatonic);
     // A zero entry is legal and changes nothing.
     takesAre("a zero entry", [&](json& s) { takes(s)["bass"]["roots"] = 0; }, riffAndMotif);
 }

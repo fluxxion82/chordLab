@@ -399,6 +399,11 @@ void DocumentStore::replace(Document doc, int nextId, int nextSectionId, int nex
     assert(nextSectionId == 0 || nextSectionId >= sectionIdAfter(doc));
     assert(nextTrackId >= 0);
     assert(nextNoteId >= 0);
+    for ([[maybe_unused]] const Track& t : doc.tracks) {
+        if (t.generated) {
+            for ([[maybe_unused]] int id : t.generated->chordIds) assert(id >= 1 && id < nextId);  // see the contract
+        }
+    }
     const int trackCounter = nextTrackId == 0 ? trackIdAfter(doc) : nextTrackId;
     const int noteCounter = nextNoteId == 0 ? noteIdAfter(doc) : nextNoteId;
 #ifndef NDEBUG
