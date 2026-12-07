@@ -246,7 +246,7 @@ std::string snapshotFit() {
 /// - track 2 "Lead" (lead): Motif take 3 over every chord, then Stepwise over Am and F (ids 2, 3): its record is lead
 ///   Stepwise take 0 of 1 over chords 2 and 3, current (the Motif notes left in C and G7 are not in it); its takes
 ///   {lead motif 3};
-/// - track 3 "Other" (other): Arpeggio over C (id 1), then its first note one semitone up: its record is lead
+/// - track 3 "Track" (other): Arpeggio over C (id 1), then its first note one semitone up: its record is lead
 ///   Arpeggio take 0 over chord 1 but no longer current, so the state writes it and the snapshot does not; no takes.
 DocumentStore generatedFixtureStore() {
     DocumentStore store = progressionStore(nullptr);

@@ -3918,3 +3918,30 @@ TEST_CASE("generate records: replace installs the loaded takes and record as the
     CHECK(trackAt(store, 0).generated == record);
     CHECK(generatedIsCurrent(store.doc(), trackAt(store, 0)));
 }
+
+TEST_CASE("generate records: ordinary edits keep a track's takes (one-step check)") {
+    DocumentStore store = threeChordsAndBass();
+    REQUIRE(store.addTrack(TrackRole::Lead) == 2);
+    std::string refusal;
+    REQUIRE_MESSAGE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{6}, &refusal), refusal);
+    const auto riffTake = [&]() {
+        for (const Track& t : store.doc().tracks) {
+            if (t.id == 1) {
+                return t.takes.bass[slot(BassPattern::Riff)];
+            }
+        }
+        return -1;
+    };
+    REQUIRE(riffTake() == 6);
+    checkOneStep(store, [](DocumentStore& s) { CHECK(s.patchTrack(1, std::string{"Renamed"}, std::nullopt)); });
+    CHECK(riffTake() == 6);
+    checkOneStep(store, [](DocumentStore& s) { CHECK(s.moveTrack(1, 1)); });
+    CHECK(riffTake() == 6);
+    const int first = store.doc().tracks.at(1).notes.at(0).id;  // track 1 is now second
+    NoteEdit e = edit(first);
+    e.velocity = 33;
+    checkOneStep(store, [&](DocumentStore& s) { CHECK(s.updateNotes(1, {e})); });
+    CHECK(riffTake() == 6);
+    checkOneStep(store, [](DocumentStore& s) { CHECK(s.setLength(2, 2.0)); });
+    CHECK(riffTake() == 6);
+}

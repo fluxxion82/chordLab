@@ -3239,6 +3239,8 @@ json stateTracksJson(const Document& doc) {
                       {"notes", std::move(notes)}};
         if (t.generated) {
             const GeneratedRecord& g = *t.generated;
+            // Relies on the in-memory invariant (chordIds non-empty, ascending, unique: generateIntoTrack records a
+            // non-empty std::set scope and the reader stores ascending unique ids), so the round trip is byte-identical.
             track["generated"] = {{"family", generateFamilyName(g.family)},
                                   {"pattern", generatedPatternName(g.family, g.pattern)},
                                   {"take", g.take},

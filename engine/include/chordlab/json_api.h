@@ -617,7 +617,7 @@ bool applyCommandJson(DocumentStore& store, std::string_view json, std::string& 
 ///             "generated":{"family":"bass","pattern":"riff","take":5,"chords":[1,2,3,4],"notes":"24772a61b67050b3"},
 ///             "takes":{"bass":{"riff":5},"lead":{"motif":3}}}, ...],
 ///  "chordsMuted":false, "chordsSolo":false,
-///  "nextId":2, "nextSectionId":2, "nextTrackId":2, "nextNoteId":2, "editor":{"width":900,"height":620}}
+///  "nextId":5, "nextSectionId":2, "nextTrackId":2, "nextNoteId":2, "editor":{"width":900,"height":620}}
 /// ```
 /// `nextId` is the store's id counter (`DocumentStore::nextId`), so that a reloaded document keeps
 /// handing out ids no saved event ever had, and `nextSectionId` the section counter likewise.

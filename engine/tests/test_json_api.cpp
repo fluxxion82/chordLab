@@ -7516,6 +7516,25 @@ TEST_CASE("state: a state from before records and takes loads with neither and s
     }
 }
 
+TEST_CASE("state: a fingerprint with leading zeros is written as 16 digits and read back") {
+    const DocumentStore base = generatedStore();
+    Document doc = base.doc();
+    REQUIRE(doc.tracks.at(0).generated.has_value());
+    doc.tracks.at(0).generated->fingerprint = 0xabcdULL;
+    DocumentStore original;
+    original.replace(doc, base.nextId(), base.nextSectionId(), base.nextTrackId(), base.nextNoteId());
+    const std::string text = stateJson(original);
+    CHECK(text.find("\"notes\":\"000000000000abcd\"") != std::string::npos);
+    DocumentStore loaded;
+    std::string error;
+    REQUIRE_MESSAGE(loadStateJson(loaded, text, error), error);
+    CHECK(error.empty());
+    CHECK(loaded.doc() == original.doc());
+    REQUIRE(loaded.doc().tracks.at(0).generated.has_value());
+    CHECK(loaded.doc().tracks.at(0).generated->fingerprint == 0xabcdULL);
+    CHECK(stateJson(loaded) == text);
+}
+
 TEST_CASE("state: a malformed generated record is ignored, never a reason to reject the state (clarification 5)") {
     const Document withoutRecord = generatedWithoutRecord();
     const auto dropsRecord = [&](const char* what, const std::function<void(json&)>& edit) {
@@ -7525,6 +7544,12 @@ TEST_CASE("state: a malformed generated record is ignored, never a reason to rej
     };
     const auto generated = [](json& s) -> json& { return s["tracks"][0]["generated"]; };
     dropsRecord("not an object", [&](json& s) { generated(s) = 5; });
+    dropsRecord("null", [&](json& s) { generated(s) = nullptr; });
+    dropsRecord("an array", [&](json& s) { generated(s) = json::array({1, 2}); });
+    dropsRecord("a string", [&](json& s) { generated(s) = "riff"; });
+    dropsRecord("take true", [&](json& s) { generated(s)["take"] = true; });
+    dropsRecord("take 1e20", [&](json& s) { generated(s)["take"] = 1e20; });
+    dropsRecord("take 6.5", [&](json& s) { generated(s)["take"] = 6.5; });
     dropsRecord("unknown family", [&](json& s) { generated(s)["family"] = "drums"; });
     dropsRecord("missing family", [&](json& s) { generated(s).erase("family"); });
     dropsRecord("unknown pattern", [&](json& s) { generated(s)["pattern"] = "stepwize"; });
@@ -7605,6 +7630,10 @@ TEST_CASE("state: takes are read entry by entry; a bad entry is skipped and the 
                              {"lead", {{"motif", 64}, {"pentatonicRiff", 63}, {"stepwise", 1}, {"arpeggio", -1}}}};
              },
              good);
+    // An entry that is a float with an integral value, a boolean or far out of range: skipped, the rest kept.
+    takesAre("an entry 6.0", [&](json& s) { takes(s)["bass"]["walking"] = 6.0; }, riffAndMotif);
+    takesAre("an entry true", [&](json& s) { takes(s)["bass"]["walking"] = true; }, riffAndMotif);
+    takesAre("an entry 1e30", [&](json& s) { takes(s)["bass"]["walking"] = 1e30; }, riffAndMotif);
     // A zero entry is legal and changes nothing.
     takesAre("a zero entry", [&](json& s) { takes(s)["bass"]["roots"] = 0; }, riffAndMotif);
 }
