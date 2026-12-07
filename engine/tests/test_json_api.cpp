@@ -5147,7 +5147,7 @@ TEST_CASE("generateBass: sevenths reaches the generator") {
     CHECK(pitchesWith(nullptr) == std::vector<int>{36, 40, 43, 48, 36, 40, 43, 48});
 }
 
-TEST_CASE("generateBass: \"variation\" is Riff's take; the field's errors and the store's refusal") {
+TEST_CASE("generateBass: \"variation\" is Riff's take; the field's errors; any other pattern accepts one") {
     DocumentStore store = chordsAndNotes();
     const std::string variationRange = "\"variation\" must be an integer in 0..2147483647";
     for (const json& v : {json(-1), json(1.5), json(true), json(nullptr), json("x"), json(2147483648ll)}) {
@@ -5157,11 +5157,19 @@ TEST_CASE("generateBass: \"variation\" is Riff's take; the field's errors and th
         checkError(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "roots"}, {"variation", v}},
                    variationRange);
     }
-    // Judged on the value as sent: 3 is refused for Roots (and so would 64 be).
-    checkRefusedWith(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "roots"}, {"variation", 3}},
-                     "generateBass", "variation is only supported for riff");
-    checkRefusedWith(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "walking"}, {"variation", 64}},
-                     "generateBass", "variation is only supported for riff");
+    // Generate takes design K8: accepted for a pattern with one take and reduced modulo it, so 3 for Roots and 64 for
+    // Walking write the same notes as variation 0 (on copies, so `store` is as before for the Riff checks below).
+    for (const std::pair<const char*, int>& sent : {std::pair<const char*, int>{"roots", 3}, {"walking", 64}}) {
+        const char* const pattern = sent.first;
+        const int variation = sent.second;
+        CAPTURE(pattern);
+        DocumentStore zero = store;
+        DocumentStore given = store;
+        CHECK(changes(zero, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", pattern}, {"variation", 0}}));
+        CHECK(changes(given,
+                      {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", pattern}, {"variation", variation}}));
+        CHECK(notesOfTrack(given) == notesOfTrack(zero));
+    }
     // Take 8 is rhythm 0 ({0, 2, 4, 6}: the four pulses of each 4-beat chord) and shape 1 ({0, 1, 0, 1}): the bass and
     // the fifth. C: 36 and above(36, 7) = 43; F: 29 and above(29, 0) = 29 + 7 = 36; G7: 31 and above(31, 2) = 38.
     CHECK(changes(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "riff"}, {"variation", 8}}));
@@ -5237,13 +5245,18 @@ TEST_CASE("generateLead: Motif's variation, reduced modulo 64") {
     CHECK(changes(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "motif"}, {"variation", 2147483647}}));
     CHECK(changes(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "motif"}, {"variation", 0}}));
     CHECK_FALSE(pitchesAndOffsets(store) == nine);
-    // Non-zero for another pattern: the store's refusal.
+    // Non-zero for another pattern (generate takes design K8): accepted and reduced modulo its one take, so the same
+    // notes as variation 0 (on copies of `store`).
     for (const char* pattern : {"heldTone", "guideTones", "arpeggio", "stepwise", "followFeel", "colourTone",
                                 "arpeggioDown", "arpeggioUpDown", "arpeggioBroken"}) {
         CAPTURE(pattern);
+        DocumentStore zero = store;
+        CHECK(changes(zero, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", pattern}, {"variation", 0}}));
         for (const json& v : {json(1), json(64), json(2147483647)}) {
-            checkRefusedWith(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", pattern}, {"variation", v}},
-                             "generateLead", "variation is only supported for motif and pentatonicRiff");
+            CAPTURE(v.dump());
+            DocumentStore given = store;
+            CHECK(changes(given, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", pattern}, {"variation", v}}));
+            CHECK(notesOfTrack(given) == notesOfTrack(zero));
         }
     }
 }

@@ -501,13 +501,13 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 ///     "riff"`). `scope` is absent or an array of at most `kMaxChords` chord ids (integers as `ids`, errors naming the
 ///     entry: "scope[2] must be an integer"; longer is an error before the store is touched); absent or empty means
 ///     every chord, a repeat counts once. `variation` is read exactly as `generateLead`'s: absent (0) or a JSON integer
-///     in 0..2147483647, anything else `"variation" must be an integer in 0..2147483647`; Riff reduces it modulo 64 (73
-///     plays as 9); any other pattern with a non-zero variation is the store's refusal `"generateBass" refused:
-///     variation is only supported for riff`. `sevenths` is absent (false) or a JSON boolean (anything else is
-///     `"sevenths" must be true or false`), accepted with every pattern and ignored where the pattern does not read it
-///     (generators design G9). No `baseRevision` (not a drag; one sent is ignored, as any unused field). The generated
-///     notes are not selected. Store refusals, as `"generateBass" refused: <reason>`: the variation refusals above,
-///     checked first, then "No track with id 9", "Add chords first", "No chord with id 42" (a scope id no chord has),
+///     in 0..2147483647, anything else `"variation" must be an integer in 0..2147483647`; every pattern accepts it and
+///     reduces it modulo the pattern's take count (`takeCount`, generate takes design K8): Riff's is 64 (73 plays as
+///     9), every other pattern's 1 (any variation plays as 0). `sevenths` is absent (false) or a JSON boolean
+///     (anything else is `"sevenths" must be true or false`), accepted with every pattern and ignored where the
+///     pattern does not read it (generators design G9). No `baseRevision` (not a drag; one sent is ignored, as any
+///     unused field). The generated notes are not selected. Store refusals, as `"generateBass" refused: <reason>`:
+///     "No track with id 9", "Add chords first", "No chord with id 42" (a scope id no chord has),
 ///     "No note ids are left", and the track invariant's own words ("At most 1024 notes per track",
 ///     "At most 8 track notes can sound at once", "At most 15 notes can start within one beat across all tracks").
 ///     Nothing owned and nothing generated (Follow feel finding no bass-class hit) is a valid no-op, `documentChanged`
@@ -524,14 +524,14 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 ///     `variation` is absent (0) or a JSON integer in 0..2147483647, read at 64 bits before narrowing: a negative,
 ///     boolean, null, string, fractional representation (`1.0` and `-0.0` included) or larger value is `"variation"
 ///     must be an integer in 0..2147483647`; `-0`, written without a fraction or exponent, is the JSON integer 0 and
-///     accepted as 0. Motif and Pentatonic riff reduce it modulo 64 (64 takes: 73 plays as 9); any other pattern with a
-///     non-zero variation is the store's refusal `"generateLead" refused: variation is only supported for motif and
-///     pentatonicRiff`. `sevenths` as for
+///     accepted as 0. Every pattern accepts it and reduces it modulo the pattern's take count (`takeCount`, generate
+///     takes design K8): Motif's and Pentatonic riff's is 64 (73 plays as 9), every other pattern's 1 (any variation
+///     plays as 0). `sevenths` as for
 ///     `generateBass`: absent or a boolean, else `"sevenths" must be true or false`, accepted with every pattern and
 ///     ignored where the pattern does not read it (generators design G9). No `baseRevision` (ignored, as for
 ///     `generateBass`). The generated notes are not selected. Store refusals, as `"generateLead" refused: <reason>`,
 ///     are `generateBass`'s with the same words ("No track with id 9", "Add chords first", "No chord with id 42",
-///     "No note ids are left", the track invariant's words) plus the variation refusal above, which is checked first.
+///     "No note ids are left", the track invariant's words).
 ///     Nothing owned and nothing generated (Follow feel finding no top-class hit) is a valid no-op, `documentChanged`
 ///     false; generating again is a new step (fresh note ids). Loop never changes a lead line.
 ///   - `baseRevision` (optional, on `insertNotes`, `removeNotes` and `updateNotes`): a non-negative JSON integer

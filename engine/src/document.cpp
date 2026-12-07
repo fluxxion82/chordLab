@@ -233,8 +233,9 @@ std::string sectionNameOr(std::string name, const std::vector<Section>& sections
 /// key the progression is in, not on the key it just left. A browse elsewhere is kept as it is.
 /// `autoVoiceLead`, `feel` and `meter` are deliberately absent: they change the notes `compile`
 /// produces, so they are restored with the progression (see `Document`).
-/// The lane flags too: the chords lane's, and each track's `mute` and `solo` by track id, so a restored track that
-/// `current` holds takes its current flags and one it does not hold (an undone `removeTrack`) keeps its stored ones.
+/// The lane flags too: the chords lane's, and each track's `mute`, `solo` and `takes` (generate takes design K6) by
+/// track id, so a restored track that `current` holds takes its current flags and takes, and one it does not hold (an
+/// undone `removeTrack`) keeps its stored ones. A track's `generated` is undoable content and is restored, not kept.
 void keepLiveState(Document& target, const Document& current) noexcept {
     target.browsedKey = current.browsedKey == current.projectKey ? target.projectKey : current.browsedKey;
     target.progressionLoop = current.progressionLoop;
@@ -251,6 +252,7 @@ void keepLiveState(Document& target, const Document& current) noexcept {
             if (now.id == restored.id) {
                 restored.mute = now.mute;
                 restored.solo = now.solo;
+                restored.takes = now.takes;  // a fixed array: no allocation, no throw
                 break;
             }
         }
@@ -1420,45 +1422,43 @@ std::vector<int> DocumentStore::insertNotes(int trackId, const std::vector<NoteS
 bool DocumentStore::generateBass(int trackId, BassPattern pattern, const std::vector<int>& scopeEventIds,
                                  GenerateOptions options, std::string* refusal) {
     clearRefusal(refusal);
-    // The arguments first, whatever the document holds: only Riff has takes. The value as given is judged, so 64 is
-    // refused for Roots although it would reduce to 0.
+    // The argument first, whatever the document holds: a negative variation is refused before the track is looked
+    // up. Any other is accepted for every pattern and reduced modulo the pattern's take count (generate takes design
+    // K8): the take the generator gets and the record keeps (1 take: always 0).
     if (options.variation < 0) {
         refuse(refusal, "variation must not be negative");
         return false;
     }
-    if (options.variation != 0 && !hasTakes(pattern)) {
-        refuse(refusal, "variation is only supported for riff");
-        return false;
-    }
+    const int take = options.variation % takeCount(pattern);
+    const GenerateOptions reduced{take, options.sevenths};
     return generateIntoTrack(
         trackId, scopeEventIds,
-        [pattern, options](const Document& doc, const std::vector<int>& scope) {
-            return chordlab::generateBass(doc, pattern, scope, options);
+        [pattern, reduced](const Document& doc, const std::vector<int>& scope) {
+            return chordlab::generateBass(doc, pattern, scope, reduced);
         },
-        refusal);
+        GenerateMark{GenerateFamily::Bass, static_cast<int>(pattern), take}, refusal);
 }
 
 bool DocumentStore::generateLead(int trackId, LeadPattern pattern, const std::vector<int>& scopeEventIds,
                                  GenerateOptions options, std::string* refusal) {
     clearRefusal(refusal);
-    // The arguments first, whatever the document holds: only Motif and Pentatonic riff have takes.
+    // As generateBass: a negative variation is refused first, any other reduced modulo the pattern's take count (K8).
     if (options.variation < 0) {
         refuse(refusal, "variation must not be negative");
         return false;
     }
-    if (options.variation != 0 && !hasTakes(pattern)) {
-        refuse(refusal, "variation is only supported for motif and pentatonicRiff");
-        return false;
-    }
+    const int take = options.variation % takeCount(pattern);
+    const GenerateOptions reduced{take, options.sevenths};
     return generateIntoTrack(trackId, scopeEventIds,
-                             [pattern, options](const Document& doc, const std::vector<int>& scope) {
-                                 return chordlab::generateLead(doc, pattern, scope, options);
+                             [pattern, reduced](const Document& doc, const std::vector<int>& scope) {
+                                 return chordlab::generateLead(doc, pattern, scope, reduced);
                              },
-                             refusal);
+                             GenerateMark{GenerateFamily::Lead, static_cast<int>(pattern), take}, refusal);
 }
 
 bool DocumentStore::generateIntoTrack(int trackId, const std::vector<int>& scopeEventIds,
-                                      const NoteGenerator& generate, std::string* refusal) {
+                                      const NoteGenerator& generate, const GenerateMark& mark,
+                                      std::string* refusal) {
     clearRefusal(refusal);
     const int index = findTrackIndex(trackId);
     if (index < 0) {
@@ -1495,7 +1495,8 @@ bool DocumentStore::generateIntoTrack(int trackId, const std::vector<int>& scope
         return false;
     }
     Document next = doc_;
-    std::vector<TrackNote>& notes = next.tracks[static_cast<std::size_t>(index)].notes;
+    Track& written = next.tracks[static_cast<std::size_t>(index)];
+    std::vector<TrackNote>& notes = written.notes;
     // The notes the scope's chords own go, inactive ones included (D3: ownership follows the anchor).
     notes.erase(std::remove_if(notes.begin(), notes.end(),
                                [&](const TrackNote& n) { return scope.count(n.anchorEventId) != 0; }),
@@ -1506,8 +1507,22 @@ bool DocumentStore::generateIntoTrack(int trackId, const std::vector<int>& scope
         notes.push_back(TrackNote{id++, g.pitch, g.anchorEventId, g.offsetTick, g.lengthTicks, g.velocity});
     }
     sortTrackNotes(notes, timeline);
-    // Validated whole with the counter it will publish; equal to the current document (nothing removed, nothing
-    // generated) it is a no-op without a reason.
+    // Unchanged notes (nothing removed, nothing generated) are a no-op without a reason that records nothing (generate
+    // takes design K6, clarification 8). Otherwise the record and the take go into the same candidate, so one undo
+    // step carries notes and record; `takes` is live (keepLiveState), so undo leaves it as it is now.
+    if (notes == doc_.tracks[static_cast<std::size_t>(index)].notes) {
+        return false;
+    }
+    std::vector<int> chordIds(scope.begin(), scope.end());  // a std::set: ascending, unique
+    const std::uint64_t fingerprint = noteFingerprint(notes, chordIds);
+    written.generated = GeneratedRecord{mark.family, mark.pattern, mark.take, std::move(chordIds), fingerprint};
+    const auto slot = static_cast<std::size_t>(mark.pattern);
+    if (mark.family == GenerateFamily::Bass) {
+        written.takes.bass.at(slot) = mark.take;
+    } else {
+        written.takes.lead.at(slot) = mark.take;
+    }
+    // Validated whole with the counter it will publish.
     const int published = static_cast<int>(publishedNoteId);
     if (!commitTracks(std::move(next), nextTrackId_, published, refusal)) {
         return false;
