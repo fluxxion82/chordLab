@@ -672,8 +672,9 @@ struct Scenario {
     .custom(name: "presets-popover", sizes: [ViewHarness.sizes[0]]) { h, _ in h.checkPresetsPopover() },
     // The roll toolbar with Fit at both sizes, default and widest titles, and an open list across a row switch.
     .custom(name: "roll-toolbar") { h, size in h.checkRollToolbar(size: size) },
-    // The Generate menu's state (generators plan Task 10; generators design G11): the takes and Add sevenths, no
-    // render, one size.
+    // The Generate menu's state (generators plan Task 10; generators design G11; generate takes plan Task 7): the
+    // refused takes, Add sevenths, a click of each kind against a stub keeping each track's record and takes, the
+    // submenus' marks; no render, one size.
     .custom(name: "generate-state", sizes: [ViewHarness.sizes[0]]) { h, _ in h.checkGenerateState() },
   ]
 }
@@ -1968,19 +1969,73 @@ extension Harness {
 /// How the stub shell answers a generate command in the `generate-state` checks (generators design G11), inside the
 /// send as the plug-in does.
 enum GenerateAnswer {
-  /// The new snapshot, in the same document: the generate was applied.
+  /// The new snapshot, in the same document: the generate was applied (`GenerateDocument.apply`).
   case snapshot
-  /// An error, in the same document: the generate was refused (a track limit, say).
+  /// An error, in the same document: the generate was refused (a track limit, say); the document is unchanged.
   case error
-  /// Another document's token, then its snapshot: a host state load replaced the document, so the command was stale.
+  /// Another document's token, then its snapshot (`GenerateDocument.loaded`): a host state load replaced the
+  /// document, so the command was stale and is not applied.
   case otherLineage
   /// Nothing: no plug-in answering.
   case none
 }
 
-/// What the stub shell answers a generate command with; a check may change it between clicks.
+/// One document's Generate history as the stub engine keeps it between replies (generate takes design K6): per track
+/// the record of the last generate (family, pattern, the take as the engine reduced it, the take count) and the last
+/// take written per pattern, non-zero only, as the engine writes `generated` and `takes` into a snapshot. Every
+/// applied generate counts as one that changed the notes (the stub writes no notes).
+struct GenerateDocument {
+  /// A track's `generated` record.
+  struct Record {
+    let family: String
+    let pattern: String
+    let take: Int
+    let takeCount: Int
+  }
+
+  var records: [Int: Record] = [:]
+  /// Track, then family, then pattern wire name, then the last take (never 0: a take 0 is left out).
+  var takes: [Int: [String: [String: Int]]] = [:]
+
+  /// The engine's take count of a pattern (`takeCount`, engine/include/chordlab/generate.h and generate_lead.h): 64
+  /// for bass Riff, lead Motif and lead Pentatonic riff, 1 for every other pattern.
+  static func takeCount(family: String, pattern: String) -> Int {
+    switch (family, pattern) {
+    case ("bass", "riff"), ("lead", "motif"), ("lead", "pentatonicRiff"): return 64
+    default: return 1
+    }
+  }
+
+  /// A generate command applied as the engine applies one that changes the notes (generate takes design K6, K8):
+  /// `variation` reduced modulo the pattern's take count (a one-take pattern's every variation is take 0; Riff, Motif
+  /// and Pentatonic riff wrap at 64) becomes the track's record and the pattern's last take (left out when 0).
+  mutating func apply(_ command: [String: Any]) {
+    guard let cmd = command["cmd"] as? String, let trackId = command["trackId"] as? Int,
+          let pattern = command["pattern"] as? String, let variation = command["variation"] as? Int else { return }
+    let family = cmd == "generateBass" ? "bass" : "lead"
+    let count = Self.takeCount(family: family, pattern: pattern)
+    let take = variation % count
+    records[trackId] = Record(family: family, pattern: pattern, take: take, takeCount: count)
+    var track = takes[trackId] ?? [:]
+    var familyTakes = track[family] ?? [:]
+    familyTakes[pattern] = take == 0 ? nil : take
+    track[family] = familyTakes.isEmpty ? nil : familyTakes
+    takes[trackId] = track.isEmpty ? nil : track
+  }
+
+  /// The document ("doc-2") the `otherLineage` answer loads: Lead (2) last written by Motif's take 7 of 64, with
+  /// Pentatonic riff's take 3 written before it; no other track has a record or a take.
+  static let loaded = GenerateDocument(
+    records: [2: Record(family: "lead", pattern: "motif", take: 7, takeCount: 64)],
+    takes: [2: ["lead": ["motif": 7, "pentatonicRiff": 3]]])
+}
+
+/// What the stub shell answers a generate command with, and the document it keeps; a check may change the answer
+/// between clicks.
 final class GenerateAnswerBox {
   var answer: GenerateAnswer = .snapshot
+  /// The stub engine's document: what the next snapshot carries.
+  var document = GenerateDocument()
 }
 
 extension Harness {
@@ -2004,10 +2059,11 @@ extension Harness {
   }
 
   /// `snapshot-tracks.json` with a third track, Other (id 3, a copy of Lead): Bass 1, Lead 2, Other 3; four chords,
-  /// chords 2 and 3 selected, so every menu's first group is the selection's (`scope` [2, 3]). No track carries a
-  /// `generated` record or `takes`, so no entry is ticked, no group has "again", and an entry with nothing refused
-  /// sends take 0; the stub answers every generate with this same snapshot.
-  func generateSnapshot() -> Data {
+  /// chords 2 and 3 selected, so every menu's first group is the selection's (`scope` [2, 3]). Each track carries
+  /// `document`'s record as `generated` and its takes as `takes`, as the engine writes them; the empty document (the
+  /// first snapshot of every state) carries neither, so no entry is ticked, no group has "again", and an entry with
+  /// nothing refused sends take 0.
+  func generateSnapshot(_ document: GenerateDocument = GenerateDocument()) -> Data {
     json("snapshot-tracks.json") { object in
       var tracks = object["tracks"] as! [[String: Any]]
       var other = tracks[1]
@@ -2015,13 +2071,23 @@ extension Harness {
       other["name"] = "Other"
       other["role"] = "other"
       tracks.append(other)
+      for i in tracks.indices {
+        let id = tracks[i]["id"] as! Int
+        if let record = document.records[id] {
+          tracks[i]["generated"] = ["family": record.family, "pattern": record.pattern, "take": record.take,
+                                    "takeCount": record.takeCount]
+        }
+        if let takes = document.takes[id] { tracks[i]["takes"] = takes }
+      }
       object["tracks"] = tracks
     }
   }
 
-  /// A state on `defaults` (lineage "doc-1") fed `generateSnapshot()`, whose stub shell answers a generate command
-  /// inside the send as `box` says: the snapshot again, an error, another document ("doc-2") and its snapshot, or
-  /// nothing. Other commands get no answer.
+  /// A state on `defaults` (lineage "doc-1") fed `generateSnapshot()` of an empty document, whose stub shell answers
+  /// a generate command inside the send as `box` says, keeping the document in `box` between replies: applied (the
+  /// command's record and take written into the document, then its snapshot), an error (the document unchanged),
+  /// another document ("doc-2", `GenerateDocument.loaded`, replacing the kept one) and its snapshot, or nothing.
+  /// Other commands get no answer.
   func generateState(defaults: UserDefaults = MemoryDefaults(),
                      box: GenerateAnswerBox = GenerateAnswerBox()) -> (ChordLabState, ShellStub) {
     let shell = ShellStub()
@@ -2031,15 +2097,18 @@ extension Harness {
     shell.onCommand = { [weak state, unowned self] message in
       guard let state, Self.isGenerate(message) else { return }
       switch box.answer {
-      case .snapshot: state.applySnapshot(json: generateSnapshot())
+      case .snapshot:
+        box.document.apply(message.json ?? [:])
+        state.applySnapshot(json: generateSnapshot(box.document))
       case .error: state.applyError(json: Data(#"{"schema":1,"error":"a track holds at most 1024 notes"}"#.utf8))
       case .otherLineage:
+        box.document = .loaded
         state.clipboardToken = "doc-2"
-        state.applySnapshot(json: generateSnapshot())
+        state.applySnapshot(json: generateSnapshot(box.document))
       case .none: break
       }
     }
-    state.applySnapshot(json: generateSnapshot())
+    state.applySnapshot(json: generateSnapshot(box.document))
     return (state, shell)
   }
 
@@ -2083,8 +2152,8 @@ extension Harness {
   }
 
   /// The entries of `pattern` in the first group (the selection's) of track `trackId`'s menu drawn now: its one
-  /// entry (generate takes design K1), and "again" too when the track's record names it (never with
-  /// `generateSnapshot()`).
+  /// entry (generate takes design K1), and "again" too when the track's record names it (never before the stub has
+  /// applied a generate on the track).
   func drawnEntries(_ state: ChordLabState, trackId: Int, pattern: GeneratePattern) -> [GenerateEntry] {
     generateMenu(state, trackId: trackId)?.groups.first?.entries.filter { $0.pattern == pattern } ?? []
   }
@@ -2132,15 +2201,20 @@ extension Harness {
     return canonical(json) == canonical(expected)
   }
 
-  /// The `generate-state` mode (generators plan Task 10; generators design G11; generate takes plan clarification 4):
-  /// the refused takes of each clicked pattern, the three patterns on one track, the Add sevenths switch, and a
-  /// lineage change, on states whose stub shell answers generate commands itself. The tick, the takes and "again"
-  /// come from the snapshot; this stub's snapshot carries none (their menu model is pinned in `GenerateOptionsTests`).
+  /// The `generate-state` mode (generators plan Task 10; generators design G11; generate takes plan clarifications 4,
+  /// 6, 7, Task 7): the refused takes of each clicked pattern, the three patterns on one track, the Add sevenths
+  /// switch, a lineage change, and a click of each kind against a stub that keeps each track's record and takes
+  /// between replies, on states whose stub shell answers generate commands itself. The tick, the takes and "again"
+  /// come from the snapshot the stub answers with (`GenerateDocument`; every menu shape is pinned in
+  /// `GenerateOptionsTests`).
   func checkGenerateState() {
     for (pattern, trackId) in Self.clickedPatterns { checkGenerateRefusedTakes(pattern, trackId: trackId) }
     checkGenerateOneTrack()
     checkGenerateSevenths()
     checkGenerateLineageReset()
+    checkGenerateClicks()
+    checkGenerateOtherDocument()
+    checkGenerateMenuMarks()
   }
 
   /// `pattern` clicked on track `trackId`, every clicked pattern's refused take seeded (`seedRefusedTakes`): the
@@ -2373,5 +2447,252 @@ extension Harness {
           "lineage: after the loaded document's snapshot no refused take is back and the switch is still on")
     check(shell.sent.count == base,
           "lineage: no message was sent (\(Self.describe(Array(shell.sent.dropFirst(base)))))")
+  }
+}
+
+// MARK: - A click of each kind (generate takes plan Task 7)
+
+extension Harness {
+  /// Track `trackId`'s entry of `pattern` (not "again") in the first group (the selection's) of the menu drawn now.
+  func patternEntry(_ state: ChordLabState, _ trackId: Int, _ pattern: GeneratePattern) -> GenerateEntry? {
+    drawnEntries(state, trackId: trackId, pattern: pattern).first { $0.kind == .pattern }
+  }
+
+  /// The "again" entry of the first group of track `trackId`'s menu drawn now; nil when the group has none.
+  func againEntry(_ state: ChordLabState, _ trackId: Int) -> GenerateEntry? {
+    generateMenu(state, trackId: trackId)?.groups.first?.again
+  }
+
+  /// Whether the roll's toggle of `entry` is on: the binding the menu's `Toggle` draws (`RollToolbar.generateToggle`
+  /// with the roll's own actions); nil for no entry.
+  func toggleIsOn(_ state: ChordLabState, _ entry: GenerateEntry?) -> Bool? {
+    guard let entry else { return nil }
+    let actions = RollToolbarActions.roll(of: state, trackId: entry.trackId)
+    return RollToolbar.generateToggle(entry, choose: actions.generate).wrappedValue
+  }
+
+  /// The menu titles of the first group's entries whose toggle is on, in menu order (the native checks the menu
+  /// draws).
+  func toggledTitles(_ state: ChordLabState, _ trackId: Int) -> [String] {
+    (generateMenu(state, trackId: trackId)?.groups.first?.entries ?? [])
+      .filter { $0.kind == .pattern && toggleIsOn(state, $0) == true }.map(\.menuTitle)
+  }
+
+  /// Per group of track `trackId`'s menu drawn now, each family section's submenu title as the roll draws it
+  /// (`RollToolbar.generateFamilyTitle`; nil where the menu is flat and draws no submenu).
+  func familyTitles(_ state: ChordLabState, _ trackId: Int) -> [[String?]] {
+    guard let menu = generateMenu(state, trackId: trackId) else { return [] }
+    return menu.groups.map { group in
+      group.sections.map { RollToolbar.generateFamilyTitle($0, nests: menu.nestsFamilies) }
+    }
+  }
+
+  /// `familyTitles` on one line for a check's message: groups in brackets, "no submenu" for nil.
+  func describeFamilyTitles(_ state: ChordLabState, _ trackId: Int) -> String {
+    familyTitles(state, trackId).map { "[" + $0.map { $0.map { "\"\($0)\"" } ?? "no submenu" }
+      .joined(separator: ", ") + "]" }.joined(separator: " ")
+  }
+
+  /// The submenu titles of the first group's first section (the lead section on a Lead or Other track: the Arpeggio
+  /// submenu) as the roll draws them (`RollToolbar.generateSubmenuTitle`).
+  func submenuTitles(_ state: ChordLabState, _ trackId: Int) -> [String] {
+    generateMenu(state, trackId: trackId)?.groups.first?.sections.first?.items
+      .compactMap(RollToolbar.generateSubmenuTitle) ?? []
+  }
+
+  /// Clicks `entry` as the roll's menu item does: a pattern entry flips its toggle (`RollToolbar.generateToggle` with
+  /// the roll's actions, as AppKit sets a menu `Toggle` to the opposite of its check), "again" calls the roll's
+  /// generate action as its `Button` does; then checks the click sent exactly one message, the whole generate command
+  /// of the entry's pattern for the selection with variation `take` and the lineage the menu was drawn for.
+  func clickGenerate(_ state: ChordLabState, _ shell: ShellStub, _ entry: GenerateEntry?, sends take: Int,
+                     _ what: String) {
+    guard let entry else {
+      check(false, "\(what): the menu holds the entry")
+      return
+    }
+    let lineage = state.clipboardToken
+    let actions = RollToolbarActions.roll(of: state, trackId: entry.trackId)
+    let sent = messages(shell) {
+      switch entry.kind {
+      case .pattern:
+        let toggle = RollToolbar.generateToggle(entry, choose: actions.generate)
+        toggle.wrappedValue = !toggle.wrappedValue
+      case .again:
+        actions.generate(entry)
+      }
+    }
+    check(Self.isOnly(sent, Self.expectedGenerate(entry.pattern, trackId: entry.trackId, take: take, sevenths: false,
+                                                  lineage: lineage)),
+          "\(what): one message, the command with variation \(take) (\(Self.describe(sent)))")
+  }
+
+  /// A click of each kind on one state whose stub keeps each track's record and takes (generate takes plan Task 7,
+  /// clarifications 4, 7, 9): Stepwise's first click and a click on it ticked; three Riff clicks counting up; "again";
+  /// another pattern's stored take; a refusal, which keeps the tick and moves the next click on; a refused "again",
+  /// which remembers nothing. Every click is checked against all it sent.
+  func checkGenerateClicks() {
+    print("  -- a click of each kind")
+    let box = GenerateAnswerBox()
+    let (state, shell) = generateState(box: box)
+    let stepwise = GeneratePattern.lead(.stepwise), riff = GeneratePattern.bass(.riff)
+
+    // 1. Stepwise on Lead (2), the first click: take 0; the next menu ticks it, with no number (one take).
+    let first = patternEntry(state, 2, stepwise)
+    check(first?.isTicked == false && toggleIsOn(state, first) == false && first?.menuTitle == "Stepwise"
+            && againEntry(state, 2) == nil,
+          "clicks 1: before any generate Stepwise is unticked, its toggle off, titled \"Stepwise\", and no again")
+    clickGenerate(state, shell, first, sends: 0, "clicks 1: the first click on Stepwise (unticked, its toggle set on)")
+    let ticked = patternEntry(state, 2, stepwise)
+    check(ticked?.isTicked == true && ticked?.menuTitle == "Stepwise" && toggledTitles(state, 2) == ["Stepwise"],
+          "clicks 1: the next menu ticks Stepwise, its toggle the only one on, with no number: "
+            + "\"\(ticked?.menuTitle ?? "none")\"")
+    check(ticked?.accessibilityLabel == "Stepwise, wrote the current notes"
+            && againEntry(state, 2)?.menuTitle == "Write Stepwise again",
+          "clicks 1: VoiceOver reads \"Stepwise, wrote the current notes\"; the group ends with \"Write Stepwise "
+            + "again\" (\(againEntry(state, 2)?.menuTitle ?? "none"))")
+
+    // 2. The ticked Stepwise again (its toggle set off): its last take (none: 0) + 1, which the engine reduces to
+    // Stepwise's only take.
+    clickGenerate(state, shell, ticked, sends: 1,
+                  "clicks 2: the ticked Stepwise (its toggle set off) sends its last take 0 + 1")
+    let second = patternEntry(state, 2, stepwise)
+    check(second?.isTicked == true && second?.menuTitle == "Stepwise" && second?.take == 1,
+          "clicks 2: the engine reduced 1 to take 0 of 1: the menu still reads \"Stepwise\" "
+            + "(\(second?.menuTitle ?? "none")), ticked, and sends 1 again")
+
+    // 3. Riff on Bass (1), three clicks: 0, 1, 2 (each the last take + 1 once ticked), the title counting up.
+    for take in 0..<3 {
+      clickGenerate(state, shell, patternEntry(state, 1, riff), sends: take,
+                    "clicks 3: Riff click \(take + 1) (\(take == 0 ? "unticked" : "ticked"))")
+      let after = patternEntry(state, 1, riff)
+      check(after?.isTicked == true && after?.menuTitle == "Riff · take \(take + 1) of 64",
+            "clicks 3: after click \(take + 1) the title reads \"Riff · take \(take + 1) of 64\" "
+              + "(\(after?.menuTitle ?? "none"))")
+    }
+
+    // 4. "Again" sends the ticked take, 2, and the tick and the takes stay.
+    let againRiff = againEntry(state, 1)
+    check(againRiff?.menuTitle == "Write Riff take 3 again",
+          "clicks 4: the group ends with \"Write Riff take 3 again\" (\(againRiff?.menuTitle ?? "none"))")
+    clickGenerate(state, shell, againRiff, sends: 2, "clicks 4: again sends the ticked take, 2")
+    let afterAgain = patternEntry(state, 1, riff)
+    check(afterAgain?.menuTitle == "Riff · take 3 of 64" && afterAgain?.take == 3,
+          "clicks 4: after again Riff still reads take 3 of 64 and sends 3 (\(afterAgain?.take ?? -1))")
+
+    // 5. Another pattern sends its stored take: Roots none (0); then Riff, no longer ticked, its stored 2.
+    clickGenerate(state, shell, patternEntry(state, 1, .bass(.roots)), sends: 0,
+                  "clicks 5: Roots, unticked, sends its stored take (none: 0)")
+    let riffNow = patternEntry(state, 1, riff)
+    check(toggledTitles(state, 1) == ["Roots"] && riffNow?.isTicked == false && riffNow?.menuTitle == "Riff"
+            && riffNow?.take == 2,
+          "clicks 5: Roots is ticked now; Riff, unticked and titled \"Riff\", offers its stored take 2 "
+            + "(\(riffNow?.take ?? -1))")
+    clickGenerate(state, shell, riffNow, sends: 2, "clicks 5: Riff, unticked, sends its stored take 2")
+    check(patternEntry(state, 1, riff)?.menuTitle == "Riff · take 3 of 64",
+          "clicks 5: Riff is ticked again, at take 3 of 64")
+
+    // 6. A refusal keeps the menu's tick; the next click on the pattern sends the refused take + 1.
+    box.answer = .error
+    clickGenerate(state, shell, patternEntry(state, 1, riff), sends: 3, "clicks 6: the ticked Riff sends 3, refused")
+    let refused = patternEntry(state, 1, riff)
+    check(refused?.isTicked == true && refused?.menuTitle == "Riff · take 3 of 64"
+            && state.rolls.states[1].refusedTakes[riff] == 3,
+          "clicks 6: after the refusal the menu keeps the tick on \"Riff · take 3 of 64\" "
+            + "(\(refused?.menuTitle ?? "none")) and the editor remembers take 3")
+    clickGenerate(state, shell, refused, sends: 4,
+                  "clicks 6: the next click on Riff sends the refused take 3 + 1, refused")
+    box.answer = .snapshot
+    clickGenerate(state, shell, patternEntry(state, 1, riff), sends: 5,
+                  "clicks 6: the next click sends the refused take 4 + 1, applied")
+    let applied = patternEntry(state, 1, riff)
+    check(applied?.menuTitle == "Riff · take 6 of 64" && state.rolls.states[1].refusedTakes[riff] == nil,
+          "clicks 6: applied, the title reads \"Riff · take 6 of 64\" (\(applied?.menuTitle ?? "none")) and the "
+            + "refused take is forgotten")
+
+    // 7. A refused "again" remembers nothing: every entry sends what it sent before.
+    box.answer = .error
+    let againSix = againEntry(state, 1)
+    clickGenerate(state, shell, againSix, sends: 5,
+                  "clicks 7: \"\(againSix?.menuTitle ?? "again")\" sends the ticked take 5, refused")
+    check(state.rolls.states[1].refusedTakes.isEmpty && patternEntry(state, 1, riff)?.take == 6
+            && againEntry(state, 1)?.take == 5,
+          "clicks 7: a refused again remembers nothing: Riff still sends 6, again still 5 (refused takes "
+            + "\(state.rolls.states[1].refusedTakes.count))")
+  }
+
+  /// An answer from another document (a host state load during the send): the menu shows that document's own tick and
+  /// takes, from the replacement snapshot, and the editor forgets every refused take.
+  func checkGenerateOtherDocument() {
+    print("  -- an answer from another document")
+    let box = GenerateAnswerBox()
+    let (state, shell) = generateState(box: box)
+    clickGenerate(state, shell, patternEntry(state, 1, .bass(.riff)), sends: 0, "lineage 1: Riff on Bass in doc-1")
+    clickGenerate(state, shell, patternEntry(state, 2, .lead(.stepwise)), sends: 0,
+                  "lineage 1: Stepwise on Lead in doc-1")
+    seedRefusedTakes(state)
+    box.answer = .otherLineage
+    clickGenerate(state, shell, patternEntry(state, 2, .lead(.stepwise)), sends: 1,
+                  "lineage 2: the ticked Stepwise, answered by doc-2's token and snapshot")
+    check(state.clipboardToken == "doc-2" && refusedTakes(state).isEmpty,
+          "lineage 2: the answer came from doc-2 and the editor forgot every refused take "
+            + "(\(refusedTakes(state).count) left)")
+    let motif = patternEntry(state, 2, .lead(.motif))
+    check(toggledTitles(state, 2) == ["Motif · take 8 of 64"] && motif?.take == 8,
+          "lineage 3: Lead shows doc-2's own tick, \"Motif · take 8 of 64\", sending 8 (ticked "
+            + "\(toggledTitles(state, 2)), sends \(motif?.take ?? -1))")
+    check(patternEntry(state, 2, .lead(.pentatonicRiff))?.take == 3
+            && patternEntry(state, 2, .lead(.stepwise))?.isTicked == false
+            && againEntry(state, 2)?.menuTitle == "Write Motif take 8 again" && againEntry(state, 2)?.take == 7,
+          "lineage 3: doc-2's takes: Pentatonic riff sends 3, Stepwise is unticked, again writes Motif's take 7")
+    let riff = patternEntry(state, 1, .bass(.riff))
+    check(riff?.isTicked == false && riff?.take == 0 && againEntry(state, 1) == nil,
+          "lineage 3: Bass has no record or take in doc-2: Riff unticked, sending 0, and no again")
+  }
+
+  /// The trailing check mark on submenus (plan clarification 6) as the roll draws their titles: the Arpeggio submenu
+  /// after a ticked arpeggio, a nested "Lead line" or "Bass line" on the Other track in both groups, and never on the
+  /// flat menu of a one-family track, whose section draws no submenu.
+  func checkGenerateMenuMarks() {
+    print("  -- the marks on submenus")
+    let (state, shell) = generateState()
+
+    // 1. Lead (2): the Arpeggio submenu.
+    check(submenuTitles(state, 2) == ["Arpeggio"],
+          "marks 1: before any generate the Arpeggio submenu reads \"Arpeggio\" (\(submenuTitles(state, 2)))")
+    clickGenerate(state, shell, patternEntry(state, 2, .lead(.arpeggioDown)), sends: 0,
+                  "marks 1: Down in the Arpeggio submenu")
+    check(submenuTitles(state, 2) == ["Arpeggio  ✓"],
+          "marks 1: after a ticked arpeggio the submenu reads \"Arpeggio  ✓\" (\(submenuTitles(state, 2)))")
+    check(toggledTitles(state, 2) == ["Down"]
+            && patternEntry(state, 2, .lead(.arpeggioDown))?.accessibilityLabel == "Down, wrote the current notes"
+            && againEntry(state, 2)?.menuTitle == "Write Arpeggio, down, again",
+          "marks 1: inside it Down's toggle is the only one on, read as \"Down, wrote the current notes\"; again reads "
+            + "\"Write Arpeggio, down, again\" (\(againEntry(state, 2)?.menuTitle ?? "none"))")
+    clickGenerate(state, shell, patternEntry(state, 2, .lead(.stepwise)), sends: 0,
+                  "marks 1: Stepwise takes the tick out of the submenu")
+    check(submenuTitles(state, 2) == ["Arpeggio"],
+          "marks 1: the submenu reads \"Arpeggio\" again (\(submenuTitles(state, 2)))")
+
+    // 2. Other (3): the families nest; the one holding the tick carries the mark, in both groups.
+    check(familyTitles(state, 3) == [["Lead line", "Bass line"], ["Lead line", "Bass line"]],
+          "marks 2: before any generate the Other track's submenus read Lead line, Bass line "
+            + "(\(describeFamilyTitles(state, 3)))")
+    clickGenerate(state, shell, patternEntry(state, 3, .bass(.riff)), sends: 0, "marks 2: Riff in the Bass line")
+    check(familyTitles(state, 3) == [["Lead line", "Bass line  ✓"], ["Lead line", "Bass line  ✓"]],
+          "marks 2: after a bass pattern \"Bass line  ✓\" in both groups (\(describeFamilyTitles(state, 3)))")
+    clickGenerate(state, shell, patternEntry(state, 3, .lead(.arpeggioDown)), sends: 0,
+                  "marks 2: Down in the Lead line's Arpeggio submenu")
+    check(familyTitles(state, 3) == [["Lead line  ✓", "Bass line"], ["Lead line  ✓", "Bass line"]]
+            && submenuTitles(state, 3) == ["Arpeggio  ✓"],
+          "marks 2: after a lead arpeggio \"Lead line  ✓\" in both groups and \"Arpeggio  ✓\" inside it "
+            + "(\(describeFamilyTitles(state, 3)), \(submenuTitles(state, 3)))")
+
+    // 3. Bass (1), flat: the section holds the tick but draws no submenu, so no title carries it.
+    clickGenerate(state, shell, patternEntry(state, 1, .bass(.riff)), sends: 0, "marks 3: Riff on the Bass track")
+    let bass = generateMenu(state, trackId: 1)
+    check(bass?.nestsFamilies == false && bass?.groups.allSatisfy({ $0.sections.first?.isTicked == true }) == true
+            && familyTitles(state, 1) == [[nil], [nil]] && toggledTitles(state, 1) == ["Riff · take 1 of 64"],
+          "marks 3: on the flat Bass menu the ticked section draws no submenu title "
+            + "(\(describeFamilyTitles(state, 1))); Riff's own toggle carries the check (\(toggledTitles(state, 1)))")
   }
 }
