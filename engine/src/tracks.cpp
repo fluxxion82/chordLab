@@ -42,6 +42,50 @@ std::optional<TrackRole> trackRoleFromName(std::string_view name) noexcept {
     return std::nullopt;
 }
 
+std::uint64_t noteFingerprint(const std::vector<TrackNote>& notes, const std::vector<int>& chordIds) {
+    using Key = std::tuple<int, std::int32_t, int, std::int32_t, int>;
+    std::vector<int> sortedIds = chordIds;
+    std::sort(sortedIds.begin(), sortedIds.end());
+    std::vector<Key> keys;
+    for (const TrackNote& n : notes) {
+        if (std::binary_search(sortedIds.begin(), sortedIds.end(), n.anchorEventId)) {
+            keys.emplace_back(n.anchorEventId, n.offsetTick, n.pitch, n.lengthTicks, n.velocity);
+        }
+    }
+    std::sort(keys.begin(), keys.end());
+    std::uint64_t hash = 0xcbf29ce484222325ULL;
+    const auto feed = [&hash](std::int64_t value) {
+        const auto bits = static_cast<std::uint32_t>(value);  // 32-bit two's complement
+        for (int shift = 0; shift < 32; shift += 8) {
+            hash ^= static_cast<std::uint64_t>((bits >> shift) & 0xffU);
+            hash *= 0x100000001b3ULL;
+        }
+    };
+    feed(static_cast<std::int64_t>(keys.size()));
+    for (const Key& k : keys) {
+        feed(std::get<0>(k));
+        feed(std::get<1>(k));
+        feed(std::get<2>(k));
+        feed(std::get<3>(k));
+        feed(std::get<4>(k));
+    }
+    return hash;
+}
+
+bool generatedIsCurrent(const Document& doc, const Track& track) {
+    if (!track.generated || track.generated->chordIds.empty()) {
+        return false;
+    }
+    for (const int id : track.generated->chordIds) {
+        const bool found = std::any_of(doc.events.begin(), doc.events.end(),
+                                       [id](const ChordEvent& e) { return e.id == id; });
+        if (!found) {
+            return false;
+        }
+    }
+    return noteFingerprint(track.notes, track.generated->chordIds) == track.generated->fingerprint;
+}
+
 std::vector<std::int32_t> chordBoundaryTicks(const Document& doc) {
     std::vector<std::int32_t> ticks;
     ticks.reserve(doc.events.size() + 1);

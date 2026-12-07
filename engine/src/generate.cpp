@@ -208,6 +208,20 @@ const std::array<int, 4>& riffShape(int index) {
     return kRiffShapes[static_cast<std::size_t>(index)];
 }
 
+const char* generateFamilyName(GenerateFamily family) noexcept {
+    return family == GenerateFamily::Lead ? "lead" : "bass";
+}
+
+std::optional<GenerateFamily> generateFamilyFromName(std::string_view name) noexcept {
+    if (name == "bass") {
+        return GenerateFamily::Bass;
+    }
+    if (name == "lead") {
+        return GenerateFamily::Lead;
+    }
+    return std::nullopt;
+}
+
 const char* bassPatternName(BassPattern pattern) noexcept {
     const int i = static_cast<int>(pattern);
     return i >= 0 && i < kBassPatternCount ? kPatternNames[i] : "roots";

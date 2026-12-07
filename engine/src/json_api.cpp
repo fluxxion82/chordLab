@@ -360,20 +360,74 @@ json snapshotNoteColumnsJson(const ChordTimeline& timeline, const Track& track) 
     return columns;
 }
 
+/// The wire name of pattern `pattern` of `family` (`bassPatternName` / `leadPatternName`).
+const char* generatedPatternName(GenerateFamily family, int pattern) noexcept {
+    return family == GenerateFamily::Bass ? bassPatternName(static_cast<BassPattern>(pattern))
+                                          : leadPatternName(static_cast<LeadPattern>(pattern));
+}
+
+/// `takeCount` of pattern `pattern` of `family`.
+int generatedTakeCount(GenerateFamily family, int pattern) noexcept {
+    return family == GenerateFamily::Bass ? takeCount(static_cast<BassPattern>(pattern))
+                                          : takeCount(static_cast<LeadPattern>(pattern));
+}
+
+/// A track's `takes` as the state and the snapshot write them (generate takes design K6): `{"bass": {"<wire name>":
+/// take, ...}, "lead": {...}}` with only the non-zero entries, a family left out when it has none. An empty object
+/// when every take is zero: the caller then leaves the member out.
+json takesJson(const TrackTakes& takes) {
+    json bass = json::object();
+    for (int i = 0; i < kBassPatternCount; ++i) {
+        const int take = takes.bass[static_cast<std::size_t>(i)];
+        if (take != 0) {
+            bass[bassPatternName(static_cast<BassPattern>(i))] = take;
+        }
+    }
+    json lead = json::object();
+    for (int i = 0; i < kLeadPatternCount; ++i) {
+        const int take = takes.lead[static_cast<std::size_t>(i)];
+        if (take != 0) {
+            lead[leadPatternName(static_cast<LeadPattern>(i))] = take;
+        }
+    }
+    json out = json::object();
+    if (!bass.empty()) {
+        out["bass"] = std::move(bass);
+    }
+    if (!lead.empty()) {
+        out["lead"] = std::move(lead);
+    }
+    return out;
+}
+
 /// The snapshot's `tracks` (tracks design D6): each track with its audibility and its notes column-wise
-/// (`snapshotNoteColumnsJson`: derived start, anchor, offset, active). The chord timeline is built once for all notes.
+/// (`snapshotNoteColumnsJson`: derived start, anchor, offset, active), and (generate takes design K7) `generated`
+/// `{family, pattern, take, takeCount}` only while `generatedIsCurrent`, `takes` (`takesJson`) only when a take is
+/// non-zero. The chord timeline is built once for all notes.
 json snapshotTracksJson(const Document& doc) {
     const ChordTimeline timeline = chordTimeline(doc);
     json tracks = json::array();
     for (std::size_t i = 0; i < doc.tracks.size(); ++i) {
         const Track& t = doc.tracks[i];
-        tracks.push_back({{"id", t.id},
-                          {"name", t.name},
-                          {"role", trackRoleName(t.role)},
-                          {"mute", t.mute},
-                          {"solo", t.solo},
-                          {"audible", trackAudible(doc, i)},
-                          {"notes", snapshotNoteColumnsJson(timeline, t)}});
+        json track = {{"id", t.id},
+                      {"name", t.name},
+                      {"role", trackRoleName(t.role)},
+                      {"mute", t.mute},
+                      {"solo", t.solo},
+                      {"audible", trackAudible(doc, i)},
+                      {"notes", snapshotNoteColumnsJson(timeline, t)}};
+        if (generatedIsCurrent(doc, t)) {
+            const GeneratedRecord& g = *t.generated;
+            track["generated"] = {{"family", generateFamilyName(g.family)},
+                                  {"pattern", generatedPatternName(g.family, g.pattern)},
+                                  {"take", g.take},
+                                  {"takeCount", generatedTakeCount(g.family, g.pattern)}};
+        }
+        json takes = takesJson(t.takes);
+        if (!takes.empty()) {
+            track["takes"] = std::move(takes);
+        }
+        tracks.push_back(std::move(track));
     }
     return tracks;
 }
@@ -1604,8 +1658,8 @@ bool parseRemoveNotes(Fields& fields, Command& out, std::vector<int>& ids, std::
 /// (missing is "missing \"pattern\"", anything else one message listing the nine); `scope` absent, or an array of at
 /// most `kMaxChords` integers read as `ids` are (absent or empty: every chord), into `ids`; `variation` read exactly as
 /// `generateLead`'s, absent (0) or a JSON integer in 0..INT_MAX read at 64 bits before narrowing (anything else is an
-/// error naming the field); whether a non-zero variation suits the pattern is the store's call
-/// (`DocumentStore::generateBass` refuses it for every pattern but Riff). `sevenths` absent (false) or a JSON boolean
+/// error naming the field); every pattern accepts it and the store reduces it modulo the pattern's `takeCount`
+/// (generate takes design K8). `sevenths` absent (false) or a JSON boolean
 /// (anything else is `"sevenths" must be true or false`), accepted with every pattern and ignored where the pattern
 /// does not read it (generators design G9). No `baseRevision`: not a drag.
 bool parseGenerateBass(Fields& fields, Command& out, std::vector<int>& ids, std::string& error) {
@@ -1648,8 +1702,8 @@ bool parseGenerateBass(Fields& fields, Command& out, std::vector<int>& ids, std:
 /// `generateLead {trackId, pattern, scope?, variation?, sevenths?}`: `pattern` one of the `leadPatternName` names (missing is
 /// "missing \"pattern\"", anything else one message listing the eleven); `scope` as `generateBass`'s; `variation`
 /// absent (0) or a JSON integer in 0..INT_MAX, read at 64 bits before narrowing (a negative, fractional, boolean,
-/// null, string or larger value is an error naming the field). Whether a non-zero variation suits the pattern is the
-/// store's call (`DocumentStore::generateLead` refuses it for every pattern without takes). `sevenths` absent (false)
+/// null, string or larger value is an error naming the field). Every pattern accepts it and the store reduces it modulo
+/// the pattern's `takeCount` (generate takes design K8). `sevenths` absent (false)
 /// or a JSON boolean (anything else is `"sevenths" must be true or false`), accepted with every pattern and ignored
 /// where the pattern does not read it (generators design G9). No `baseRevision`: not a drag.
 bool parseGenerateLead(Fields& fields, Command& out, std::vector<int>& ids, std::string& error) {
@@ -2353,12 +2407,114 @@ bool getStateTicks(Fields& fields, const char* name, std::int32_t& out) {
     return true;
 }
 
+/// The pattern named `name` in `family`'s table (`bassPatternFromName` / `leadPatternFromName`) as its enum value, or
+/// empty.
+std::optional<int> generatedPatternFromName(GenerateFamily family, std::string_view name) noexcept {
+    if (family == GenerateFamily::Bass) {
+        const std::optional<BassPattern> p = bassPatternFromName(name);
+        return p ? std::optional<int>(static_cast<int>(*p)) : std::nullopt;
+    }
+    const std::optional<LeadPattern> p = leadPatternFromName(name);
+    return p ? std::optional<int>(static_cast<int>(*p)) : std::nullopt;
+}
+
+/// A state track's `generated` member (generate takes design K9, plan clarification 5), or empty when it is malformed
+/// in any way: kept only when it is an object whose `family` and `pattern` are names this build knows (the pattern in
+/// that family's table), `take` an integer in 0..takeCount(pattern) - 1, `chords` an array of 1..`kMaxChords` entries
+/// (counted before repeats are dropped), each an integer > 0 and below `nextId` (the state's, already read), stored
+/// ascending and once each, and `notes` exactly 16 lowercase hex digits. Never an error: a newer build may write names
+/// this one does not know, so a malformed record is simply not read.
+std::optional<GeneratedRecord> readGeneratedRecord(const json& value, int nextId) {
+    if (!value.is_object()) {
+        return std::nullopt;
+    }
+    const auto family = value.find("family");
+    const auto pattern = value.find("pattern");
+    const auto take = value.find("take");
+    const auto chords = value.find("chords");
+    const auto notes = value.find("notes");
+    if (family == value.end() || pattern == value.end() || take == value.end() || chords == value.end() ||
+        notes == value.end() || !family->is_string() || !pattern->is_string() || !chords->is_array() ||
+        !notes->is_string()) {
+        return std::nullopt;
+    }
+    GeneratedRecord record;
+    const std::optional<GenerateFamily> namedFamily = generateFamilyFromName(family->get_ref<const std::string&>());
+    if (!namedFamily) {
+        return std::nullopt;
+    }
+    record.family = *namedFamily;
+    const std::optional<int> namedPattern = generatedPatternFromName(record.family, pattern->get_ref<const std::string&>());
+    if (!namedPattern) {
+        return std::nullopt;
+    }
+    record.pattern = *namedPattern;
+    if (!toInt(*take, record.take) || record.take < 0 ||
+        record.take >= generatedTakeCount(record.family, record.pattern)) {
+        return std::nullopt;
+    }
+    if (chords->empty() || chords->size() > static_cast<std::size_t>(kMaxChords)) {
+        return std::nullopt;
+    }
+    record.chordIds.reserve(chords->size());
+    for (const json& entry : *chords) {
+        int id = 0;
+        if (!toInt(entry, id) || id <= 0 || id >= nextId) {
+            return std::nullopt;
+        }
+        record.chordIds.push_back(id);
+    }
+    std::sort(record.chordIds.begin(), record.chordIds.end());
+    record.chordIds.erase(std::unique(record.chordIds.begin(), record.chordIds.end()), record.chordIds.end());
+    const std::string& hex = notes->get_ref<const std::string&>();
+    if (hex.size() != 16) {
+        return std::nullopt;
+    }
+    for (const char c : hex) {
+        const bool digit = c >= '0' && c <= '9';
+        const bool letter = c >= 'a' && c <= 'f';
+        if (!digit && !letter) {
+            return std::nullopt;
+        }
+        record.fingerprint = (record.fingerprint << 4) | static_cast<std::uint64_t>(digit ? c - '0' : c - 'a' + 10);
+    }
+    return record;
+}
+
+/// A state track's `takes` member (generate takes design K9, plan clarification 5), read entry by entry into `out`
+/// (all zero to start): `{"bass": {"<wire name>": take, ...}, "lead": {...}}`. An entry is kept when its family and
+/// pattern are names this build knows and its take is an integer in 0..takeCount(pattern) - 1 (so a pattern with one
+/// take can only hold 0); any other entry, a family that is not an object, an unknown family or a member that is not
+/// an object is skipped and the rest kept. Never an error.
+void readTakes(const json& value, TrackTakes& out) {
+    if (!value.is_object()) {
+        return;
+    }
+    for (const GenerateFamily family : {GenerateFamily::Bass, GenerateFamily::Lead}) {
+        const auto entries = value.find(generateFamilyName(family));
+        if (entries == value.end() || !entries->is_object()) {
+            continue;
+        }
+        for (auto it = entries->begin(); it != entries->end(); ++it) {
+            const std::optional<int> pattern = generatedPatternFromName(family, it.key());
+            int take = 0;
+            if (!pattern || !toInt(it.value(), take) || take < 0 || take >= generatedTakeCount(family, *pattern)) {
+                continue;
+            }
+            const auto index = static_cast<std::size_t>(*pattern);
+            (family == GenerateFamily::Bass ? out.bass[index] : out.lead[index]) = take;
+        }
+    }
+}
+
 /// Reads the optional `tracks` array of a state into `doc.tracks` (tracks design D7): each entry needs `id` (1..INT_MAX-1,
 /// so a derived counter cannot overflow), `name`, `role`, `mute`, `solo` and `notes`, each note `id` (1..INT_MAX-1),
 /// `pitch`, `anchor`, `offset`, `length` and `velocity`. Types only: nothing is clamped, and the invariant (anchors,
 /// domain, ids, order, names, counts, playback limits) is `validateTracks`', run by `parseState` on the whole.
-/// `maxTrackId` / `maxNoteId` are the largest ids read (0 without any).
-bool parseTracks(Fields& fields, Document& doc, int& maxTrackId, int& maxNoteId, std::string& error) {
+/// The optional `generated` and `takes` (generate takes design K9) are read by `readGeneratedRecord` and `readTakes`
+/// against `nextId`, the state's chord id counter (read before the tracks): a malformed one is ignored and never
+/// touches `error`. `maxTrackId` / `maxNoteId` are the largest ids read (0 without any).
+bool parseTracks(Fields& fields, Document& doc, int nextId, int& maxTrackId, int& maxNoteId, std::string& error) {
     maxTrackId = 0;
     maxNoteId = 0;
     if (!fields.has("tracks")) {
@@ -2376,7 +2532,7 @@ bool parseTracks(Fields& fields, Document& doc, int& maxTrackId, int& maxNoteId,
             return false;
         }
         Fields trackFields(trackObject, where, error);
-        Track track{0, std::string(), TrackRole::Other, false, false, {}};
+        Track track{0, std::string(), TrackRole::Other, false, false, {}, {}, {}};
         if (!trackFields.getIntIn("id", 1, INT_MAX - 1, track.id) || !trackFields.getString("name", track.name) ||
             !parseRoleField(trackFields, "role", track.role) || !trackFields.getBool("mute", track.mute) ||
             !trackFields.getBool("solo", track.solo)) {
@@ -2403,6 +2559,12 @@ bool parseTracks(Fields& fields, Document& doc, int& maxTrackId, int& maxNoteId,
             }
             maxNoteId = std::max(maxNoteId, note.id);
             track.notes.push_back(note);
+        }
+        if (const json* generated = trackFields.find("generated")) {
+            track.generated = readGeneratedRecord(*generated, nextId);
+        }
+        if (const json* takes = trackFields.find("takes")) {
+            readTakes(*takes, track.takes);
         }
         maxTrackId = std::max(maxTrackId, track.id);
         doc.tracks.push_back(std::move(track));
@@ -2787,10 +2949,11 @@ bool parseState(std::string_view text, Document& doc, int& nextId, int& nextSect
     }
 
     // Tracks (optional: states saved before tracks have none) after the chords, whose ids the anchors name and whose
-    // clamped lengths place the notes. Read for types only; the invariant runs on the whole candidate below.
+    // clamped lengths place the notes, and after `nextId`, which bounds a generated record's chord ids. Read for types
+    // only; the invariant runs on the whole candidate below.
     int maxTrackId = 0;
     int maxNoteId = 0;
-    if (!parseTracks(fields, doc, maxTrackId, maxNoteId, error) ||
+    if (!parseTracks(fields, doc, nextId, maxTrackId, maxNoteId, error) ||
         !parseCounter(fields, "nextTrackId", maxTrackId, "track", nextTrackId) ||
         !parseCounter(fields, "nextNoteId", maxNoteId, "note", nextNoteId)) {
         return false;
@@ -3040,8 +3203,22 @@ std::string snapshotJson(const Document& doc, const Palette& palette, int select
 
 namespace {
 
+/// `fingerprint` as the state writes it (generate takes design K7): 16 lowercase hex digits, most significant first,
+/// a string because a JSON number would lose bits in Swift.
+std::string fingerprintHex(std::uint64_t fingerprint) {
+    static constexpr char kDigits[] = "0123456789abcdef";
+    std::string out(16, '0');
+    for (std::size_t i = 16; i-- > 0;) {
+        out[i] = kDigits[fingerprint & 0xfU];
+        fingerprint >>= 4;
+    }
+    return out;
+}
+
 /// The state's `tracks` (tracks design D7): every track with its live flags, each note as stored (anchor and offset,
-/// no derived start), in the track's note order.
+/// no derived start), in the track's note order; and (generate takes design K6, K9) `generated` `{family, pattern,
+/// take, chords, notes}` whenever the track has a record, current or not (`notes` the fingerprint as `fingerprintHex`),
+/// and `takes` (`takesJson`) only when a take is non-zero, so a track with neither writes the text it always did.
 json stateTracksJson(const Document& doc) {
     json tracks = json::array();
     for (const Track& t : doc.tracks) {
@@ -3054,12 +3231,27 @@ json stateTracksJson(const Document& doc) {
                              {"length", n.lengthTicks},
                              {"velocity", n.velocity}});
         }
-        tracks.push_back({{"id", t.id},
-                          {"name", t.name},
-                          {"role", trackRoleName(t.role)},
-                          {"mute", t.mute},
-                          {"solo", t.solo},
-                          {"notes", std::move(notes)}});
+        json track = {{"id", t.id},
+                      {"name", t.name},
+                      {"role", trackRoleName(t.role)},
+                      {"mute", t.mute},
+                      {"solo", t.solo},
+                      {"notes", std::move(notes)}};
+        if (t.generated) {
+            const GeneratedRecord& g = *t.generated;
+            // Relies on the in-memory invariant (chordIds non-empty, ascending, unique: generateIntoTrack records a
+            // non-empty std::set scope and the reader stores ascending unique ids), so the round trip is byte-identical.
+            track["generated"] = {{"family", generateFamilyName(g.family)},
+                                  {"pattern", generatedPatternName(g.family, g.pattern)},
+                                  {"take", g.take},
+                                  {"chords", g.chordIds},
+                                  {"notes", fingerprintHex(g.fingerprint)}};
+        }
+        json takes = takesJson(t.takes);
+        if (!takes.empty()) {
+            track["takes"] = std::move(takes);
+        }
+        tracks.push_back(std::move(track));
     }
     return tracks;
 }

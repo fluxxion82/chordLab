@@ -6,6 +6,7 @@
 #include "chordlab/document.h"
 #include "chordlab/feel.h"
 #include "chordlab/function.h"
+#include "chordlab/generate.h"
 #include "chordlab/harmony.h"
 #include "chordlab/json_api.h"
 #include "chordlab/limits.h"
@@ -19,6 +20,7 @@
 #include "chordlab/suggest.h"
 #include "chordlab/symbol.h"
 #include "chordlab/tension.h"
+#include "chordlab/tracks.h"
 #include "chordlab/transpose.h"
 #include "chordlab/voicing.h"
 
@@ -2974,7 +2976,14 @@ namespace {
 ///   lengths 5000000 (seven digits: an eight-digit offset leaves under 10000000 ticks, and an eight-digit length
 ///   leaves an offset of seven), pitches and velocities 100..127 (three digits);
 /// - the top-level fields at their longest: Bb HarmonicMinor keys, the longest feel names, a 16/4 meter, the live
-///   flags that default to true set false, the relation mode with the longest name, the longest new-chord length.
+///   flags that default to true set false, the relation mode with the longest name, the longest new-chord length;
+/// - on every track the largest valid generated record and takes (generate takes design K6, K9), set directly rather
+///   than through a generate (no pattern writes these notes): family "bass" (as long as "lead"), pattern
+///   "rootFifthSeventh" (16 characters, the longest bass or lead wire name; with its one take, take 0 prints one
+///   digit, and 16 + 1 beats any take pattern's name plus a two-digit take: "pentatonicRiff" + "63" is 16), every
+///   chord's ten-digit id (`kMaxChords` of them, all below nextId), the `noteFingerprint` of the notes over them (so
+///   the record is even current; any fingerprint prints 16 hex digits); and take 63, the last, for each of the three
+///   patterns with takes (Riff, Motif, Pentatonic riff): a one-take pattern can hold only 0, which is not written.
 constexpr double kWidestLengthBeats = 0.30000000000000004;
 
 DocumentStore worstCaseStore() {
@@ -3016,6 +3025,25 @@ DocumentStore worstCaseStore() {
         }
     }
     REQUIRE(noteId == INT_MAX);
+    REQUIRE(std::string(bassPatternName(BassPattern::RootFifthSeventh)).size() == 16);
+    for (int p = 0; p < kBassPatternCount; ++p) {
+        REQUIRE(std::string(bassPatternName(static_cast<BassPattern>(p))).size() <= 16);
+    }
+    for (int p = 0; p < kLeadPatternCount; ++p) {
+        REQUIRE(std::string(leadPatternName(static_cast<LeadPattern>(p))).size() <= 16);
+    }
+    std::vector<int> allChords;
+    for (const ChordEvent& e : doc.events) {
+        allChords.push_back(e.id);
+    }
+    for (Track& track : doc.tracks) {
+        track.generated = GeneratedRecord{GenerateFamily::Bass, static_cast<int>(BassPattern::RootFifthSeventh), 0,
+                                          allChords, noteFingerprint(track.notes, allChords)};
+        track.takes.bass[static_cast<std::size_t>(BassPattern::Riff)] = takeCount(BassPattern::Riff) - 1;
+        track.takes.lead[static_cast<std::size_t>(LeadPattern::Motif)] = takeCount(LeadPattern::Motif) - 1;
+        track.takes.lead[static_cast<std::size_t>(LeadPattern::PentatonicRiff)] =
+            takeCount(LeadPattern::PentatonicRiff) - 1;
+    }
     std::string error;
     REQUIRE_MESSAGE(validateTracks(doc, INT_MAX, INT_MAX, error), error);
     DocumentStore store;
@@ -3025,8 +3053,11 @@ DocumentStore worstCaseStore() {
 
 /// `stateJson` of `worstCaseStore()` at the default editor size, measured; pinned so that a change to the
 /// state's shape shows up here against `kMaxJsonBytes` (1 MiB) before it shows up as a state that will
-/// not load.
-constexpr std::size_t kWorstCaseStateBytes = 563624;
+/// not load. 563624 before the generated record and takes, plus 2991 bytes on each of the four tracks (11964):
+/// `,"generated":{"chords":[...],"family":"bass","notes":"<16 hex>","pattern":"rootFifthSeventh","take":0}` is
+/// 13 + 1 + 9 + 2817 (256 ten-digit ids, 255 commas, the brackets) + 16 + 27 + 29 + 9 + 1 = 2922, and
+/// `,"takes":{"bass":{"riff":63},"lead":{"motif":63,"pentatonicRiff":63}}` 9 + 60 = 69.
+constexpr std::size_t kWorstCaseStateBytes = 575588;
 
 }  // namespace
 
@@ -3055,6 +3086,8 @@ TEST_CASE("capacity: the largest possible state is under kMaxJsonBytes and round
     CHECK(loaded.nextNoteId() == INT_MAX);
     CHECK(loaded.doc().sections.back().name.size() == static_cast<std::size_t>(kMaxSectionNameBytes));
     CHECK(loaded.doc().tracks.back().name.size() == static_cast<std::size_t>(kMaxTrackNameBytes));
+    REQUIRE(loaded.doc().tracks.back().generated.has_value());
+    CHECK(loaded.doc().tracks.back().generated->chordIds.size() == static_cast<std::size_t>(kMaxChords));
     CHECK(stateJson(loaded) == text);
 }
 
@@ -5147,7 +5180,7 @@ TEST_CASE("generateBass: sevenths reaches the generator") {
     CHECK(pitchesWith(nullptr) == std::vector<int>{36, 40, 43, 48, 36, 40, 43, 48});
 }
 
-TEST_CASE("generateBass: \"variation\" is Riff's take; the field's errors and the store's refusal") {
+TEST_CASE("generateBass: \"variation\" is Riff's take; the field's errors; any other pattern accepts one") {
     DocumentStore store = chordsAndNotes();
     const std::string variationRange = "\"variation\" must be an integer in 0..2147483647";
     for (const json& v : {json(-1), json(1.5), json(true), json(nullptr), json("x"), json(2147483648ll)}) {
@@ -5157,11 +5190,19 @@ TEST_CASE("generateBass: \"variation\" is Riff's take; the field's errors and th
         checkError(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "roots"}, {"variation", v}},
                    variationRange);
     }
-    // Judged on the value as sent: 3 is refused for Roots (and so would 64 be).
-    checkRefusedWith(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "roots"}, {"variation", 3}},
-                     "generateBass", "variation is only supported for riff");
-    checkRefusedWith(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "walking"}, {"variation", 64}},
-                     "generateBass", "variation is only supported for riff");
+    // Generate takes design K8: accepted for a pattern with one take and reduced modulo it, so 3 for Roots and 64 for
+    // Walking write the same notes as variation 0 (on copies, so `store` is as before for the Riff checks below).
+    for (const std::pair<const char*, int>& sent : {std::pair<const char*, int>{"roots", 3}, {"walking", 64}}) {
+        const char* const pattern = sent.first;
+        const int variation = sent.second;
+        CAPTURE(pattern);
+        DocumentStore zero = store;
+        DocumentStore given = store;
+        CHECK(changes(zero, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", pattern}, {"variation", 0}}));
+        CHECK(changes(given,
+                      {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", pattern}, {"variation", variation}}));
+        CHECK(notesOfTrack(given) == notesOfTrack(zero));
+    }
     // Take 8 is rhythm 0 ({0, 2, 4, 6}: the four pulses of each 4-beat chord) and shape 1 ({0, 1, 0, 1}): the bass and
     // the fifth. C: 36 and above(36, 7) = 43; F: 29 and above(29, 0) = 29 + 7 = 36; G7: 31 and above(31, 2) = 38.
     CHECK(changes(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "riff"}, {"variation", 8}}));
@@ -5237,13 +5278,18 @@ TEST_CASE("generateLead: Motif's variation, reduced modulo 64") {
     CHECK(changes(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "motif"}, {"variation", 2147483647}}));
     CHECK(changes(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "motif"}, {"variation", 0}}));
     CHECK_FALSE(pitchesAndOffsets(store) == nine);
-    // Non-zero for another pattern: the store's refusal.
+    // Non-zero for another pattern (generate takes design K8): accepted and reduced modulo its one take, so the same
+    // notes as variation 0 (on copies of `store`).
     for (const char* pattern : {"heldTone", "guideTones", "arpeggio", "stepwise", "followFeel", "colourTone",
                                 "arpeggioDown", "arpeggioUpDown", "arpeggioBroken"}) {
         CAPTURE(pattern);
+        DocumentStore zero = store;
+        CHECK(changes(zero, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", pattern}, {"variation", 0}}));
         for (const json& v : {json(1), json(64), json(2147483647)}) {
-            checkRefusedWith(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", pattern}, {"variation", v}},
-                             "generateLead", "variation is only supported for motif and pentatonicRiff");
+            CAPTURE(v.dump());
+            DocumentStore given = store;
+            CHECK(changes(given, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", pattern}, {"variation", v}}));
+            CHECK(notesOfTrack(given) == notesOfTrack(zero));
         }
     }
 }
@@ -6897,8 +6943,9 @@ InstanceState worstCaseInstance() {
 }
 
 /// `stateJson` of `worstCaseStore()` with `worstCaseInstance()` at the default editor size, measured; pinned beside
-/// `kWorstCaseStateBytes` so that a change to the block's shape shows up here against `kMaxJsonBytes`.
-constexpr std::size_t kWorstCaseStateWithInstanceBytes = 681219;
+/// `kWorstCaseStateBytes` so that a change to the block's shape shows up here against `kMaxJsonBytes`. 681219 before
+/// the generated record and takes, plus the same 11964 bytes as `kWorstCaseStateBytes` (the block is unchanged).
+constexpr std::size_t kWorstCaseStateWithInstanceBytes = 693183;
 
 }  // namespace
 
@@ -7309,4 +7356,376 @@ TEST_CASE("state: a fit target is neither saved nor restored") {
     REQUIRE_MESSAGE(loadStateJson(loaded, text, error), error);
     CHECK(loaded.fitTarget() == FitTarget{});
     CHECK(shellSnapshot(loaded).at("fit").is_null());
+}
+
+// --- The generated record and the takes in the state and the snapshot (generate takes design K6-K9) -------------
+
+namespace {
+
+/// `fingerprint` as the state writes it: 16 lowercase hex digits, most significant first.
+std::string hex16(std::uint64_t fingerprint) {
+    static const char kDigits[] = "0123456789abcdef";
+    std::string out(16, '0');
+    for (int i = 15; i >= 0; --i) {
+        out[static_cast<std::size_t>(i)] = kDigits[fingerprint & 0xfU];
+        fingerprint >>= 4;
+    }
+    return out;
+}
+
+/// `threeChords` (C, F, G7, ids 1..3, nextId 4) with a lead track 1: Riff take 6 and Motif take 3 written first, then
+/// Stepwise over every chord. So the record is lead Stepwise take 0 over chords 1, 2, 3 (current) and the takes are
+/// {bass riff 6, lead motif 3} (Stepwise's take 0 is a zero entry, never written).
+DocumentStore generatedStore() {
+    DocumentStore store = threeChords();
+    REQUIRE(store.addTrack(TrackRole::Lead) == 1);
+    std::string refusal;
+    REQUIRE_MESSAGE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{6, false}, &refusal), refusal);
+    REQUIRE_MESSAGE(store.generateLead(1, LeadPattern::Motif, {}, GenerateOptions{3, false}, &refusal), refusal);
+    REQUIRE_MESSAGE(store.generateLead(1, LeadPattern::Stepwise, {}, GenerateOptions{}, &refusal), refusal);
+    const Track& track = store.doc().tracks.at(0);
+    REQUIRE(track.generated.has_value());
+    REQUIRE(track.generated->family == GenerateFamily::Lead);
+    REQUIRE(track.generated->pattern == static_cast<int>(LeadPattern::Stepwise));
+    REQUIRE(track.generated->take == 0);
+    REQUIRE(track.generated->chordIds == std::vector<int>{1, 2, 3});
+    REQUIRE(generatedIsCurrent(store.doc(), track));
+    REQUIRE(track.takes.bass[static_cast<std::size_t>(BassPattern::Riff)] == 6);
+    REQUIRE(track.takes.lead[static_cast<std::size_t>(LeadPattern::Motif)] == 3);
+    REQUIRE(store.nextId() == 4);
+    return store;
+}
+
+/// `generatedStore`'s takes as the state and the snapshot write them.
+const json kGeneratedTakes = json::parse(R"({"bass":{"riff":6},"lead":{"motif":3}})");
+
+/// `generatedStore`'s state with `edit` applied, loaded: it must load with an empty error (a malformed record or take
+/// never rejects a state, nor leaks into the error, plan clarification 5). Returns the loaded store.
+DocumentStore loadEditedGenerated(const std::function<void(json&)>& edit) {
+    json state = json::parse(stateJson(generatedStore()));
+    edit(state);
+    DocumentStore loaded;
+    std::string error = "stale";
+    CAPTURE(state.at("tracks").at(0).dump().substr(0, 400));
+    CHECK(loadStateJson(loaded, state.dump(), error));
+    CHECK(error.empty());
+    return loaded;
+}
+
+/// The document `generatedStore` saves, with its track's record dropped.
+Document generatedWithoutRecord() {
+    Document doc = generatedStore().doc();
+    doc.tracks.at(0).generated.reset();
+    return doc;
+}
+
+}  // namespace
+
+TEST_CASE("state: a generated track's record is saved as \"generated\" and its takes as \"takes\"") {
+    const DocumentStore store = generatedStore();
+    const json track = json::parse(stateJson(store)).at("tracks").at(0);
+    REQUIRE(track.contains("generated"));
+    const std::string notes = hex16(store.doc().tracks.at(0).generated->fingerprint);
+    CHECK(track.at("generated") == json({{"family", "lead"},
+                                         {"pattern", "stepwise"},
+                                         {"take", 0},
+                                         {"chords", {1, 2, 3}},
+                                         {"notes", notes}}));
+    CHECK(track.at("takes") == kGeneratedTakes);  // only the non-zero entries
+}
+
+TEST_CASE("state: the generated record and the takes round-trip, the text byte for byte") {
+    const DocumentStore original = generatedStore();
+    const std::string text = stateJson(original);
+    DocumentStore loaded;
+    std::string error;
+    REQUIRE_MESSAGE(loadStateJson(loaded, text, error), error);
+    CHECK(loaded.doc() == original.doc());  // takes included: Track::operator== compares them
+    CHECK(loaded.doc().tracks.at(0).generated == original.doc().tracks.at(0).generated);
+    CHECK(loaded.doc().tracks.at(0).takes == original.doc().tracks.at(0).takes);
+    CHECK(stateJson(loaded) == text);
+    CHECK(generatedIsCurrent(loaded.doc(), loaded.doc().tracks.at(0)));
+
+    // Bass family, a non-zero take and a scope of one chord.
+    DocumentStore bass = threeChords();
+    REQUIRE(bass.addTrack(TrackRole::Bass) == 1);
+    std::string refusal;
+    REQUIRE_MESSAGE(bass.generateBass(1, BassPattern::Riff, {2}, GenerateOptions{70, false}, &refusal), refusal);
+    const json saved = json::parse(stateJson(bass)).at("tracks").at(0);
+    CHECK(saved.at("generated").at("family") == "bass");
+    CHECK(saved.at("generated").at("pattern") == "riff");
+    CHECK(saved.at("generated").at("take") == 6);  // 70 reduced modulo 64
+    CHECK(saved.at("generated").at("chords") == json({2}));
+    CHECK(saved.at("takes") == json({{"bass", {{"riff", 6}}}}));  // no lead family object
+    DocumentStore bassLoaded;
+    REQUIRE_MESSAGE(loadStateJson(bassLoaded, stateJson(bass), error), error);
+    CHECK(bassLoaded.doc() == bass.doc());
+    CHECK(stateJson(bassLoaded) == stateJson(bass));
+}
+
+TEST_CASE("state: a stale record is saved and loaded; the snapshot shows it again once the notes are as written") {
+    DocumentStore store = generatedStore();
+    const Track before = store.doc().tracks.at(0);
+    const TrackNote edited = before.notes.at(1);
+    const json columns = shellSnapshot(store).at("tracks").at(0).at("notes");
+    REQUIRE(columns.at("id").at(1) == edited.id);
+    const int start = columns.at("start").at(1).get<int>();
+    applyOk(store, {{"cmd", "updateNotes"}, {"trackId", 1}, {"notes", {{{"id", edited.id}, {"pitch", edited.pitch + 1}}}}});
+    REQUIRE_FALSE(generatedIsCurrent(store.doc(), store.doc().tracks.at(0)));
+
+    const std::string text = stateJson(store);
+    CHECK(json::parse(text).at("tracks").at(0).contains("generated"));  // written, current or not
+    DocumentStore loaded;
+    std::string error;
+    REQUIRE_MESSAGE(loadStateJson(loaded, text, error), error);
+    CHECK(loaded.doc().tracks.at(0).generated == before.generated);
+    CHECK_FALSE(shellSnapshot(loaded).at("tracks").at(0).contains("generated"));
+    CHECK(shellSnapshot(loaded).at("tracks").at(0).at("takes") == kGeneratedTakes);
+
+    // Redrawn exactly as it was, under a fresh id: the fingerprint compares music, not ids (K7).
+    applyOk(loaded, {{"cmd", "removeNotes"}, {"trackId", 1}, {"ids", {edited.id}}});
+    applyOk(loaded, {{"cmd", "insertNotes"},
+                     {"trackId", 1},
+                     {"notes", {{{"pitch", edited.pitch}, {"start", start}, {"length", edited.lengthTicks},
+                                 {"velocity", edited.velocity}}}}});
+    const std::vector<TrackNote>& redrawn = loaded.doc().tracks.at(0).notes;
+    CHECK(std::none_of(redrawn.begin(), redrawn.end(), [&](const TrackNote& n) { return n.id == edited.id; }));
+    const json snap = shellSnapshot(loaded).at("tracks").at(0);
+    REQUIRE(snap.contains("generated"));
+    CHECK(snap.at("generated") == json({{"family", "lead"}, {"pattern", "stepwise"}, {"take", 0}, {"takeCount", 1}}));
+}
+
+TEST_CASE("state: a state from before records and takes loads with neither and saves the same text") {
+    json state = json::parse(stateJson(trackedStore(), 1000, 700));
+    state["tracks"] = kTrackedStateTracks;  // the members a build before generate takes wrote, nothing more
+    const std::string text = state.dump();
+    DocumentStore loaded;
+    std::string error;
+    int width = 0;
+    int height = 0;
+    REQUIRE_MESSAGE(loadStateJson(loaded, text, error, &width, &height), error);
+    REQUIRE(loaded.doc().tracks.size() == 2);
+    for (const Track& t : loaded.doc().tracks) {
+        CHECK_FALSE(t.generated.has_value());
+        CHECK(t.takes == TrackTakes{});
+    }
+    CHECK(stateJson(loaded, width, height) == text);
+    const json snapshot = shellSnapshot(loaded);  // named: a range-for over a temporary's member dangles in C++17
+    REQUIRE(snapshot.at("tracks").size() == 2);
+    for (const json& t : snapshot.at("tracks")) {
+        CHECK_FALSE(t.contains("generated"));
+        CHECK_FALSE(t.contains("takes"));
+    }
+}
+
+TEST_CASE("state: a fingerprint with leading zeros is written as 16 digits and read back") {
+    const DocumentStore base = generatedStore();
+    Document doc = base.doc();
+    REQUIRE(doc.tracks.at(0).generated.has_value());
+    doc.tracks.at(0).generated->fingerprint = 0xabcdULL;
+    DocumentStore original;
+    original.replace(doc, base.nextId(), base.nextSectionId(), base.nextTrackId(), base.nextNoteId());
+    const std::string text = stateJson(original);
+    CHECK(text.find("\"notes\":\"000000000000abcd\"") != std::string::npos);
+    DocumentStore loaded;
+    std::string error;
+    REQUIRE_MESSAGE(loadStateJson(loaded, text, error), error);
+    CHECK(error.empty());
+    CHECK(loaded.doc() == original.doc());
+    REQUIRE(loaded.doc().tracks.at(0).generated.has_value());
+    CHECK(loaded.doc().tracks.at(0).generated->fingerprint == 0xabcdULL);
+    CHECK(stateJson(loaded) == text);
+}
+
+TEST_CASE("state: a record over a removed last chord is kept (stale) and the text round-trips; replace takes nextId above it") {
+    DocumentStore store = generatedStore();
+    REQUIRE(store.nextId() == 4);
+    REQUIRE(store.removeChord(3));  // the last chord: the record still names id 3, which no chord has now
+    REQUIRE(store.doc().events.size() == 2);
+    REQUIRE(store.doc().tracks.at(0).generated.has_value());
+    CHECK(store.doc().tracks.at(0).generated->chordIds == std::vector<int>{1, 2, 3});
+    CHECK_FALSE(generatedIsCurrent(store.doc(), store.doc().tracks.at(0)));
+    REQUIRE(store.nextId() == 4);  // the high-water mark stays above the removed chord, which is what keeps the record
+
+    // replace with the store's own counters, as loadStateJson's reader guarantees: nothing trips, nothing changes.
+    DocumentStore rebuilt;
+    rebuilt.replace(store.doc(), store.nextId(), store.nextSectionId(), store.nextTrackId(), store.nextNoteId());
+    CHECK(rebuilt.doc() == store.doc());
+
+    const std::string text = stateJson(store);
+    DocumentStore loaded;
+    std::string error;
+    REQUIRE_MESSAGE(loadStateJson(loaded, text, error), error);
+    CHECK(error.empty());
+    CHECK(loaded.doc() == store.doc());
+    REQUIRE(loaded.doc().tracks.at(0).generated.has_value());  // kept, stale
+    CHECK(loaded.doc().tracks.at(0).generated->chordIds == std::vector<int>{1, 2, 3});
+    CHECK_FALSE(generatedIsCurrent(loaded.doc(), loaded.doc().tracks.at(0)));
+    CHECK(loaded.nextId() == store.nextId());
+    CHECK(stateJson(loaded) == text);  // byte-identical
+}
+
+TEST_CASE("state: a malformed generated record is ignored, never a reason to reject the state (clarification 5)") {
+    const Document withoutRecord = generatedWithoutRecord();
+    const auto dropsRecord = [&](const char* what, const std::function<void(json&)>& edit) {
+        CAPTURE(what);
+        const DocumentStore loaded = loadEditedGenerated(edit);
+        CHECK(loaded.doc() == withoutRecord);  // only the record is gone: notes and takes as saved
+    };
+    const auto generated = [](json& s) -> json& { return s["tracks"][0]["generated"]; };
+    dropsRecord("not an object", [&](json& s) { generated(s) = 5; });
+    dropsRecord("null", [&](json& s) { generated(s) = nullptr; });
+    dropsRecord("an array", [&](json& s) { generated(s) = json::array({1, 2}); });
+    dropsRecord("a string", [&](json& s) { generated(s) = "riff"; });
+    dropsRecord("take true", [&](json& s) { generated(s)["take"] = true; });
+    dropsRecord("take 1e20", [&](json& s) { generated(s)["take"] = 1e20; });
+    dropsRecord("take 6.5", [&](json& s) { generated(s)["take"] = 6.5; });
+    dropsRecord("unknown family", [&](json& s) { generated(s)["family"] = "drums"; });
+    dropsRecord("missing family", [&](json& s) { generated(s).erase("family"); });
+    dropsRecord("unknown pattern", [&](json& s) { generated(s)["pattern"] = "stepwize"; });
+    dropsRecord("a bass pattern under the lead family", [&](json& s) { generated(s)["pattern"] = "roots"; });
+    dropsRecord("take out of range for a one-take pattern", [&](json& s) { generated(s)["take"] = 1; });
+    dropsRecord("negative take", [&](json& s) { generated(s)["take"] = -1; });
+    dropsRecord("fractional take", [&](json& s) { generated(s)["take"] = 0.5; });
+    dropsRecord("chords empty", [&](json& s) { generated(s)["chords"] = json::array(); });
+    dropsRecord("chords not an array", [&](json& s) { generated(s)["chords"] = 1; });
+    dropsRecord("257 chord ids, counted before repeats are dropped", [&](json& s) {
+        json ids = json::array();
+        for (int i = 0; i <= kMaxChords; ++i) {
+            ids.push_back(1 + i % 3);
+        }
+        generated(s)["chords"] = ids;
+    });
+    dropsRecord("a chord id 0", [&](json& s) { generated(s)["chords"] = {0, 1, 2}; });
+    dropsRecord("a chord id not below nextId (4)", [&](json& s) { generated(s)["chords"] = {1, 2, 4}; });
+    dropsRecord("a chord id that is not an integer", [&](json& s) { generated(s)["chords"] = {1, "2", 3}; });
+    dropsRecord("notes of 15 digits", [&](json& s) {
+        generated(s)["notes"] = generated(s)["notes"].get<std::string>().substr(1);
+    });
+    dropsRecord("notes not hex", [&](json& s) { generated(s)["notes"] = "0123456789abcdeg"; });
+    dropsRecord("notes in uppercase hex", [&](json& s) { generated(s)["notes"] = "0123456789ABCDEF"; });
+    dropsRecord("notes as a number", [&](json& s) { generated(s)["notes"] = 12345; });
+
+    // At the bounds the record is kept: 256 ids with repeats (stored once each, ascending), the id just below nextId.
+    DocumentStore kept = loadEditedGenerated([&](json& s) {
+        json ids = json::array();
+        for (int i = 0; i < kMaxChords; ++i) {
+            ids.push_back(3 - i % 3);
+        }
+        generated(s)["chords"] = ids;
+    });
+    REQUIRE(kept.doc().tracks.at(0).generated.has_value());
+    CHECK(kept.doc().tracks.at(0).generated->chordIds == std::vector<int>{1, 2, 3});
+    CHECK(kept.doc() == generatedStore().doc());
+    // A chord id below nextId that no chord has (a deleted chord): kept, simply not current.
+    json state = json::parse(stateJson(generatedStore()));
+    state["nextId"] = 9;
+    generated(state)["chords"] = {1, 8};
+    DocumentStore deleted;
+    std::string error;
+    REQUIRE_MESSAGE(loadStateJson(deleted, state.dump(), error), error);
+    REQUIRE(deleted.doc().tracks.at(0).generated.has_value());
+    CHECK(deleted.doc().tracks.at(0).generated->chordIds == std::vector<int>{1, 8});
+    CHECK_FALSE(generatedIsCurrent(deleted.doc(), deleted.doc().tracks.at(0)));
+    CHECK_FALSE(shellSnapshot(deleted).at("tracks").at(0).contains("generated"));
+}
+
+TEST_CASE("state: takes are read entry by entry; a bad entry is skipped and the rest kept (clarification 5)") {
+    const Document original = generatedStore().doc();
+    const auto takesAre = [&](const char* what, const std::function<void(json&)>& edit, const TrackTakes& expected) {
+        CAPTURE(what);
+        const DocumentStore loaded = loadEditedGenerated(edit);
+        Document wanted = original;
+        wanted.tracks.at(0).takes = expected;
+        CHECK(loaded.doc() == wanted);  // the record and the notes as saved
+    };
+    TrackTakes riffAndMotif;
+    riffAndMotif.bass[static_cast<std::size_t>(BassPattern::Riff)] = 6;
+    riffAndMotif.lead[static_cast<std::size_t>(LeadPattern::Motif)] = 3;
+    const auto takes = [](json& s) -> json& { return s["tracks"][0]["takes"]; };
+
+    takesAre("not an object", [&](json& s) { takes(s) = json::array({6}); }, TrackTakes{});
+    TrackTakes leadOnly;
+    leadOnly.lead[static_cast<std::size_t>(LeadPattern::Motif)] = 3;
+    takesAre("a family that is not an object", [&](json& s) { takes(s)["bass"] = 6; }, leadOnly);
+    takesAre("an unknown family", [&](json& s) { takes(s)["drums"] = {{"riff", 9}}; }, riffAndMotif);
+    // One bad entry of each kind among good ones: an unknown pattern, a lead pattern under bass, a non-integer, a take
+    // out of range (64 for Motif), a non-zero take for a one-take pattern (only 0 is in range: skipped), a negative.
+    TrackTakes good;
+    good.bass[static_cast<std::size_t>(BassPattern::Riff)] = 6;
+    good.lead[static_cast<std::size_t>(LeadPattern::PentatonicRiff)] = 63;
+    takesAre("bad entries among good ones",
+             [&](json& s) {
+                 takes(s) = {{"bass", {{"riff", 6}, {"riffs", 2}, {"motif", 2}, {"walking", "1"}, {"roots", 1}}},
+                             {"lead", {{"motif", 64}, {"pentatonicRiff", 63}, {"stepwise", 1}, {"arpeggio", -1}}}};
+             },
+             good);
+    // An entry that is a float with an integral value, a boolean or far out of range: skipped, the rest kept.
+    takesAre("an entry 6.0", [&](json& s) { takes(s)["bass"]["walking"] = 6.0; }, riffAndMotif);
+    takesAre("an entry true", [&](json& s) { takes(s)["bass"]["walking"] = true; }, riffAndMotif);
+    takesAre("an entry 1e30", [&](json& s) { takes(s)["bass"]["walking"] = 1e30; }, riffAndMotif);
+    // The same on the multi-take patterns, where a reader that coerced the value would show: Riff (bass) and Motif
+    // (lead). The bad entry is dropped, so its take stays 0, and the valid siblings of its family object survive.
+    TrackTakes motifOnly;  // bass Riff dropped, lead as saved
+    motifOnly.lead[static_cast<std::size_t>(LeadPattern::Motif)] = 3;
+    TrackTakes riffAndPentatonic;  // lead Motif dropped, its sibling PentatonicRiff kept
+    riffAndPentatonic.bass[static_cast<std::size_t>(BassPattern::Riff)] = 6;
+    riffAndPentatonic.lead[static_cast<std::size_t>(LeadPattern::PentatonicRiff)] = 63;
+    takesAre("riff 6.0", [&](json& s) { takes(s)["bass"] = {{"riff", 6.0}, {"walking", 0}}; }, motifOnly);
+    takesAre("riff true", [&](json& s) { takes(s)["bass"] = {{"riff", true}, {"walking", 0}}; }, motifOnly);
+    takesAre("motif 3.0", [&](json& s) { takes(s)["lead"] = {{"motif", 3.0}, {"pentatonicRiff", 63}}; },
+             riffAndPentatonic);
+    takesAre("motif true", [&](json& s) { takes(s)["lead"] = {{"motif", true}, {"pentatonicRiff", 63}}; },
+             riffAndPentatonic);
+    // A zero entry is legal and changes nothing.
+    takesAre("a zero entry", [&](json& s) { takes(s)["bass"]["roots"] = 0; }, riffAndMotif);
+}
+
+TEST_CASE("snapshot: \"generated\" with its take count only while current; \"takes\" only with a non-zero entry") {
+    DocumentStore store = threeChords();
+    REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+    REQUIRE(store.addTrack(TrackRole::Lead) == 2);
+    const auto track = [&](std::size_t i) { return shellSnapshot(store).at("tracks").at(i); };
+    CHECK_FALSE(track(0).contains("generated"));  // never generated
+    CHECK_FALSE(track(0).contains("takes"));
+
+    // Roots: take 0 of 1, so a record and no takes.
+    applyOk(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "roots"}});
+    CHECK(track(0).at("generated") == json({{"family", "bass"}, {"pattern", "roots"}, {"take", 0}, {"takeCount", 1}}));
+    CHECK_FALSE(track(0).contains("takes"));
+    // Riff take 70 is 6 of 64; the takes now hold it.
+    applyOk(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "riff"}, {"variation", 70}});
+    CHECK(track(0).at("generated") == json({{"family", "bass"}, {"pattern", "riff"}, {"take", 6}, {"takeCount", 64}}));
+    CHECK(track(0).at("takes") == json({{"bass", {{"riff", 6}}}}));
+    CHECK_FALSE(track(1).contains("generated"));  // the other track never generated
+    CHECK_FALSE(track(1).contains("takes"));
+
+    // A note edit: no longer current, so no record; the takes stay.
+    const int first = store.doc().tracks.at(0).notes.at(0).id;
+    applyOk(store, {{"cmd", "updateNotes"}, {"trackId", 1}, {"notes", {{{"id", first}, {"velocity", 1}}}}});
+    CHECK_FALSE(track(0).contains("generated"));
+    CHECK(track(0).at("takes") == json({{"bass", {{"riff", 6}}}}));
+    // Undo brings the notes back, and with them the record.
+    applyOk(store, {{"cmd", "undo"}});
+    CHECK(track(0).at("generated") == json({{"family", "bass"}, {"pattern", "riff"}, {"take", 6}, {"takeCount", 64}}));
+    CHECK(track(0).at("takes") == json({{"bass", {{"riff", 6}}}}));
+
+    // A lead record on the other track: Motif take 3 of 64.
+    applyOk(store, {{"cmd", "generateLead"}, {"trackId", 2}, {"pattern", "motif"}, {"variation", 3}});
+    CHECK(track(1).at("generated") == json({{"family", "lead"}, {"pattern", "motif"}, {"take", 3}, {"takeCount", 64}}));
+    CHECK(track(1).at("takes") == json({{"lead", {{"motif", 3}}}}));
+}
+
+TEST_CASE("generateBass: a variation for a one-take pattern applies, reduced to take 0") {
+    DocumentStore store = chordsAndBass();
+    std::string error = "stale";
+    bool changed = false;
+    json cmd = {{"schema", kJsonSchema}, {"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "roots"}, {"variation", 64}};
+    CHECK(applyCommandJson(store, cmd.dump(), error, &changed));
+    CHECK(error.empty());
+    CHECK(changed);
+    const json track = shellSnapshot(store).at("tracks").at(0);
+    CHECK(track.at("generated") == json({{"family", "bass"}, {"pattern", "roots"}, {"take", 0}, {"takeCount", 1}}));
+    CHECK_FALSE(track.contains("takes"));  // take 0 is never written
+    CHECK(track.at("notes").at("pitch") == json({36, 29, 31}));  // Roots as with no variation: C, F, G7 bass roots
 }

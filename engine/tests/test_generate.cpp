@@ -1220,3 +1220,34 @@ TEST_CASE("generateBass: auto voice-leading decides the sounding bass") {
     CHECK(voiced[1] == Ints{60, 65, 69});  // F voice-led after C is F/C
     CHECK(pins[0].pitch == 36);             // so its bass is C, not F's 29
 }
+
+TEST_CASE("takeCount: 64 for the riff patterns, 1 for every other, usable in a constant expression") {
+    static_assert(takeCount(BassPattern::Riff) == 64, "constant expression");
+    static_assert(takeCount(LeadPattern::Motif) == 64, "constant expression");
+    CHECK(takeCount(BassPattern::Riff) == kRiffVariationCount);
+    CHECK(takeCount(LeadPattern::Motif) == kMotifVariationCount);
+    CHECK(takeCount(LeadPattern::PentatonicRiff) == kMotifVariationCount);
+    for (int i = 0; i < kBassPatternCount; ++i) {
+        const auto p = static_cast<BassPattern>(i);
+        CHECK(takeCount(p) == (p == BassPattern::Riff ? 64 : 1));
+        CHECK(hasTakes(p) == (takeCount(p) > 1));
+    }
+    for (int i = 0; i < kLeadPatternCount; ++i) {
+        const auto p = static_cast<LeadPattern>(i);
+        const bool riff = p == LeadPattern::Motif || p == LeadPattern::PentatonicRiff;
+        CHECK(takeCount(p) == (riff ? 64 : 1));
+        CHECK(hasTakes(p) == (takeCount(p) > 1));
+    }
+}
+
+TEST_CASE("generate family names round-trip, unknown and case-changed names give empty") {
+    CHECK(std::string(generateFamilyName(GenerateFamily::Bass)) == "bass");
+    CHECK(std::string(generateFamilyName(GenerateFamily::Lead)) == "lead");
+    CHECK(generateFamilyFromName("bass") == GenerateFamily::Bass);
+    CHECK(generateFamilyFromName("lead") == GenerateFamily::Lead);
+    CHECK_FALSE(generateFamilyFromName("Bass").has_value());
+    CHECK_FALSE(generateFamilyFromName("LEAD").has_value());
+    CHECK_FALSE(generateFamilyFromName("").has_value());
+    CHECK_FALSE(generateFamilyFromName("other").has_value());
+    CHECK_FALSE(generateFamilyFromName(" bass").has_value());
+}

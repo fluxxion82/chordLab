@@ -166,7 +166,8 @@ inline bool operator!=(const Section& a, const Section& b) noexcept {
 /// composes: the flag changes which notes `compile` produces, so toggling it is an edit of the progression,
 /// not a view of it). `browsedKey`, `progressionLoop`, `followHost`, `relationMode`, `transposeWithKey`,
 /// `keyHintSeen`, `midiThru`, `newChordBeats`, `chordsMuted` and `chordsSolo` are live session state, and so are
-/// each track's own `mute` and `solo` (kept by track id): changing them never creates history, and undo/redo
+/// each track's own `mute`, `solo` and `takes` (kept by track id; a track's `generated` is undoable content, generate
+/// takes design K6): changing them never creates history, and undo/redo
 /// leave their current values alone while restoring the rest, with one exception: a `browsedKey` equal to
 /// `projectKey` (home) follows the project key wherever it changes, through `setProjectKey`, `undo` and `redo`,
 /// so the palette never stays on a key the project just left.
@@ -717,16 +718,21 @@ public:
     /// ("No track with id 9"), an empty progression ("Add chords first"), a scope id no chord has
     /// ("No chord with id 42", the first such id in the list), a note id counter that cannot hand out the generated
     /// notes' ids below INT_MAX ("No note ids are left"), and, before anything is derived, a note of the track that
-    /// anchors no chord (as `insertNotes`). A no-op (false, no reason) when the candidate equals the current document:
-    /// nothing owned to remove and nothing generated (Follow feel finding no bass-class hit over an empty stretch).
+    /// anchors no chord (as `insertNotes`). A no-op (false, no reason; nothing pushed, nothing recorded) when the
+    /// resulting notes equal the track's current notes: nothing owned to remove and nothing generated (Follow feel
+    /// finding no bass-class hit over an empty stretch).
     /// Regenerating the same pattern is a new step all the same (the notes get fresh ids). The generated notes are not
     /// selected: the note selection only drops the ids that went, as after any commit. `options` (generate.h):
-    /// `variation` is Riff's take (reduced modulo `kRiffVariationCount` by the generator); it is checked before
-    /// anything else, on the value as given: a negative value is refused ("variation must not be negative"), and so is
-    /// a non-zero one for a pattern without takes (`!hasTakes`: "variation is only supported for riff"; 64 for Roots
-    /// included), each with no history, no id consumed, no revision. `sevenths` is read by Arpeggio, Walking and Riff,
-    /// accepted with every pattern and ignored where the pattern does not read it (generators design G9), never
-    /// refused.
+    /// `variation` is checked before anything else, the track included: a negative value is refused ("variation must
+    /// not be negative") with no history, no id consumed, no revision. Any other value is accepted for every pattern
+    /// and reduced modulo `takeCount(pattern)` (generate takes design K8: 64 for Riff, 1 for every other pattern, which
+    /// so always writes its take 0); the generator gets the reduced take. In the same step as the notes, and only when
+    /// the notes change (a no-op records nothing), the track's `generated` becomes {Bass, `pattern`, the reduced take,
+    /// the scope as resolved in ascending id order (every chord's id when empty), the `noteFingerprint` of the notes
+    /// then anchored to those chords} and its `takes.bass[pattern]` the reduced take (K6): `generated` is undoable
+    /// content, `takes` live state that undo and redo keep. A refusal changes neither. `sevenths` is read by Arpeggio,
+    /// Walking and Riff, accepted with every pattern and ignored where the pattern does not read it (generators design
+    /// G9), never refused.
     bool generateBass(int trackId, BassPattern pattern, const std::vector<int>& scopeEventIds,
                       GenerateOptions options = {}, std::string* refusal = nullptr);
 
@@ -735,16 +741,15 @@ public:
     /// inactive notes anchored to the scope's chords, insertion of `generateLead(doc, pattern, scopeEventIds,
     /// options)`'s notes with fresh increasing ids in the generator's order, re-sorting, whole validation), the same
     /// refusals in the same order, the same no-op rule, one undo step, any role, and the generated notes are not
-    /// selected. The track, scope, id and validation refusals share their wording with `generateBass`'s; the variation
-    /// refusal for a pattern without takes is family-specific (below). The line is computed over the whole progression
-    /// and filtered by ownership, so chords outside the scope still steer it (generate.h); the capacity limits apply to
-    /// the replacement actually written.
-    /// `options.variation` is a take pattern's take (Motif's or Pentatonic riff's, reduced modulo
-    /// `kMotifVariationCount` by the generator); it is checked before anything else, on the value as given: a negative
-    /// value is refused ("variation must not be negative"), and so is a non-zero one for a pattern without takes
-    /// (`!hasTakes`: "variation is only supported for motif and pentatonicRiff"), each with no history, no id
-    /// consumed, no revision. `options.sevenths` is read by the four arpeggios, Motif and Guide tones, accepted with
-    /// every pattern and ignored where the pattern does not read it (generators design G9); it is never refused.
+    /// selected. The track, scope, id and validation refusals share their wording with `generateBass`'s. The line is
+    /// computed over the whole progression and filtered by ownership, so chords outside the scope still steer it
+    /// (generate.h); the capacity limits apply to the replacement actually written.
+    /// `options.variation` as for `generateBass`: a negative value is refused first ("variation must not be
+    /// negative"), any other accepted for every pattern and reduced modulo `takeCount(pattern)` (generate takes design
+    /// K8: 64 for Motif and Pentatonic riff, 1 for every other pattern). The record and the take are written as
+    /// `generateBass` writes them, with family Lead and `takes.lead[pattern]` (K6). `options.sevenths` is read by the
+    /// four arpeggios, Motif and Guide tones, accepted with every pattern and ignored where the pattern does not read
+    /// it (generators design G9); it is never refused.
     bool generateLead(int trackId, LeadPattern pattern, const std::vector<int>& scopeEventIds,
                       GenerateOptions options = {}, std::string* refusal = nullptr);
 
@@ -813,6 +818,10 @@ public:
     /// documents from outside the process (`loadStateJson`) validate before calling.
     /// `nextTrackId` and `nextNoteId` follow `nextSectionId`'s rule: >= 1 and greater than every track id
     /// (respectively every note id of every track), or 0 to derive one past the largest (1 when there is none).
+    /// `nextId` must also be greater than every chord id recorded in any track's `generated` record, deleted
+    /// chords included (a record can outlive its chords): the state reader drops a record whose id is >= the state's
+    /// `nextId`, so a smaller one would change the text on a save-load-save round trip (asserted in debug builds;
+    /// `loadStateJson`'s reader guarantees it).
     /// The tracks must pass `validateTracks` with the counters `replace` publishes (asserted in debug builds; a
     /// loader validates first). Moves the revision.
     void replace(Document doc, int nextId, int nextSectionId = 0, int nextTrackId = 0, int nextNoteId = 0);
@@ -876,13 +885,27 @@ private:
     /// anchored, from the current document. `generateBass` and `generateLead` pass the pure generators of generate.h.
     using NoteGenerator = std::function<std::vector<GeneratedNote>(const Document&, const std::vector<int>&)>;
 
+    /// What a generation transaction records on the track it writes (generate takes design K6): the family, the
+    /// pattern (a `BassPattern` or `LeadPattern` value of `family`) and the take, already reduced modulo the
+    /// pattern's `takeCount`.
+    struct GenerateMark {
+        GenerateFamily family = GenerateFamily::Bass;
+        int pattern = 0;
+        int take = 0;
+    };
+
     /// The one body of `generateBass` and `generateLead` (D16, D22): refuses an unknown track, an empty progression,
     /// an unknown scope id (the first in the list) and, before anything is derived, a note of the track anchoring no
     /// chord; calls `generate`; refuses a result that would exhaust the note ids; removes the track's notes owned by
     /// the scope's chords (inactive ones included), inserts the generated notes with fresh ids, re-sorts, and commits
-    /// through `commitTracks` (whole validation; an unchanged candidate is a no-op). The note selection is not set.
+    /// through `commitTracks` (whole validation). The note selection is not set. When the resulting notes equal the
+    /// track's current ones (nothing owned, nothing generated) it is a no-op (false, no reason) that records nothing
+    /// (generate takes design K6, clarification 8); otherwise the same candidate also sets the track's `generated`
+    /// to `mark` over the resolved scope (ascending) with the `noteFingerprint` of the new notes, and its
+    /// `takes` entry for `mark`'s pattern to `mark.take`, so notes, record and take are one step. A refusal changes
+    /// nothing, the takes included.
     bool generateIntoTrack(int trackId, const std::vector<int>& scopeEventIds, const NoteGenerator& generate,
-                           std::string* refusal);
+                           const GenerateMark& mark, std::string* refusal);
 
     /// `commitTiming` publishing `nextTrackId` and `nextNoteId` with the document (an insert that created tracks
     /// and notes): validated with them; the caller assigns the counters after a true return, as the track edits do.

@@ -18,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 using namespace chordlab;
@@ -96,18 +97,75 @@ bool sameRedoTop(const DocumentStore& store, const DocumentStore& reference) {
     return redoneA == redoneB && a.doc() == b.doc();
 }
 
+/// `doc` with every track's `takes` zeroed: the document as undo restores it, apart from the live takes it keeps.
+Document withoutTakes(Document doc) {
+    for (Track& t : doc.tracks) {
+        t.takes = TrackTakes{};
+    }
+    return doc;
+}
+
+/// The takes of track `id` in `doc`, or empty when `doc` holds no such track.
+std::optional<TrackTakes> takesOf(const Document& doc, int id) {
+    for (const Track& t : doc.tracks) {
+        if (t.id == id) {
+            return t.takes;
+        }
+    }
+    return std::nullopt;
+}
+
+/// Whether every track of `restored` (a document undo brought back) holds the live takes undo keeps: the takes of
+/// the same track id in `current` (the document undo started from), or, for a track `current` does not hold (an
+/// undone removeTrack), the takes it was stored with in `stored`.
+bool takesKept(const Document& restored, const Document& current, const Document& stored) {
+    for (const Track& t : restored.tracks) {
+        const std::optional<TrackTakes> now = takesOf(current, t.id);
+        const std::optional<TrackTakes> expected = now ? now : takesOf(stored, t.id);
+        if (!expected || t.takes != *expected) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /// Runs `mutate`, checks it changed the document as exactly one undo step: undo restores the document from
-/// before and redo the document from after. Leaves the store in the "after" state.
+/// before and redo the document from after. Leaves the store in the "after" state. A track's `takes` are live state
+/// (generate takes design K6): undo keeps their current values. Unless `takesMayChange` (only a generate changes
+/// takes), `mutate` must leave the takes of every track it kept as they were and the comparisons are the full ones.
+/// With `takesMayChange` the undo side compares the documents with the takes left out and checks separately that
+/// every track holds the takes it had after `mutate`.
 template <typename Mutate>
-void checkOneStep(DocumentStore& store, Mutate mutate) {
+void checkOneStep(DocumentStore& store, Mutate mutate, bool takesMayChange = false) {
     const Document before = store.doc();
     DocumentStore beforeStore = store;
     mutate(store);
     const Document after = store.doc();
     REQUIRE_FALSE(after == before);
+    if (!takesMayChange) {
+        for (const Track& t : after.tracks) {
+            if (const std::optional<TrackTakes> was = takesOf(before, t.id)) {
+                CHECK(t.takes == *was);
+            }
+        }
+    }
     REQUIRE(store.undo());
-    CHECK(store.doc() == before);
-    CHECK(sameHistoryTop(store, beforeStore));  // one step back is where the store was: nothing else was pushed
+    if (!takesMayChange) {
+        // An ordinary edit leaves every track's takes alone, so the full comparison holds, as before this branch.
+        CHECK(store.doc() == before);
+        CHECK(sameHistoryTop(store, beforeStore));  // one step back is where the store was: nothing else was pushed
+    } else {
+        CHECK(withoutTakes(store.doc()) == withoutTakes(before));
+        CHECK(takesKept(store.doc(), after, before));  // the takes kept their current values, by track id
+        // One step back is where the store was: nothing else was pushed (each undoes once, on copies, to the same
+        // document, takes left out: each copy keeps its own current takes).
+        DocumentStore a = store;
+        DocumentStore b = beforeStore;
+        const bool undoneA = a.undo();
+        const bool undoneB = b.undo();
+        CHECK(undoneA == undoneB);
+        CHECK(withoutTakes(a.doc()) == withoutTakes(b.doc()));
+    }
     REQUIRE(store.redo());
     CHECK(store.doc() == after);
 }
@@ -2684,7 +2742,7 @@ TEST_CASE("generateBass: replaces the notes the scope's chords own, one undo ste
     CHECK(notesOf(store) == generatedNotes);
     DocumentStore again = threeChordsAndBass();
     REQUIRE(again.insertNotes(1, {ns(48, 100, 480)}).size() == 1);
-    checkOneStep(again, [](DocumentStore& s) { REQUIRE(s.generateBass(1, BassPattern::Walking, {})); });
+    checkOneStep(again, [](DocumentStore& s) { REQUIRE(s.generateBass(1, BassPattern::Walking, {})); }, true);
 }
 
 TEST_CASE("generateBass: notes of chords outside the scope stay, also when they sound over a scope chord") {
@@ -2885,9 +2943,10 @@ TEST_CASE("generateBass: a role never limits the track it writes to") {
     CHECK(notesOf(store, 1).size() == 4);
 }
 
-TEST_CASE("generateBass: variation is checked first") {
-    // Generators design G12: a negative variation is refused for every pattern, a non-zero one for every pattern but
-    // Riff, judged on the value as given (64 is refused for Roots although 64 mod 64 = 0), before anything else.
+TEST_CASE("generateBass: a negative variation is checked first; any other is accepted for every pattern") {
+    // Generators design G12: a negative variation is refused for every pattern, before anything else. Generate takes
+    // design K8: any other is accepted for every pattern and reduced modulo its take count (1 for every pattern but
+    // Riff), so a pattern with one take writes exactly its variation 0 notes.
     DocumentStore store = threeChordsAndBass();
     std::string refusal;
     for (int variation : {1, 64, INT_MAX}) {
@@ -2912,19 +2971,26 @@ TEST_CASE("generateBass: variation is checked first") {
             checkRefused(store, reference);
         }
         if (pattern != BassPattern::Riff) {
+            // Accepted, and the same notes as variation 0 (fresh stores, so the ids agree too).
+            DocumentStore zero = threeChordsAndBass();
+            REQUIRE(zero.generateBass(1, pattern, {}, GenerateOptions{0}));
             for (int variation : {1, 64, INT_MAX}) {
-                CHECK_FALSE(store.generateBass(1, pattern, {}, GenerateOptions{variation}, &refusal));
-                CHECK(refusal == "variation is only supported for riff");
-                checkRefused(store, reference);
+                CAPTURE(variation);
+                DocumentStore given = threeChordsAndBass();
+                refusal = "stale";
+                CHECK(given.generateBass(1, pattern, {}, GenerateOptions{variation}, &refusal));
+                CHECK(refusal.empty());
+                CHECK(notesOf(given) == notesOf(zero));
             }
         }
     }
-    // Before the track is looked at: a bad variation is reported even for an unknown track.
-    CHECK_FALSE(store.generateBass(9, BassPattern::Roots, {}, GenerateOptions{1}, &refusal));
-    CHECK(refusal == "variation is only supported for riff");
-    checkRefused(store, reference);
+    // Before the track is looked at: a negative variation is reported even for an unknown track; any other is not a
+    // reason, so the unknown track is.
     CHECK_FALSE(store.generateBass(9, BassPattern::Riff, {}, GenerateOptions{-1}, &refusal));
     CHECK(refusal == "variation must not be negative");
+    checkRefused(store, reference);
+    CHECK_FALSE(store.generateBass(9, BassPattern::Roots, {}, GenerateOptions{1}, &refusal));
+    CHECK(refusal == "No track with id 9");
     checkRefused(store, reference);
 }
 
@@ -2976,7 +3042,7 @@ TEST_CASE("generateLead: replaces the notes the scope's chords own, one undo ste
         CAPTURE(leadPatternName(pattern));
         DocumentStore fresh = threeChordsAndLead();
         const std::vector<GeneratedNote> expected = generateLead(fresh.doc(), pattern, {});
-        checkOneStep(fresh, [&](DocumentStore& s) { REQUIRE(s.generateLead(1, pattern, {}, GenerateOptions{0})); });
+        checkOneStep(fresh, [&](DocumentStore& s) { REQUIRE(s.generateLead(1, pattern, {}, GenerateOptions{0})); }, true);
         REQUIRE(notesOf(fresh).size() == expected.size());
         for (std::size_t i = 0; i < expected.size(); ++i) {
             const TrackNote& n = notesOf(fresh)[i];
@@ -3003,7 +3069,7 @@ TEST_CASE("generateLead: owned notes go, inactive ones included; notes of other 
     CHECK(trackAt(store, 1) == bass);
 }
 
-TEST_CASE("generateLead: Motif's variation; non-zero variation refused for the other patterns, negatives for all") {
+TEST_CASE("generateLead: Motif's variation; the other patterns accept one too, negatives refused for all") {
     DocumentStore store = threeChordsAndLead();
     REQUIRE(store.generateLead(1, LeadPattern::Motif, {}, GenerateOptions{9}));
     const std::vector<GeneratedNote> nine = generateLead(store.doc(), LeadPattern::Motif, {}, GenerateOptions{9});
@@ -3033,16 +3099,27 @@ TEST_CASE("generateLead: Motif's variation; non-zero variation refused for the o
         CHECK(refusal == "variation must not be negative");
         checkRefused(store, reference);
         if (!hasTakes(pattern)) {
+            // Generate takes design K8: accepted and reduced modulo the one take, so the same notes as variation 0
+            // (fresh stores, so the ids agree too).
+            DocumentStore zero = threeChordsAndLead();
+            REQUIRE(zero.generateLead(1, pattern, {}, GenerateOptions{0}));
             for (int variation : {1, 64, INT_MAX}) {
-                CHECK_FALSE(store.generateLead(1, pattern, {}, GenerateOptions{variation}, &refusal));
-                CHECK(refusal == "variation is only supported for motif and pentatonicRiff");
-                checkRefused(store, reference);
+                CAPTURE(variation);
+                DocumentStore given = threeChordsAndLead();
+                refusal = "stale";
+                CHECK(given.generateLead(1, pattern, {}, GenerateOptions{variation}, &refusal));
+                CHECK(refusal.empty());
+                CHECK(notesOf(given) == notesOf(zero));
             }
         }
     }
-    // The arguments are checked first: a bad variation is reported even for an unknown track.
+    // The negative check comes first: reported even for an unknown track; any other variation is not a reason, so
+    // the unknown track is.
+    CHECK_FALSE(store.generateLead(9, LeadPattern::HeldTone, {}, GenerateOptions{-1}, &refusal));
+    CHECK(refusal == "variation must not be negative");
+    checkRefused(store, reference);
     CHECK_FALSE(store.generateLead(9, LeadPattern::HeldTone, {}, GenerateOptions{1}, &refusal));
-    CHECK(refusal == "variation is only supported for motif and pentatonicRiff");
+    CHECK(refusal == "No track with id 9");
     checkRefused(store, reference);
 }
 
@@ -3060,7 +3137,7 @@ TEST_CASE("generateLead: the take patterns accept any non-negative variation") {
             std::string refusal = "stale";
             checkOneStep(store, [&](DocumentStore& s) {
                 REQUIRE(s.generateLead(1, pattern, {}, GenerateOptions{variation}, &refusal));
-            });
+            }, true);
             CHECK(refusal.empty());
             REQUIRE(notesOf(store).size() == expected.size());
             for (std::size_t i = 0; i < expected.size(); ++i) {
@@ -3199,8 +3276,8 @@ TEST_CASE("generate: sevenths is never refused and changes only the patterns tha
         DocumentStore off = threeChordsAndBass();
         DocumentStore on = threeChordsAndBass();
         std::string refusal = "stale";
-        checkOneStep(off, [&](DocumentStore& s) { REQUIRE(s.generateBass(1, pattern, {}, GenerateOptions{0, false})); });
-        checkOneStep(on, [&](DocumentStore& s) { REQUIRE(s.generateBass(1, pattern, {}, GenerateOptions{0, true}, &refusal)); });
+        checkOneStep(off, [&](DocumentStore& s) { REQUIRE(s.generateBass(1, pattern, {}, GenerateOptions{0, false})); }, true);
+        checkOneStep(on, [&](DocumentStore& s) { REQUIRE(s.generateBass(1, pattern, {}, GenerateOptions{0, true}, &refusal)); }, true);
         CHECK(refusal.empty());
         if (pattern == BassPattern::Arpeggio) {
             CHECK_FALSE(notesOf(on) == notesOf(off));
@@ -3215,8 +3292,8 @@ TEST_CASE("generate: sevenths is never refused and changes only the patterns tha
         DocumentStore off = threeChordsAndLead();
         DocumentStore on = threeChordsAndLead();
         std::string refusal = "stale";
-        checkOneStep(off, [&](DocumentStore& s) { REQUIRE(s.generateLead(1, pattern, {}, GenerateOptions{0, false})); });
-        checkOneStep(on, [&](DocumentStore& s) { REQUIRE(s.generateLead(1, pattern, {}, GenerateOptions{0, true}, &refusal)); });
+        checkOneStep(off, [&](DocumentStore& s) { REQUIRE(s.generateLead(1, pattern, {}, GenerateOptions{0, false})); }, true);
+        checkOneStep(on, [&](DocumentStore& s) { REQUIRE(s.generateLead(1, pattern, {}, GenerateOptions{0, true}, &refusal)); }, true);
         CHECK(refusal.empty());
         if (pattern == LeadPattern::Arpeggio || pattern == LeadPattern::ArpeggioDown ||
             pattern == LeadPattern::ArpeggioUpDown || pattern == LeadPattern::ArpeggioBroken ||
@@ -3265,7 +3342,7 @@ TEST_CASE("generate: each new pattern writes into a track in one undo step, and 
                 REQUIRE(store.addTrack(role) == 1);
                 REQUIRE(store.insertNotes(1, {ns(48, 100, 480)}).size() == 1);
                 const std::vector<TrackNote> before = notesOf(store);
-                checkOneStep(store, [&](DocumentStore& s) { REQUIRE(generate(s, GenerateOptions{take, sevenths})); });
+                checkOneStep(store, [&](DocumentStore& s) { REQUIRE(generate(s, GenerateOptions{take, sevenths})); }, true);
                 CHECK_FALSE(notesOf(store).empty());
                 CHECK_FALSE(notesOf(store) == before);
                 REQUIRE(store.undo());
@@ -3274,22 +3351,15 @@ TEST_CASE("generate: each new pattern writes into a track in one undo step, and 
         }
     };
     for (BassPattern pattern : {BassPattern::Arpeggio, BassPattern::RootFifthSeventh, BassPattern::Riff}) {
-        // A take is refused for every bass pattern but Riff (G12): the others get take 0 only, so for them the
-        // take-9 pass runs with variation 0 as well.
+        // Every pattern accepts a take (generate takes design K8); one with a single take reduces 9 to 0.
         check(TrackRole::Bass,
-              [&](DocumentStore& s, GenerateOptions options) {
-                  options.variation = hasTakes(pattern) ? options.variation : 0;
-                  return s.generateBass(1, pattern, {}, options);
-              },
+              [&](DocumentStore& s, GenerateOptions options) { return s.generateBass(1, pattern, {}, options); },
               bassPatternName(pattern));
     }
     for (LeadPattern pattern : {LeadPattern::ColourTone, LeadPattern::ArpeggioDown, LeadPattern::ArpeggioUpDown,
                                 LeadPattern::ArpeggioBroken, LeadPattern::PentatonicRiff}) {
         check(TrackRole::Lead,
-              [&](DocumentStore& s, GenerateOptions options) {
-                  options.variation = hasTakes(pattern) ? options.variation : 0;
-                  return s.generateLead(1, pattern, {}, options);
-              },
+              [&](DocumentStore& s, GenerateOptions options) { return s.generateLead(1, pattern, {}, options); },
               leadPatternName(pattern));
     }
 }
@@ -3449,4 +3519,438 @@ TEST_CASE("fit target: dropped when its chord or its track goes, kept otherwise"
         store.replace(doc, store.nextId(), store.nextSectionId(), store.nextTrackId(), store.nextNoteId());
         CHECK(store.fitTarget() == FitTarget{});
     }
+}
+
+// ---- generated record (generate takes design K6, K7) ----
+
+namespace {
+
+TrackNote fpNote(int id, int anchor, int offset, int pitch, int length, int velocity) {
+    return TrackNote{id, pitch, anchor, offset, length, velocity};
+}
+
+Document recordDoc() {
+    Document doc;
+    doc.events = {ChordEvent{1, kC, 4.0, 100}, ChordEvent{2, kF, 4.0, 100}, ChordEvent{3, kG, 4.0, 100}};
+    return doc;
+}
+
+Track recordTrack() {
+    Track t{1, "T", TrackRole::Bass};
+    t.notes = {fpNote(1, 1, 0, 36, 480, 90), fpNote(2, 2, 0, 41, 480, 90)};
+    GeneratedRecord rec;
+    rec.family = GenerateFamily::Bass;
+    rec.pattern = static_cast<int>(BassPattern::Riff);
+    rec.take = 3;
+    rec.chordIds = {1, 2};
+    rec.fingerprint = noteFingerprint(t.notes, rec.chordIds);
+    t.generated = rec;
+    return t;
+}
+
+}  // namespace
+
+TEST_CASE("noteFingerprint: the pinned FNV-1a 64 values") {
+    // Computed twice independently (Codex and a Python script); see the generate takes plan, clarification 1.
+    const std::vector<int> ids = {1};
+    CHECK(noteFingerprint({}, ids) == 0x4d25767f9dce13f5ULL);
+    const TrackNote a = fpNote(10, 1, 0, 60, 480, 90);
+    const TrackNote b = fpNote(11, 1, 0, 60, 960, 100);
+    CHECK(noteFingerprint({a, b}, ids) == 0xb54cde3b71eec043ULL);
+    CHECK(noteFingerprint({b, a}, ids) == 0xb54cde3b71eec043ULL);
+    const TrackNote c = fpNote(12, 1, 0, 60, 960, 100);
+    CHECK(noteFingerprint({a, b, c}, ids) == 0xe9dc2e12cb0e13c2ULL);
+    // Canonical order (anchor, offset, pitch, length, velocity) differs from id order, input order and every other
+    // permutation of the five-value key, so this pin fixes the sort order, which the state stores (clarification 1).
+    const std::vector<TrackNote> mixed = {fpNote(1, 2, 0, 72, 480, 90),  fpNote(2, 1, 480, 60, 240, 100),
+                                          fpNote(3, 1, 0, 64, 480, 80),  fpNote(4, 1, 0, 60, 960, 100),
+                                          fpNote(5, 1, 0, 60, 480, 110), fpNote(6, 1, 0, 60, 960, 70)};
+    CHECK(noteFingerprint(mixed, {1, 2}) == 0x1553c794d6fa13d6ULL);  // two independent Python scripts
+}
+
+TEST_CASE("noteFingerprint: ids and input order do not matter, every other field does") {
+    const std::vector<int> ids = {1, 2};
+    const std::vector<TrackNote> base = {fpNote(1, 1, 0, 60, 480, 90), fpNote(2, 2, 240, 64, 480, 80)};
+    const std::uint64_t ref = noteFingerprint(base, ids);
+    const std::vector<TrackNote> other = {fpNote(9, 2, 240, 64, 480, 80), fpNote(8, 1, 0, 60, 480, 90)};
+    CHECK(noteFingerprint(other, ids) == ref);
+    auto changed = [&](int i, int anchor, int offset, int pitch, int length, int velocity) {
+        std::vector<TrackNote> n = base;
+        n[static_cast<std::size_t>(i)] = fpNote(1, anchor, offset, pitch, length, velocity);
+        return noteFingerprint(n, ids);
+    };
+    CHECK(changed(0, 1, 0, 61, 480, 90) != ref);
+    CHECK(changed(0, 1, 1, 60, 480, 90) != ref);
+    CHECK(changed(0, 1, 0, 60, 481, 90) != ref);
+    CHECK(changed(0, 1, 0, 60, 480, 91) != ref);
+    CHECK(changed(0, 2, 0, 60, 480, 90) != ref);
+}
+
+TEST_CASE("noteFingerprint: notes anchored outside the chord ids do not count") {
+    const std::vector<int> ids = {1};
+    std::vector<TrackNote> n = {fpNote(1, 1, 0, 60, 480, 90)};
+    const std::uint64_t ref = noteFingerprint(n, ids);
+    n.push_back(fpNote(2, 5, 0, 64, 480, 90));
+    CHECK(noteFingerprint(n, ids) == ref);
+}
+
+TEST_CASE("generatedIsCurrent: a record is current while its chords exist and their notes are as written") {
+    const Document doc = recordDoc();
+    Track t = recordTrack();
+    CHECK(generatedIsCurrent(doc, t));
+
+    Track none = t;
+    none.generated.reset();
+    CHECK_FALSE(generatedIsCurrent(doc, none));
+
+    Track empty = t;
+    empty.generated->chordIds.clear();
+    // The stored fingerprint is that of no notes (FNV-1a 64 of a zero count, clarification 1), so only the empty-scope
+    // guard keeps the record from reading as current.
+    empty.generated->fingerprint = 0x4d25767f9dce13f5ULL;
+    REQUIRE(noteFingerprint(empty.notes, empty.generated->chordIds) == empty.generated->fingerprint);
+    CHECK_FALSE(generatedIsCurrent(doc, empty));
+
+    Document gone = doc;
+    gone.events.erase(gone.events.begin() + 1);  // chord 2 deleted
+    CHECK_FALSE(generatedIsCurrent(gone, t));
+
+    Track extra = t;  // a note of chord 3 is not part of the record
+    extra.notes.push_back(fpNote(3, 3, 0, 43, 480, 90));
+    CHECK(generatedIsCurrent(doc, extra));
+
+    Track edited = t;
+    edited.notes[0].pitch = 37;
+    CHECK_FALSE(generatedIsCurrent(doc, edited));
+}
+
+TEST_CASE("Track equality compares the generated record and the takes") {
+    const Track a = recordTrack();
+    CHECK(a == recordTrack());
+    Track onlyTakes = a;
+    onlyTakes.takes.bass[static_cast<std::size_t>(BassPattern::Riff)] = 5;
+    CHECK(onlyTakes != a);
+    Track onlyRecord = a;
+    onlyRecord.generated->take = 4;
+    CHECK(onlyRecord != a);
+    Track noRecord = a;
+    noRecord.generated.reset();
+    CHECK(noRecord != a);
+    Track lead = a;
+    lead.takes.lead[static_cast<std::size_t>(LeadPattern::Motif)] = 2;
+    CHECK(lead != a);
+}
+
+// --- the store writes the record and the takes (generate takes design K6, K8) ------------------
+
+namespace {
+
+/// The record a generate of `family` / `pattern` / `take` over `chordIds` leaves on `store`'s first track: the
+/// fingerprint is computed from the notes the track holds now, so this is only the record's expected value right
+/// after that generate.
+GeneratedRecord expectedRecord(const DocumentStore& store, GenerateFamily family, int pattern, int take,
+                               std::vector<int> chordIds) {
+    GeneratedRecord r;
+    r.family = family;
+    r.pattern = pattern;
+    r.take = take;
+    r.fingerprint = noteFingerprint(notesOf(store), chordIds);
+    r.chordIds = std::move(chordIds);
+    return r;
+}
+
+std::size_t slot(BassPattern p) {
+    return static_cast<std::size_t>(p);
+}
+
+std::size_t slot(LeadPattern p) {
+    return static_cast<std::size_t>(p);
+}
+
+}  // namespace
+
+TEST_CASE("generate records: one step writes the record and the take with the notes") {
+    // Stepwise has one take, so variation 5 reduces to take 0; every chord is the scope {1, 2, 3}, ascending.
+    DocumentStore store = threeChordsAndLead();
+    std::string refusal = "stale";
+    REQUIRE(store.generateLead(1, LeadPattern::Stepwise, {}, GenerateOptions{5}, &refusal));
+    CHECK(refusal.empty());
+    REQUIRE(trackAt(store, 0).generated.has_value());
+    CHECK(*trackAt(store, 0).generated ==
+          expectedRecord(store, GenerateFamily::Lead, static_cast<int>(LeadPattern::Stepwise), 0, {1, 2, 3}));
+    CHECK(trackAt(store, 0).takes.lead[slot(LeadPattern::Stepwise)] == 0);
+    CHECK(trackAt(store, 0).takes == TrackTakes{});
+    CHECK(generatedIsCurrent(store.doc(), trackAt(store, 0)));
+
+    // Riff with variation 70 is take 6 (70 mod 64); the scope is chord 2 only.
+    DocumentStore bass = threeChordsAndBass();
+    REQUIRE(bass.generateBass(1, BassPattern::Riff, {2}, GenerateOptions{70}, &refusal));
+    CHECK(refusal.empty());
+    REQUIRE(trackAt(bass, 0).generated.has_value());
+    CHECK(*trackAt(bass, 0).generated ==
+          expectedRecord(bass, GenerateFamily::Bass, static_cast<int>(BassPattern::Riff), 6, {2}));
+    CHECK(trackAt(bass, 0).takes.bass[slot(BassPattern::Riff)] == 6);
+    CHECK(generatedIsCurrent(bass.doc(), trackAt(bass, 0)));
+    // A scope given out of order and with a repeat is recorded ascending and unique.
+    DocumentStore lead = threeChordsAndLead();
+    REQUIRE(lead.generateLead(1, LeadPattern::Motif, {3, 1, 3}, GenerateOptions{9}));
+    CHECK(trackAt(lead, 0).generated->chordIds == std::vector<int>{1, 3});
+    CHECK(trackAt(lead, 0).generated->take == 9);
+    CHECK(trackAt(lead, 0).takes.lead[slot(LeadPattern::Motif)] == 9);
+}
+
+TEST_CASE("generate records: undo restores the previous record and keeps the current takes; redo the new record") {
+    DocumentStore store = threeChordsAndBass();
+    REQUIRE(store.generateBass(1, BassPattern::Roots, {}));
+    const GeneratedRecord roots = *trackAt(store, 0).generated;
+    checkOneStep(store,
+                 [](DocumentStore& s) { REQUIRE(s.generateBass(1, BassPattern::Riff, {2}, GenerateOptions{70})); },
+                 true);
+    const GeneratedRecord riff = *trackAt(store, 0).generated;
+    CHECK(riff.take == 6);
+    CHECK(riff != roots);
+    REQUIRE(store.undo());
+    CHECK(trackAt(store, 0).generated == roots);
+    CHECK(trackAt(store, 0).takes.bass[slot(BassPattern::Riff)] == 6);  // live: the undone take is still the last one
+    CHECK(generatedIsCurrent(store.doc(), trackAt(store, 0)));
+    REQUIRE(store.redo());
+    CHECK(trackAt(store, 0).generated == riff);
+    CHECK(trackAt(store, 0).takes.bass[slot(BassPattern::Riff)] == 6);
+    // Undoing back past the first generate: no record, and still the Riff take.
+    REQUIRE(store.undo());
+    REQUIRE(store.undo());
+    CHECK_FALSE(trackAt(store, 0).generated.has_value());
+    CHECK(trackAt(store, 0).takes.bass[slot(BassPattern::Riff)] == 6);
+}
+
+TEST_CASE("generate records: a no-op records nothing; regenerating the same take is a new step") {
+    // The bass no-op of "nothing owned and nothing generated" (Follow feel over a stretch where the feel never plays
+    // C): false, no reason, and the track gets no record and no take.
+    DocumentStore store;
+    REQUIRE(store.appendChord(kC, 0.5) == 1);
+    REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+    Feel down;
+    down.rhythm = Rhythm::Arpeggio;
+    down.pattern = ArpPattern::Down;
+    down.rate = ArpRate::Half;
+    store.setFeel(down);
+    const DocumentStore reference = store;
+    std::string refusal = "stale";
+    CHECK_FALSE(store.generateBass(1, BassPattern::FollowFeel, {}, {}, &refusal));
+    CHECK(refusal.empty());
+    CHECK_FALSE(trackAt(store, 0).generated.has_value());
+    checkRefused(store, reference);
+    // Silence that removes owned notes does change the notes: it records, with the fingerprint of no notes.
+    REQUIRE(store.insertNotes(1, {ns(36, 0, 240)}).size() == 1);
+    CHECK(store.generateBass(1, BassPattern::FollowFeel, {1}, {}, &refusal));
+    REQUIRE(trackAt(store, 0).generated.has_value());
+    CHECK(trackAt(store, 0).generated->fingerprint == 0x4d25767f9dce13f5ULL);  // clarification 1: no notes
+    CHECK(generatedIsCurrent(store.doc(), trackAt(store, 0)));
+
+    // Regenerating the same non-empty take: fresh ids, so a new step, and the same record (same notes, same take).
+    DocumentStore again = threeChordsAndLead();
+    REQUIRE(again.generateLead(1, LeadPattern::Motif, {}, GenerateOptions{3}));
+    const GeneratedRecord first = *trackAt(again, 0).generated;
+    const std::uint64_t revision = again.revision();
+    REQUIRE(again.generateLead(1, LeadPattern::Motif, {}, GenerateOptions{67}));  // 67 mod 64 = 3
+    CHECK(again.revision() == revision + 1);
+    CHECK(trackAt(again, 0).generated == first);
+}
+
+TEST_CASE("generate records: a take refused at the note limit changes nothing, the record and the takes included") {
+    // fullDocumentAndLead: 256 chords of 64 beats; Motif writes four notes a bar, 64 a chord, so every chord asks for
+    // far more than 1024 notes and is refused whole. Chord 1 alone (64 notes) fits and sets a record and Motif's take.
+    DocumentStore store = fullDocumentAndLead();
+    REQUIRE(store.generateLead(1, LeadPattern::Motif, {1}, GenerateOptions{3}));
+    const GeneratedRecord record = *trackAt(store, 0).generated;
+    REQUIRE(trackAt(store, 0).takes.lead[slot(LeadPattern::Motif)] == 3);
+    REQUIRE(generateLead(store.doc(), LeadPattern::Motif, {}, GenerateOptions{5}).size() >
+            static_cast<std::size_t>(kMaxNotesPerTrack));
+    const DocumentStore reference = store;
+    std::string refusal;
+    CHECK_FALSE(store.generateLead(1, LeadPattern::Motif, {}, GenerateOptions{5}, &refusal));
+    CHECK(refusal == "At most " + std::to_string(kMaxNotesPerTrack) + " notes per track");
+    checkRefused(store, reference);
+    CHECK(trackAt(store, 0).generated == record);
+    CHECK(trackAt(store, 0).takes.lead[slot(LeadPattern::Motif)] == 3);  // not 5: a refusal records no take
+}
+
+TEST_CASE("generate records: a refusal on a track with a record changes nothing") {
+    DocumentStore store = threeChordsAndBass();
+    REQUIRE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{6}));
+    REQUIRE(trackAt(store, 0).generated.has_value());
+    const DocumentStore reference = store;
+    std::string refusal;
+    CHECK_FALSE(store.generateBass(1, BassPattern::Walking, {42}, GenerateOptions{3}, &refusal));
+    CHECK(refusal == "No chord with id 42");
+    checkRefused(store, reference);
+    CHECK(trackAt(store, 0).generated == trackAt(reference, 0).generated);
+    CHECK(trackAt(store, 0).takes == trackAt(reference, 0).takes);
+    CHECK(trackAt(store, 0).takes.bass[slot(BassPattern::Riff)] == 6);
+}
+
+TEST_CASE("generate records: currency through other edits") {
+    // Riff take 6 first (a non-zero take that no edit below may disturb), then Root pulse over every chord (four notes
+    // a chord): the record covers chords 1, 2 and 3.
+    const auto generated = [] {
+        DocumentStore store = threeChordsAndBass();
+        REQUIRE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{6}));
+        REQUIRE(store.generateBass(1, BassPattern::RootPulse, {}));
+        REQUIRE(notesOf(store).size() == 12);
+        REQUIRE(generatedIsCurrent(store.doc(), trackAt(store, 0)));
+        return store;
+    };
+    const auto current = [](const DocumentStore& s) {
+        CHECK(trackAt(s, 0).takes.bass[slot(BassPattern::Riff)] == 6);  // no edit touches the takes
+        return generatedIsCurrent(s.doc(), trackAt(s, 0));
+    };
+    const int firstNote = notesOf(generated()).front().id;
+    // Edits that leave the notes as they were (notes are stored relative to their chord): still current.
+    const auto staysCurrent = [&](const char* name, const auto& mutate) {
+        CAPTURE(std::string(name));
+        DocumentStore s = generated();
+        REQUIRE(mutate(s));
+        CHECK(current(s));
+        REQUIRE(s.undo());
+        CHECK(current(s));
+    };
+    staysCurrent("moveChord", [](DocumentStore& s) { return s.moveChord(1, 2); });
+    staysCurrent("setLength shorter", [](DocumentStore& s) {
+        const bool ok = s.setLength(1, 1.0);  // three of C's notes are now inactive, still anchored to C
+        const auto inactive = std::count_if(notesOf(s).begin(), notesOf(s).end(),
+                                            [&](const TrackNote& n) { return !noteActive(s.doc(), n); });
+        CHECK(inactive == 3);
+        return ok;
+    });
+    staysCurrent("replaceChord", [](DocumentStore& s) { return s.replaceChord(2, chord(2, "min")); });
+    {
+        DocumentStore s = generated();
+        REQUIRE(s.setTrackMute(1, true));  // live: nothing to undo
+        CHECK(current(s));
+    }
+    // Edits of the recorded notes or chords: no longer current, and current again after undo.
+    const auto clears = [&](const char* name, const auto& mutate) {
+        CAPTURE(std::string(name));
+        DocumentStore s = generated();
+        REQUIRE(mutate(s));
+        CHECK_FALSE(current(s));
+        REQUIRE(s.undo());
+        CHECK(current(s));
+    };
+    clears("updateNotes pitch", [&](DocumentStore& s) {
+        NoteEdit e = edit(firstNote);
+        e.pitch = notesOf(s).front().pitch + 1;
+        return s.updateNotes(1, {e});
+    });
+    clears("updateNotes velocity", [&](DocumentStore& s) {
+        NoteEdit e = edit(firstNote);
+        e.velocity = 64;
+        return s.updateNotes(1, {e});
+    });
+    clears("insertNotes into chord 1", [](DocumentStore& s) { return !s.insertNotes(1, {ns(60, 100, 240)}).empty(); });
+    clears("removeNotes", [&](DocumentStore& s) { return s.removeNotes(1, {firstNote}); });
+    clears("removeChord of a recorded chord", [](DocumentStore& s) { return s.removeChord(2); });
+    clears("transposeProgression", [](DocumentStore& s) { return s.transposeProgression(2); });
+}
+
+TEST_CASE("generate records: takes are kept by track id through moveTrack, removeTrack and their undo") {
+    // Two tracks with different takes: bass id 1 at Riff take 6, lead id 2 at Motif take 11.
+    const auto twoTracks = [] {
+        DocumentStore store = threeChordsAndBass();
+        REQUIRE(store.addTrack(TrackRole::Lead) == 2);
+        REQUIRE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{6}));
+        REQUIRE(store.generateLead(2, LeadPattern::Motif, {}, GenerateOptions{11}));
+        REQUIRE(trackAt(store, 0).takes != trackAt(store, 1).takes);
+        return store;
+    };
+    const auto riffTake = [](const DocumentStore& s, int id) {
+        return takesOf(s.doc(), id)->bass[slot(BassPattern::Riff)];
+    };
+    const auto motifTake = [](const DocumentStore& s, int id) {
+        return takesOf(s.doc(), id)->lead[slot(LeadPattern::Motif)];
+    };
+    {
+        // moveTrack, then a new take on track 1 (Riff 20) in the moved order: undoing both brings the old order back,
+        // and each track keeps its own current takes (by id: by index the two tracks' takes would swap; without the copy,
+        // track 1 would be back at 6).
+        DocumentStore store = twoTracks();
+        REQUIRE(store.moveTrack(2, 0));
+        CHECK(trackIdsOf(store) == std::vector<int>{2, 1});
+        REQUIRE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{20}));
+        REQUIRE(store.undo());
+        REQUIRE(store.undo());
+        CHECK(trackIdsOf(store) == std::vector<int>{1, 2});
+        CHECK(riffTake(store, 1) == 20);
+        CHECK(motifTake(store, 2) == 11);
+        CHECK(riffTake(store, 2) == 0);
+        CHECK(motifTake(store, 1) == 0);
+        REQUIRE(store.redo());
+        CHECK(trackIdsOf(store) == std::vector<int>{2, 1});
+        CHECK(riffTake(store, 1) == 20);
+        CHECK(motifTake(store, 2) == 11);
+    }
+    {
+        // removeTrack, then a new take on track 2 (Motif 12): undoing both brings track 1 back with its record and
+        // the takes it was stored with, and track 2 keeps its current take.
+        DocumentStore store = twoTracks();
+        const Track bass = trackAt(store, 0);
+        REQUIRE(store.removeTrack(1));
+        CHECK(trackIdsOf(store) == std::vector<int>{2});
+        REQUIRE(store.generateLead(2, LeadPattern::Motif, {}, GenerateOptions{12}));
+        REQUIRE(store.undo());
+        REQUIRE(store.undo());
+        CHECK(trackIdsOf(store) == std::vector<int>{1, 2});
+        CHECK(trackAt(store, 0) == bass);  // the record and the stored takes (Riff 6)
+        CHECK(motifTake(store, 2) == 12);
+    }
+}
+
+TEST_CASE("generate records: replace installs the loaded takes and record as they are, even for reused track ids") {
+    DocumentStore store = threeChordsAndBass();
+    REQUIRE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{6}));
+    // A loaded document whose track 1 holds other takes and another record.
+    Document doc;
+    doc.events.push_back(ChordEvent{1, kC, 4.0, 100});
+    Track loaded{1, "Bass", TrackRole::Bass};
+    loaded.notes.push_back(TrackNote{1, 36, 1, 0, kBar, 100});
+    loaded.takes.bass[slot(BassPattern::Riff)] = 40;
+    loaded.takes.lead[slot(LeadPattern::PentatonicRiff)] = 2;
+    GeneratedRecord record;
+    record.family = GenerateFamily::Bass;
+    record.pattern = static_cast<int>(BassPattern::Roots);
+    record.chordIds = {1};
+    record.fingerprint = noteFingerprint(loaded.notes, record.chordIds);
+    loaded.generated = record;
+    doc.tracks.push_back(loaded);
+    store.replace(doc, 2, 0, 2, 2);
+    CHECK(trackAt(store, 0).takes == loaded.takes);
+    CHECK(trackAt(store, 0).generated == record);
+    CHECK(generatedIsCurrent(store.doc(), trackAt(store, 0)));
+}
+
+TEST_CASE("generate records: ordinary edits keep a track's takes (one-step check)") {
+    DocumentStore store = threeChordsAndBass();
+    REQUIRE(store.addTrack(TrackRole::Lead) == 2);
+    std::string refusal;
+    REQUIRE_MESSAGE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{6}, &refusal), refusal);
+    const auto riffTake = [&]() {
+        for (const Track& t : store.doc().tracks) {
+            if (t.id == 1) {
+                return t.takes.bass[slot(BassPattern::Riff)];
+            }
+        }
+        return -1;
+    };
+    REQUIRE(riffTake() == 6);
+    checkOneStep(store, [](DocumentStore& s) { CHECK(s.patchTrack(1, std::string{"Renamed"}, std::nullopt)); });
+    CHECK(riffTake() == 6);
+    checkOneStep(store, [](DocumentStore& s) { CHECK(s.moveTrack(1, 1)); });
+    CHECK(riffTake() == 6);
+    const int first = store.doc().tracks.at(1).notes.at(0).id;  // track 1 is now second
+    NoteEdit e = edit(first);
+    e.velocity = 33;
+    checkOneStep(store, [&](DocumentStore& s) { CHECK(s.updateNotes(1, {e})); });
+    CHECK(riffTake() == 6);
+    checkOneStep(store, [](DocumentStore& s) { CHECK(s.setLength(2, 2.0)); });
+    CHECK(riffTake() == 6);
 }
