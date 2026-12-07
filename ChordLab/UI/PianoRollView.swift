@@ -62,8 +62,9 @@ struct PianoRollView: View {
                     showsOtherTracks: view.showsOtherTracks, guides: state.guideDisplay, canZoomIn: geometry.canZoomIn,
                     canZoomOut: geometry.canZoomOut,
                     nudges: RollNudge.availability(trackId: track.id, snapshot: snapshot, timing: timing, grid: view.grid),
-                    generate: GenerateOptions.menu(snapshot, trackId: track.id, role: track.role, takes: view.takes,
-                                                   sevenths: state.generateSevenths, lineage: state.clipboardToken),
+                    generate: GenerateOptions.menu(snapshot, trackId: track.id, role: track.role,
+                                                   refused: view.refusedTakes, sevenths: state.generateSevenths,
+                                                   lineage: state.clipboardToken),
                     fitAvailable: FitModel.isAvailable(track: track), fitHelp: FitModel.help(track: track),
                     fitShowing: fitShowing,
                     actions: .roll(of: state, trackId: track.id))
@@ -167,9 +168,10 @@ struct RollToolbarActions {
 /// The roll's toolbar (tracks design D14; see `PianoRollView`): plain values and an actions struct, no observed
 /// object, and `Equatable` over the values (the actions are the same setters of the same track, `trackId`), so
 /// with `.equatable()` it re-renders only when a value changes: never on a scroll or a transport push. The Generate
-/// menu's model is one of the values (built from the track's role and takes, the Add sevenths switch, the selection,
-/// Loop and the document lineage), so a role, take, switch, selection, Loop (where the Walking note shows) or lineage
-/// change updates the menu; the View menu's values are the guide display and Other tracks, so a choice there updates
+/// menu's model is one of the values (built from the track's role, its generated record and takes in the snapshot,
+/// the editor's refused takes, the Add sevenths switch, the selection, Loop and the document lineage), so a role,
+/// record, take, refused take, switch, selection, Loop (where the Walking note shows) or lineage change updates the
+/// menu; the View menu's values are the guide display and Other tracks, so a choice there updates
 /// its checkmarks.
 ///
 /// The row is laid out twice in a `ViewThatFits`: Generate reads "Generate" when the row has room for it, and shrinks
@@ -195,9 +197,9 @@ struct RollToolbar: View, Equatable {
   let canZoomOut: Bool
   /// Which nudge buttons are enabled (`RollNudge.availability`).
   let nudges: RollNudgeAvailability
-  /// The Generate menu (`GenerateOptions.menu` for this track's role and takes and the Add sevenths switch): the
-  /// switch, its groups and families, their entries and submenus, the Walking note, whether it is enabled, value and
-  /// help.
+  /// The Generate menu (`GenerateOptions.menu` for this track's role, its generated record and takes in the snapshot,
+  /// the editor's refused takes and the Add sevenths switch): the switch, its groups and families, their entries and
+  /// submenus, the tick, "again", the Walking note, whether it is enabled, value and help.
   let generate: GenerateMenu
   /// Whether Fit can open (`FitModel.isAvailable`: the track has an active note; fit design F1).
   let fitAvailable: Bool
@@ -389,10 +391,14 @@ struct RollToolbar: View, Equatable {
   /// Generate ▸ (`GenerateOptions.menu`, generators design G10): first the checkable Add sevenths, in a section of its
   /// own, bound to `GenerateMenu.sevenths` and `actions.setGenerateSevenths`; then a header per group naming what it
   /// replaces; under it the items of the track's one family listed flat, or, when the track offers two
-  /// (`nestsFamilies`, an Other track), a submenu per family ("Lead line", "Bass line"): an entry as a button showing
-  /// its `menuTitle`, a submenu (a take pattern's next and current take, the four lead arpeggios) as a menu of such
-  /// buttons; the Walking note when bass patterns are offered, last in a flat menu, last inside each Bass line submenu
-  /// of a nested one (`GenerateMenu.Section.note`). Choosing an entry sends its one `generateLead` or `generateBass`.
+  /// (`nestsFamilies`, an Other track), a submenu per family ("Lead line", "Bass line", its title ending in the
+  /// trailing check mark when it holds the ticked entry, `Self.generateFamilyTitle`): a pattern entry as a checkable
+  /// item (`generateEntry`, AppKit's native check on the ticked one), a submenu (the four lead arpeggios) as a menu of
+  /// such items, its title checked the same way when it holds the ticked entry (generate takes design K2, plan
+  /// clarification 6); then the group's "again" entry (`GenerateMenu.Group.again`, generate takes design K5) as a
+  /// button after its sections; the Walking note when bass patterns are offered, last in a flat menu, last inside each
+  /// Bass line submenu of a nested one (`GenerateMenu.Section.note`). Choosing an entry sends its one `generateLead` or
+  /// `generateBass`. Everything comes from `generate`: nothing here reads the track's record.
   /// Disabled on an empty progression, its tooltip then saying why.
   /// `compact` draws only the icon, borderless and without the menu arrow, in an icon button's square.
   @ViewBuilder private func generateMenu(compact: Bool) -> some View {
@@ -404,8 +410,8 @@ struct RollToolbar: View, Equatable {
       ForEach(generate.groups) { group in
         Section(group.title) {
           ForEach(group.sections) { section in
-            if generate.nestsFamilies {
-              Menu(section.title) {
+            if let title = Self.generateFamilyTitle(section, nests: generate.nestsFamilies) {
+              Menu(title) {
                 generateItems(section.items)
                 if let note = section.note {
                   Section { Text(note) }
@@ -414,6 +420,9 @@ struct RollToolbar: View, Equatable {
             } else {
               generateItems(section.items)
             }
+          }
+          if let again = group.again {
+            generateEntry(again)
           }
         }
       }
@@ -445,23 +454,62 @@ struct RollToolbar: View, Equatable {
     .accessibilityValue(generate.value)
   }
 
-  /// A section's items: an entry as its button, a submenu as a `Menu` of its entries' buttons.
+  /// A section's items: an entry as its item (`generateEntry`), a submenu as a `Menu` of its entries' items, titled
+  /// with the trailing check mark when it holds the ticked entry (`GenerateMenu.Item.isTicked`).
   private func generateItems(_ items: [GenerateMenu.Item]) -> some View {
     ForEach(items) { item in
       switch item {
       case .entry(let entry):
-        generateButton(entry)
-      case .submenu(let title, let entries):
-        Menu(title) {
-          ForEach(entries) { generateButton($0) }
+        generateEntry(entry)
+      case .submenu(_, let entries):
+        Menu(Self.generateSubmenuTitle(item) ?? "") {
+          ForEach(entries) { generateEntry($0) }
         }
       }
     }
   }
 
-  /// One entry's button, showing its `menuTitle` and choosing it through `actions.generate`.
-  private func generateButton(_ entry: GenerateEntry) -> some View {
-    Button(entry.menuTitle) { actions.generate(entry) }
+  /// One entry's item, showing its `menuTitle` and choosing it through `actions.generate` (generate takes design K2,
+  /// plan clarification 6): a pattern entry as a `Toggle`, on when it is the ticked entry (`GenerateEntry.isTicked`),
+  /// so AppKit draws its native check, read by VoiceOver as `accessibilityLabel` ("Stepwise, take 3 of 16, wrote the
+  /// current notes"); any change of the toggle, on or off, is one click and chooses the entry, and the tick moves only
+  /// with the snapshot that follows (`generateToggle`). "Again" as a plain button.
+  @ViewBuilder private func generateEntry(_ entry: GenerateEntry) -> some View {
+    switch entry.kind {
+    case .pattern:
+      Toggle(entry.menuTitle, isOn: Self.generateToggle(entry, choose: actions.generate))
+        .accessibilityLabel(entry.accessibilityLabel)
+    case .again:
+      Button(entry.menuTitle) { actions.generate(entry) }
+    }
+  }
+
+  /// A pattern entry's toggle state (generate takes plan clarification 6): on exactly when the entry is the ticked one
+  /// (`GenerateEntry.isTicked`, from the menu model, never from the track); setting it, to on or off, chooses the
+  /// entry once through `choose` and changes nothing else, so the check follows the snapshot the generate brings.
+  static func generateToggle(_ entry: GenerateEntry,
+                             choose: @escaping @MainActor (GenerateEntry) -> Void) -> Binding<Bool> {
+    Binding(get: { entry.isTicked }, set: { _ in choose(entry) })
+  }
+
+  /// A family section's submenu title, when the menu nests its families (`GenerateMenu.nestsFamilies`, an Other
+  /// track): "Lead line", "Bass line", with the trailing check mark when the section holds the ticked entry
+  /// (`checkedTitle`); nil for a flat menu, which draws no submenu, so nothing there shows the section's tick.
+  static func generateFamilyTitle(_ section: GenerateMenu.Section, nests: Bool) -> String? {
+    nests ? checkedTitle(section.title, section.isTicked) : nil
+  }
+
+  /// A submenu item's title (the Arpeggio submenu), with the trailing check mark when it holds the ticked entry
+  /// (`GenerateMenu.Item.isTicked`, `checkedTitle`); nil for an entry.
+  static func generateSubmenuTitle(_ item: GenerateMenu.Item) -> String? {
+    guard case .submenu(let title, _) = item else { return nil }
+    return checkedTitle(title, item.isTicked)
+  }
+
+  /// A submenu's title with the trailing "  ✓" (two spaces, U+2713) the app's other menus use for their current
+  /// choice (Grid, Snap, View) when `isTicked`: a submenu cannot carry AppKit's native check (plan clarification 6).
+  static func checkedTitle(_ title: String, _ isTicked: Bool) -> String {
+    title + (isTicked ? "  ✓" : "")
   }
 
   private func iconButton(_ symbol: String, label: String, help: String, enabled: Bool,
