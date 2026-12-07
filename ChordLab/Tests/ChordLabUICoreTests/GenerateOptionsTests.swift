@@ -291,6 +291,14 @@ final class GenerateOptionsTests: XCTestCase {
     }
   }
 
+  func testARefusedTakeOfOneFamilysFollowFeelLeavesTheOthersAlone() throws {
+    // An Other track offers both Follow feels, two patterns with the same wire name; only the bass one was refused.
+    let snapshot = try fixture(all(selecting([]), role("other", of: 2)))
+    let entries = try menu(snapshot, trackId: 2, refused: [.bass(.followFeel): 4]).groups[0].entries
+    XCTAssertEqual(try entry(.lead(.followFeel), in: entries).take, 0, "the lead Follow feel: nothing refused, no take")
+    XCTAssertEqual(try entry(.bass(.followFeel), in: entries).take, 5, "the bass Follow feel: refused 4 + 1")
+  }
+
   func testTheTickAndAgainAreInBothGroupsEachOverItsOwnScope() throws {
     // Chords 2 and 3 selected: the selection's group, then every chord's (generate takes design K4).
     let snapshot = try fixture(all(record("lead", "stepwise", take: 2, of: 16, on: 2),
@@ -333,12 +341,16 @@ final class GenerateOptionsTests: XCTestCase {
   func testATickedArpeggioTicksItsSubmenu() throws {
     // One take (today's count for every arpeggio): the direction alone.
     let one = try fixture(all(selecting([]), record("lead", "arpeggioDown", take: 0, of: 1, on: 2)))
-    let section = try menu(one, trackId: 2).groups[0].sections[0]
-    guard case .submenu(let title, let arpeggios, let isTicked) = section.items[5] else {
+    let oneGroup = try menu(one, trackId: 2).groups[0]
+    let section = oneGroup.sections[0]
+    guard case .submenu(let title, let arpeggios) = section.items[5] else {
       return XCTFail("the Arpeggio submenu is the sixth item")
     }
     XCTAssertEqual(title, "Arpeggio")
-    XCTAssertTrue(isTicked, "the submenu holding the ticked entry is ticked")
+    XCTAssertTrue(section.items[5].isTicked, "the submenu holding the ticked entry is ticked")
+    // An arpeggio's title holds a comma, so "again" closes it with one; one take: no number.
+    XCTAssertEqual(oneGroup.again?.title, "Write Arpeggio, down, again")
+    XCTAssertEqual(oneGroup.again?.accessibilityLabel, "Write Arpeggio, down, again", "again reads its menu title")
     let down = try entry(.lead(.arpeggioDown), in: arpeggios)
     XCTAssertTrue(down.isTicked)
     XCTAssertEqual(down.menuTitle, "Down")
@@ -354,11 +366,12 @@ final class GenerateOptionsTests: XCTestCase {
     XCTAssertEqual(downEight.title, "Arpeggio, down · take 3 of 8")
     XCTAssertEqual(downEight.accessibilityLabel, "Down, take 3 of 8, wrote the current notes")
     XCTAssertEqual(downEight.take, 3)
-    XCTAssertEqual(group.again?.title, "Write Arpeggio, down take 3 again")
+    XCTAssertEqual(group.again?.title, "Write Arpeggio, down, take 3 again")
+    XCTAssertEqual(group.again?.menuTitle, "Write Arpeggio, down, take 3 again")
     // No arpeggio ticked: the submenu is not.
     let unticked = try menu(try fixture(selecting([])), trackId: 2).groups[0].sections[0].items[5]
-    guard case .submenu(_, _, let none) = unticked else { return XCTFail("the Arpeggio submenu") }
-    XCTAssertFalse(none)
+    guard case .submenu = unticked else { return XCTFail("the Arpeggio submenu") }
+    XCTAssertFalse(unticked.isTicked)
   }
 
   func testABassRecordOnAnOtherTrackTicksTheBassLineSection() throws {
@@ -716,8 +729,8 @@ final class GenerateOptionsTests: XCTestCase {
     items.map { item in
       switch item {
       case .entry(let entry): return entry.menuTitle
-      case .submenu(let title, let entries, let isTicked):
-        return "\(title)\(isTicked ? " (ticked)" : "") > " + entries.map(\.menuTitle).joined(separator: " | ")
+      case .submenu(let title, let entries):
+        return "\(title)\(item.isTicked ? " (ticked)" : "") > " + entries.map(\.menuTitle).joined(separator: " | ")
       }
     }
   }
@@ -1134,10 +1147,11 @@ final class GenerateOptionsTests: XCTestCase {
     let ticked = try entry(.lead(.motif), in: group.entries), again = try XCTUnwrap(group.again)
     let heldTone = try entry(.lead(.heldTone), in: group.entries)
     let roots = try menu(try fixture(selecting([])), trackId: 1).groups[0].entries[0]
-    // Refused by the same document: the take the entry sent (plan clarification 4), whatever kind of entry.
-    for (entry, sent) in [(ticked, 6), (again, 5), (heldTone, 2), (roots, 0)] {
+    // Refused by the same document: a pattern entry's take is the one it sent (plan clarification 4), ticked or not;
+    // a refused "again" (it rewrote the record's take, 5) remembers nothing.
+    for (entry, sent, remembered) in [(ticked, 6, 6), (again, 5, nil), (heldTone, 2, 2), (roots, 0, 0)] {
       XCTAssertEqual(entry.take, sent, entry.title)
-      XCTAssertEqual(GenerateOutcome.refused.refusedTake(for: entry), sent, "\(entry.title): refused")
+      XCTAssertEqual(GenerateOutcome.refused.refusedTake(for: entry), remembered, "\(entry.title): refused")
       for result in [GenerateOutcome.applied, .otherDocument, .noReply] {
         XCTAssertNil(result.refusedTake(for: entry), "\(entry.title), \(result): nothing to remember")
       }

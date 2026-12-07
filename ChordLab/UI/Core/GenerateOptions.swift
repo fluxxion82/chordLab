@@ -233,9 +233,10 @@ struct GenerateEntry: Equatable, Identifiable {
   let trackId: Int
   /// The take this entry writes, counting from 0: the command's `variation` (plan clarification 7). The ticked entry:
   /// the pattern's last take on the track + 1; another pattern: its last take (0 the first time); either, after the
-  /// engine refused a take of the pattern: the refused take + 1 (clarification 4); "again": the record's take. Sent
-  /// as it is: the engine reduces it modulo the pattern's take count, the editor never wraps or counts takes. Never
-  /// shown (clarification 9: after an undo or a refusal it differs from `shownTake` by more than one).
+  /// engine refused a take of the pattern: the refused take + 1 (clarification 4); "again": the record's take, always
+  /// (a refused "again" is not remembered, `GenerateOutcome.refusedTake(for:)`, so it never moves what an entry
+  /// sends). Sent as it is: the engine reduces it modulo the pattern's take count, the editor never wraps or counts
+  /// takes. Never shown (clarification 9: after an undo or a refusal it differs from `shownTake` by more than one).
   let take: Int
   /// The take the title shows, counting from 0: the ticked record's take, for the ticked entry and "again"; nil
   /// otherwise.
@@ -295,16 +296,24 @@ struct GenerateEntry: Equatable, Identifiable {
     return pattern.title
   }
 
+  /// The pattern's title as "again" names it inside its sentence: a title that holds a comma (the lead arpeggios,
+  /// "Arpeggio, down") is closed by one, so the name reads as one ("Write Arpeggio, down, take 3 again"); any other
+  /// title as it is ("Write Stepwise take 3 again").
+  private var againName: String {
+    pattern.title.contains(", ") ? pattern.title + "," : pattern.title
+  }
+
   /// The full, self-describing text of the entry, from `shownTake`, never from `take` (plan clarification 9): the
   /// pattern's title ("Arpeggio, down"); ticked "Stepwise · take 3 of 16" (just the title for a one-take pattern);
-  /// "again" "Write Stepwise take 3 again" ("Write Stepwise again" for a one-take pattern).
+  /// "again" "Write Stepwise take 3 again" ("Write Stepwise again" for a one-take pattern; a lead arpeggio's title
+  /// closed by a comma, `againName`: "Write Arpeggio, down, take 3 again", "Write Arpeggio, down, again").
   var title: String {
     switch kind {
     case .pattern:
       return pattern.title + takeSuffix
     case .again:
-      guard let shownTake, takeCount > 1 else { return "Write \(pattern.title) again" }
-      return "Write \(pattern.title) take \(shownTake + 1) again"
+      guard let shownTake, takeCount > 1 else { return "Write \(againName) again" }
+      return "Write \(againName) take \(shownTake + 1) again"
     }
   }
 
@@ -340,25 +349,29 @@ struct GenerateEntry: Equatable, Identifiable {
 /// values: the toolbar compares it to decide whether to re-render, so everything the tick needs lives in it.
 struct GenerateMenu: Equatable {
   /// One item of a section (generators design G10, generate takes design K1): an entry, a button showing its
-  /// `menuTitle`; or a submenu titled `title` holding entries (the four lead arpeggios), `isTicked` when one of them
-  /// is the ticked entry (generate takes design K2: the tick is visible from the level above).
+  /// `menuTitle`; or a submenu titled `title` holding entries (the four lead arpeggios).
   enum Item: Equatable, Identifiable {
     case entry(GenerateEntry)
-    case submenu(title: String, entries: [GenerateEntry], isTicked: Bool)
+    case submenu(title: String, entries: [GenerateEntry])
 
     /// The entries the item holds, in order: the entry itself, or the submenu's.
     var entries: [GenerateEntry] {
       switch self {
       case .entry(let entry): return [entry]
-      case .submenu(_, let entries, _): return entries
+      case .submenu(_, let entries): return entries
       }
     }
+
+    /// Whether the item holds the ticked entry: the entry is ticked, or the submenu holds it (generate takes design
+    /// K2: the tick is visible from the level above). Computed from the entries, as `Section.isTicked` is, so the two
+    /// cannot disagree.
+    var isTicked: Bool { entries.contains(where: \.isTicked) }
 
     /// Unique within one menu: the entry's id, or the submenu's title with its first entry's id.
     var id: String {
       switch self {
       case .entry(let entry): return entry.id
-      case .submenu(let title, let entries, _): return "\(title)>" + (entries.first?.id ?? "")
+      case .submenu(let title, let entries): return "\(title)>" + (entries.first?.id ?? "")
       }
     }
   }
@@ -435,7 +448,8 @@ struct GenerateMenu: Equatable {
 /// engine reduces `variation` modulo the pattern's take count. The one thing the editor remembers is a take the
 /// engine refused, per track and pattern (`RollViewState.refusedTakes`, UI-only, plan clarification 4): the next
 /// click on that pattern, ticked or not, sends the refused take + 1, so a take over a track limit is never re-sent
-/// forever. An applied generate of the pattern forgets it (`ChordLabState.generate`), and so does a loaded document
+/// forever. A refused "again" is not remembered (`GenerateOutcome.refusedTake(for:)`). An applied generate of the
+/// pattern, "again" included, forgets it (`ChordLabState.generate`), and so does a loaded document
 /// (`RollViewStates.resetRefusedTakes`).
 ///
 /// **Add sevenths:** one editor-wide switch (`GenerateSevenths`), drawn on top of the menu; every entry carries it,
@@ -551,7 +565,8 @@ enum GenerateOptions {
   /// The items of `family` for `scope` on track `trackId`, whose record and takes are `takes` and whose refused takes
   /// are `refused`, drawn with the switch `sevenths`, in the pattern order (G10; generate takes design K1): one entry
   /// per pattern, ticked when the record names it (titled with the record's take, sending the next one); the four
-  /// lead arpeggios are one Arpeggio submenu at the place of the first, ticked when it holds the ticked entry.
+  /// lead arpeggios are one Arpeggio submenu at the place of the first (ticked when it holds the ticked entry,
+  /// `GenerateMenu.Item.isTicked`).
   static func items(_ family: GenerateFamily, scope: GenerateScope, trackId: Int, takes: GenerateTrackTakes,
                     refused: [GeneratePattern: Int], sevenths: Bool, lineage: String) -> [GenerateMenu.Item] {
     let patterns: [GeneratePattern]
@@ -578,8 +593,7 @@ enum GenerateOptions {
       }
     }
     if let arpeggioIndex {
-      items.insert(.submenu(title: arpeggioTitle, entries: arpeggios, isTicked: arpeggios.contains(where: \.isTicked)),
-                   at: arpeggioIndex)
+      items.insert(.submenu(title: arpeggioTitle, entries: arpeggios), at: arpeggioIndex)
     }
     return items
   }
@@ -684,10 +698,12 @@ enum GenerateOutcome: Equatable {
   var reveals: Bool { self == .applied }
 
   /// The take the editor remembers as refused for `entry`'s pattern on its track after this outcome (plan
-  /// clarification 4, `RollViewState.refusedTakes`): the take the entry sent when the same document refused it, so
-  /// the next click on the pattern sends the one after; nil for every other outcome (an applied generate forgets the
-  /// pattern's refused take instead, `ChordLabState.generate`).
+  /// clarification 4, `RollViewState.refusedTakes`): for a pattern entry, the take it sent when the same document
+  /// refused it, so the next click on the pattern sends the one after; nil for a refused "again" (it rewrote the
+  /// record's take, not a new one, so nothing is remembered and every entry sends what it sent before) and for every
+  /// other outcome (an applied generate, "again" included, forgets the pattern's refused take instead,
+  /// `ChordLabState.generate`).
   func refusedTake(for entry: GenerateEntry) -> Int? {
-    self == .refused ? entry.take : nil
+    self == .refused && entry.kind == .pattern ? entry.take : nil
   }
 }

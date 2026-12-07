@@ -811,9 +811,9 @@ class ChordLabState: NSObject, ObservableObject {
   ///
   /// The engine answers inline, inside the send (its new snapshot, carrying the track's new record and takes, or an
   /// error); what happened is `GenerateOutcome`'s reading of the error serial, the snapshot serial and the lineage
-  /// around the send. A refusal by the same document remembers the take the entry sent as the pattern's refused take
-  /// (`GenerateOutcome.refusedTake(for:)`, generate takes plan clarification 4); an applied generate forgets the
-  /// pattern's refused take. Only an applied generate reveals what was written: the track's active notes in the
+  /// around the send. A refusal of a pattern entry by the same document remembers the take the entry sent as the
+  /// pattern's refused take (`GenerateOutcome.refusedTake(for:)`, generate takes plan clarification 4); a refused
+  /// "again" remembers nothing; an applied generate, "again" included, forgets the pattern's refused take. Only an applied generate reveals what was written: the track's active notes in the
   /// entry's chords (every chord's for a whole-progression entry), from the snapshot current now
   /// (`RollViewState.reveal`); nothing scrolls when those chords hold no active note.
   @MainActor func generate(_ entry: GenerateEntry) {

@@ -168,9 +168,10 @@ struct RollToolbarActions {
 /// The roll's toolbar (tracks design D14; see `PianoRollView`): plain values and an actions struct, no observed
 /// object, and `Equatable` over the values (the actions are the same setters of the same track, `trackId`), so
 /// with `.equatable()` it re-renders only when a value changes: never on a scroll or a transport push. The Generate
-/// menu's model is one of the values (built from the track's role and takes, the Add sevenths switch, the selection,
-/// Loop and the document lineage), so a role, take, switch, selection, Loop (where the Walking note shows) or lineage
-/// change updates the menu; the View menu's values are the guide display and Other tracks, so a choice there updates
+/// menu's model is one of the values (built from the track's role, its generated record and takes in the snapshot,
+/// the editor's refused takes, the Add sevenths switch, the selection, Loop and the document lineage), so a role,
+/// record, take, refused take, switch, selection, Loop (where the Walking note shows) or lineage change updates the
+/// menu; the View menu's values are the guide display and Other tracks, so a choice there updates
 /// its checkmarks.
 ///
 /// The row is laid out twice in a `ViewThatFits`: Generate reads "Generate" when the row has room for it, and shrinks
@@ -196,9 +197,9 @@ struct RollToolbar: View, Equatable {
   let canZoomOut: Bool
   /// Which nudge buttons are enabled (`RollNudge.availability`).
   let nudges: RollNudgeAvailability
-  /// The Generate menu (`GenerateOptions.menu` for this track's role and takes and the Add sevenths switch): the
-  /// switch, its groups and families, their entries and submenus, the Walking note, whether it is enabled, value and
-  /// help.
+  /// The Generate menu (`GenerateOptions.menu` for this track's role, its generated record and takes in the snapshot,
+  /// the editor's refused takes and the Add sevenths switch): the switch, its groups and families, their entries and
+  /// submenus, the tick, "again", the Walking note, whether it is enabled, value and help.
   let generate: GenerateMenu
   /// Whether Fit can open (`FitModel.isAvailable`: the track has an active note; fit design F1).
   let fitAvailable: Bool
@@ -456,7 +457,7 @@ struct RollToolbar: View, Equatable {
       switch item {
       case .entry(let entry):
         generateButton(entry)
-      case .submenu(let title, let entries, _):
+      case .submenu(let title, let entries):
         Menu(title) {
           ForEach(entries) { generateButton($0) }
         }
