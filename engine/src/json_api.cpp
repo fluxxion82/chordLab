@@ -2376,7 +2376,7 @@ bool parseTracks(Fields& fields, Document& doc, int& maxTrackId, int& maxNoteId,
             return false;
         }
         Fields trackFields(trackObject, where, error);
-        Track track{0, std::string(), TrackRole::Other, false, false, {}};
+        Track track{0, std::string(), TrackRole::Other, false, false, {}, {}, {}};
         if (!trackFields.getIntIn("id", 1, INT_MAX - 1, track.id) || !trackFields.getString("name", track.name) ||
             !parseRoleField(trackFields, "role", track.role) || !trackFields.getBool("mute", track.mute) ||
             !trackFields.getBool("solo", track.solo)) {

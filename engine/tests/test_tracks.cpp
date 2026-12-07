@@ -3450,3 +3450,113 @@ TEST_CASE("fit target: dropped when its chord or its track goes, kept otherwise"
         CHECK(store.fitTarget() == FitTarget{});
     }
 }
+
+// ---- generated record (generate takes design K6, K7) ----
+
+namespace {
+
+TrackNote fpNote(int id, int anchor, int offset, int pitch, int length, int velocity) {
+    return TrackNote{id, pitch, anchor, offset, length, velocity};
+}
+
+Document recordDoc() {
+    Document doc;
+    doc.events = {ChordEvent{1, kC, 4.0, 100}, ChordEvent{2, kF, 4.0, 100}, ChordEvent{3, kG, 4.0, 100}};
+    return doc;
+}
+
+Track recordTrack() {
+    Track t{1, "T", TrackRole::Bass};
+    t.notes = {fpNote(1, 1, 0, 36, 480, 90), fpNote(2, 2, 0, 41, 480, 90)};
+    GeneratedRecord rec;
+    rec.family = GenerateFamily::Bass;
+    rec.pattern = static_cast<int>(BassPattern::Riff);
+    rec.take = 3;
+    rec.chordIds = {1, 2};
+    rec.fingerprint = noteFingerprint(t.notes, rec.chordIds);
+    t.generated = rec;
+    return t;
+}
+
+}  // namespace
+
+TEST_CASE("noteFingerprint: the pinned FNV-1a 64 values") {
+    // Computed twice independently (Codex and a Python script); see the generate takes plan, clarification 1.
+    const std::vector<int> ids = {1};
+    CHECK(noteFingerprint({}, ids) == 0x4d25767f9dce13f5ULL);
+    const TrackNote a = fpNote(10, 1, 0, 60, 480, 90);
+    const TrackNote b = fpNote(11, 1, 0, 60, 960, 100);
+    CHECK(noteFingerprint({a, b}, ids) == 0xb54cde3b71eec043ULL);
+    CHECK(noteFingerprint({b, a}, ids) == 0xb54cde3b71eec043ULL);
+    const TrackNote c = fpNote(12, 1, 0, 60, 960, 100);
+    CHECK(noteFingerprint({a, b, c}, ids) == 0xe9dc2e12cb0e13c2ULL);
+}
+
+TEST_CASE("noteFingerprint: ids and input order do not matter, every other field does") {
+    const std::vector<int> ids = {1, 2};
+    const std::vector<TrackNote> base = {fpNote(1, 1, 0, 60, 480, 90), fpNote(2, 2, 240, 64, 480, 80)};
+    const std::uint64_t ref = noteFingerprint(base, ids);
+    const std::vector<TrackNote> other = {fpNote(9, 2, 240, 64, 480, 80), fpNote(8, 1, 0, 60, 480, 90)};
+    CHECK(noteFingerprint(other, ids) == ref);
+    auto changed = [&](int i, int anchor, int offset, int pitch, int length, int velocity) {
+        std::vector<TrackNote> n = base;
+        n[static_cast<std::size_t>(i)] = fpNote(1, anchor, offset, pitch, length, velocity);
+        return noteFingerprint(n, ids);
+    };
+    CHECK(changed(0, 1, 0, 61, 480, 90) != ref);
+    CHECK(changed(0, 1, 1, 60, 480, 90) != ref);
+    CHECK(changed(0, 1, 0, 60, 481, 90) != ref);
+    CHECK(changed(0, 1, 0, 60, 480, 91) != ref);
+    CHECK(changed(0, 2, 0, 60, 480, 90) != ref);
+}
+
+TEST_CASE("noteFingerprint: notes anchored outside the chord ids do not count") {
+    const std::vector<int> ids = {1};
+    std::vector<TrackNote> n = {fpNote(1, 1, 0, 60, 480, 90)};
+    const std::uint64_t ref = noteFingerprint(n, ids);
+    n.push_back(fpNote(2, 5, 0, 64, 480, 90));
+    CHECK(noteFingerprint(n, ids) == ref);
+}
+
+TEST_CASE("generatedIsCurrent: a record is current while its chords exist and their notes are as written") {
+    const Document doc = recordDoc();
+    Track t = recordTrack();
+    CHECK(generatedIsCurrent(doc, t));
+
+    Track none = t;
+    none.generated.reset();
+    CHECK_FALSE(generatedIsCurrent(doc, none));
+
+    Track empty = t;
+    empty.generated->chordIds.clear();
+    CHECK_FALSE(generatedIsCurrent(doc, empty));
+
+    Document gone = doc;
+    gone.events.erase(gone.events.begin() + 1);  // chord 2 deleted
+    CHECK_FALSE(generatedIsCurrent(gone, t));
+
+    Track extra = t;  // a note of chord 3 is not part of the record
+    extra.notes.push_back(fpNote(3, 3, 0, 43, 480, 90));
+    CHECK(generatedIsCurrent(doc, extra));
+
+    Track edited = t;
+    edited.notes[0].pitch = 37;
+    CHECK_FALSE(generatedIsCurrent(doc, edited));
+}
+
+TEST_CASE("Track equality compares the generated record and the takes") {
+    const Track a = recordTrack();
+    CHECK(a == recordTrack());
+    Track onlyTakes = a;
+    onlyTakes.takes.bass[static_cast<std::size_t>(BassPattern::Riff)] = 5;
+    CHECK(onlyTakes != a);
+    Track onlyRecord = a;
+    onlyRecord.generated->take = 4;
+    CHECK(onlyRecord != a);
+    Track noRecord = a;
+    noRecord.generated.reset();
+    CHECK(noRecord != a);
+    Track lead = a;
+    lead.takes.lead[static_cast<std::size_t>(LeadPattern::Motif)] = 2;
+    CHECK(lead != a);
+}

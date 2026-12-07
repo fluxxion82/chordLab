@@ -1,13 +1,16 @@
 #pragma once
 
+#include "chordlab/generate.h"
 #include "chordlab/limits.h"
 #include "chordlab/meter.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -50,11 +53,49 @@ constexpr bool operator!=(const TrackNote& a, const TrackNote& b) noexcept {
     return !(a == b);
 }
 
+/// The last Generate that changed a track's notes (generate takes design K6, K7): undoable content. `chordIds` is the
+/// scope as `generateIntoTrack` resolved it, ascending and unique; `fingerprint` is `noteFingerprint` of the notes
+/// anchored to those chords after the write, so the record stops being current when they are edited.
+struct GeneratedRecord {
+    GenerateFamily family = GenerateFamily::Bass;
+    int pattern = 0;                // a BassPattern or LeadPattern value of `family`
+    int take = 0;                   // reduced: 0 .. takeCount(pattern) - 1
+    std::vector<int> chordIds;      // ascending, unique: the scope as resolved
+    std::uint64_t fingerprint = 0;  // noteFingerprint of the notes anchored to chordIds after the write
+};
+
+inline bool operator==(const GeneratedRecord& a, const GeneratedRecord& b) noexcept {
+    return a.family == b.family && a.pattern == b.pattern && a.take == b.take && a.chordIds == b.chordIds &&
+           a.fingerprint == b.fingerprint;
+}
+
+inline bool operator!=(const GeneratedRecord& a, const GeneratedRecord& b) noexcept {
+    return !(a == b);
+}
+
+/// The last take written per pattern of a track (generate takes design K6): live state, kept through undo and redo by
+/// track id like `mute`. Indexed by the pattern enum's value; zero when the pattern was never written.
+struct TrackTakes {
+    std::array<int, kBassPatternCount> bass{};
+    std::array<int, kLeadPatternCount> lead{};
+};
+
+static_assert(std::is_nothrow_copy_assignable_v<TrackTakes>, "keepLiveState copies takes noexcept");
+
+inline bool operator==(const TrackTakes& a, const TrackTakes& b) noexcept {
+    return a.bass == b.bass && a.lead == b.lead;
+}
+
+inline bool operator!=(const TrackTakes& a, const TrackTakes& b) noexcept {
+    return !(a == b);
+}
+
 /// A lane of notes over the progression (D1). `id` is in 1..INT_MAX-1, unique within a `DocumentStore` and
 /// never reused. `name` is any UTF-8 string of at most `kMaxTrackNameBytes` bytes (it may be empty, see
 /// `DocumentStore::patchTrack`). `notes` are sorted by (derived start, pitch, id) after every store edit.
-/// `mute` and `solo` are live state (`DocumentStore::setTrackMute` / `setTrackSolo`: no history, kept by undo and
-/// redo by track id), the rest is undoable content.
+/// `mute`, `solo` and `takes` are live state (`DocumentStore::setTrackMute` / `setTrackSolo`: no history, kept by
+/// undo and redo by track id), the rest, `generated` included, is undoable content. `operator==` compares every
+/// field, `takes` too.
 struct Track {
     int id;
     std::string name;
@@ -62,11 +103,13 @@ struct Track {
     bool mute = false;
     bool solo = false;
     std::vector<TrackNote> notes;
+    std::optional<GeneratedRecord> generated;
+    TrackTakes takes;
 };
 
 inline bool operator==(const Track& a, const Track& b) noexcept {
     return a.id == b.id && a.name == b.name && a.role == b.role && a.mute == b.mute && a.solo == b.solo &&
-           a.notes == b.notes;
+           a.notes == b.notes && a.generated == b.generated && a.takes == b.takes;
 }
 
 inline bool operator!=(const Track& a, const Track& b) noexcept {
@@ -144,6 +187,17 @@ constexpr bool operator==(const FitTarget& a, const FitTarget& b) noexcept {
 constexpr bool operator!=(const FitTarget& a, const FitTarget& b) noexcept {
     return !(a == b);
 }
+
+/// The fingerprint of the notes of `notes` anchored to a chord in `chordIds` (generate takes design K7): FNV-1a 64
+/// (offset basis 0xcbf29ce484222325, prime 0x100000001b3) over the count of those notes, then, sorted by (anchor,
+/// offset, pitch, length, velocity), those five values of each, every value fed as 4 little-endian bytes of its 32-bit
+/// two's-complement value. Ids and input order do not matter; inactive notes count.
+std::uint64_t noteFingerprint(const std::vector<TrackNote>& notes, const std::vector<int>& chordIds);
+
+/// Whether `track.generated` still describes the track (generate takes design K7): false without a record or with
+/// empty `chordIds`, false when a recorded chord is no longer an event of `doc`, else whether `noteFingerprint` of
+/// `track.notes` over the recorded chords equals the stored one.
+bool generatedIsCurrent(const Document& doc, const Track& track);
 
 /// The canonical chord boundaries in ticks (D3): size `doc.events.size() + 1` ({0} for an empty progression),
 /// entry i the start of chord i and the last entry the end. The cumulative authored beats, accumulated exactly

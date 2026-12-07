@@ -930,7 +930,7 @@ bool attachChordNotes(const Document& original, Document& next, const std::vecto
                         return false;
                     }
                     trackIndex = next.tracks.size();
-                    next.tracks.push_back(Track{nextTrackId++, laneName, n.lane.role, false, false, {}});
+                    next.tracks.push_back(Track{nextTrackId++, laneName, n.lane.role, false, false, {}, {}, {}});
                     created.push_back(Created{laneName, n.lane.role, trackIndex});
                 }
             }
@@ -1281,7 +1281,7 @@ int DocumentStore::addTrack(TrackRole role, std::optional<std::string> name, std
     std::string trackName = !name.has_value() || name->empty() ? defaultTrackName(doc_, role)
                                                                : boundedName(std::move(*name), kMaxTrackNameBytes);
     Document next = doc_;
-    next.tracks.push_back(Track{nextTrackId_, std::move(trackName), role, false, false, {}});
+    next.tracks.push_back(Track{nextTrackId_, std::move(trackName), role, false, false, {}, {}, {}});
     // Validated with the counter it will publish: the new track's id is today's counter.
     if (!commitTracks(std::move(next), nextTrackId_ + 1, nextNoteId_, refusal)) {
         return kNoTrackId;  // a fresh id always makes the list differ, so this is a refusal
