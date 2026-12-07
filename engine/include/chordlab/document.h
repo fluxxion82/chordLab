@@ -718,8 +718,9 @@ public:
     /// ("No track with id 9"), an empty progression ("Add chords first"), a scope id no chord has
     /// ("No chord with id 42", the first such id in the list), a note id counter that cannot hand out the generated
     /// notes' ids below INT_MAX ("No note ids are left"), and, before anything is derived, a note of the track that
-    /// anchors no chord (as `insertNotes`). A no-op (false, no reason) when the candidate equals the current document:
-    /// nothing owned to remove and nothing generated (Follow feel finding no bass-class hit over an empty stretch).
+    /// anchors no chord (as `insertNotes`). A no-op (false, no reason; nothing pushed, nothing recorded) when the
+    /// resulting notes equal the track's current notes: nothing owned to remove and nothing generated (Follow feel
+    /// finding no bass-class hit over an empty stretch).
     /// Regenerating the same pattern is a new step all the same (the notes get fresh ids). The generated notes are not
     /// selected: the note selection only drops the ids that went, as after any commit. `options` (generate.h):
     /// `variation` is checked before anything else, the track included: a negative value is refused ("variation must
@@ -884,9 +885,9 @@ private:
     /// pattern (a `BassPattern` or `LeadPattern` value of `family`) and the take, already reduced modulo the
     /// pattern's `takeCount`.
     struct GenerateMark {
-        GenerateFamily family;
-        int pattern;
-        int take;
+        GenerateFamily family = GenerateFamily::Bass;
+        int pattern = 0;
+        int take = 0;
     };
 
     /// The one body of `generateBass` and `generateLead` (D16, D22): refuses an unknown track, an empty progression,
