@@ -5190,9 +5190,12 @@ TEST_CASE("generateBass: \"variation\" is Riff's take; the field's errors; any o
         checkError(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "roots"}, {"variation", v}},
                    variationRange);
     }
-    // Generate takes design K8: accepted for a pattern with one take and reduced modulo it, so 3 for Roots and 64 for
-    // Walking write the same notes as variation 0 (on copies, so `store` is as before for the Riff checks below).
-    for (const std::pair<const char*, int>& sent : {std::pair<const char*, int>{"roots", 3}, {"walking", 64}}) {
+    // Generate takes design K8: accepted for every pattern and reduced modulo its take count, so Roots' and Walking's
+    // own counts (takeCount, generate.h) are their take 0 and write the same notes as variation 0 (on copies, so
+    // `store` is as before for the Riff checks below).
+    for (const std::pair<const char*, int>& sent :
+         {std::pair<const char*, int>{"roots", takeCount(BassPattern::Roots)},
+          {"walking", takeCount(BassPattern::Walking)}}) {
         const char* const pattern = sent.first;
         const int variation = sent.second;
         CAPTURE(pattern);
@@ -5202,6 +5205,14 @@ TEST_CASE("generateBass: \"variation\" is Riff's take; the field's errors; any o
         CHECK(changes(given,
                       {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", pattern}, {"variation", variation}}));
         CHECK(notesOfTrack(given) == notesOfTrack(zero));
+    }
+    {
+        // Roots has takes (bass takes plan, Task 1): variation 1 restrikes every half bar, other notes than take 0's.
+        DocumentStore zero = store;
+        DocumentStore one = store;
+        CHECK(changes(zero, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "roots"}, {"variation", 0}}));
+        CHECK(changes(one, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "roots"}, {"variation", 1}}));
+        CHECK_FALSE(notesOfTrack(one) == notesOfTrack(zero));
     }
     // Take 8 is rhythm 0 ({0, 2, 4, 6}: the four pulses of each 4-beat chord) and shape 1 ({0, 1, 0, 1}): the bass and
     // the fifth. C: 36 and above(36, 7) = 43; F: 29 and above(29, 0) = 29 + 7 = 36; G7: 31 and above(31, 2) = 38.
@@ -7650,8 +7661,10 @@ TEST_CASE("state: takes are read entry by entry; a bad entry is skipped and the 
     takesAre("a family that is not an object", [&](json& s) { takes(s)["bass"] = 6; }, leadOnly);
     takesAre("an unknown family", [&](json& s) { takes(s)["drums"] = {{"riff", 9}}; }, riffAndMotif);
     // One bad entry of each kind among good ones: an unknown pattern, a lead pattern under bass, a non-integer, a take
-    // out of range (64 for Motif), a non-zero take for a one-take pattern (only 0 is in range: skipped), a negative.
+    // out of range (64 for Motif), a non-zero take for a one-take pattern (Stepwise: only 0 is in range, skipped), a
+    // negative. Roots 1 is good (Roots has 8 takes, bass takes plan Task 1) and kept.
     TrackTakes good;
+    good.bass[static_cast<std::size_t>(BassPattern::Roots)] = 1;
     good.bass[static_cast<std::size_t>(BassPattern::Riff)] = 6;
     good.lead[static_cast<std::size_t>(LeadPattern::PentatonicRiff)] = 63;
     takesAre("bad entries among good ones",
@@ -7660,6 +7673,8 @@ TEST_CASE("state: takes are read entry by entry; a bad entry is skipped and the 
                              {"lead", {{"motif", 64}, {"pentatonicRiff", 63}, {"stepwise", 1}, {"arpeggio", -1}}}};
              },
              good);
+    // Roots 8 is out of range (0..7 for its 8 takes): skipped, the rest kept.
+    takesAre("roots 8", [&](json& s) { takes(s)["bass"]["roots"] = 8; }, riffAndMotif);
     // An entry that is a float with an integral value, a boolean or far out of range: skipped, the rest kept.
     takesAre("an entry 6.0", [&](json& s) { takes(s)["bass"]["walking"] = 6.0; }, riffAndMotif);
     takesAre("an entry true", [&](json& s) { takes(s)["bass"]["walking"] = true; }, riffAndMotif);
@@ -7689,9 +7704,9 @@ TEST_CASE("snapshot: \"generated\" with its take count only while current; \"tak
     CHECK_FALSE(track(0).contains("generated"));  // never generated
     CHECK_FALSE(track(0).contains("takes"));
 
-    // Roots: take 0 of 1, so a record and no takes.
+    // Roots: take 0 of 8, so a record and no takes.
     applyOk(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "roots"}});
-    CHECK(track(0).at("generated") == json({{"family", "bass"}, {"pattern", "roots"}, {"take", 0}, {"takeCount", 1}}));
+    CHECK(track(0).at("generated") == json({{"family", "bass"}, {"pattern", "roots"}, {"take", 0}, {"takeCount", 8}}));
     CHECK_FALSE(track(0).contains("takes"));
     // Riff take 70 is 6 of 64; the takes now hold it.
     applyOk(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "riff"}, {"variation", 70}});
@@ -7716,7 +7731,7 @@ TEST_CASE("snapshot: \"generated\" with its take count only while current; \"tak
     CHECK(track(1).at("takes") == json({{"lead", {{"motif", 3}}}}));
 }
 
-TEST_CASE("generateBass: a variation for a one-take pattern applies, reduced to take 0") {
+TEST_CASE("generateBass: a variation that is a multiple of the take count applies, reduced to take 0") {
     DocumentStore store = chordsAndBass();
     std::string error = "stale";
     bool changed = false;
@@ -7725,7 +7740,8 @@ TEST_CASE("generateBass: a variation for a one-take pattern applies, reduced to 
     CHECK(error.empty());
     CHECK(changed);
     const json track = shellSnapshot(store).at("tracks").at(0);
-    CHECK(track.at("generated") == json({{"family", "bass"}, {"pattern", "roots"}, {"take", 0}, {"takeCount", 1}}));
+    // 64 = 8 * 8 is Roots' take 0 of 8.
+    CHECK(track.at("generated") == json({{"family", "bass"}, {"pattern", "roots"}, {"take", 0}, {"takeCount", 8}}));
     CHECK_FALSE(track.contains("takes"));  // take 0 is never written
     CHECK(track.at("notes").at("pitch") == json({36, 29, 31}));  // Roots as with no variation: C, F, G7 bass roots
 }

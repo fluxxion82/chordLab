@@ -866,6 +866,16 @@ Pins riff(const Document& doc, int take, bool sevenths = false) {
     return generated(doc, BassPattern::Riff, {}, GenerateOptions{take, sevenths});
 }
 
+/// Take `take` of `pattern` over `scope`, Add sevenths off.
+Pins takeOf(const Document& doc, BassPattern pattern, int take, const std::vector<int>& scope = {}) {
+    return generated(doc, pattern, scope, GenerateOptions{take, false});
+}
+
+/// One bar of C alone in `meter`, its span [0, barTicks(meter)).
+Document oneBarOfC(Meter meter) {
+    return docOf({evTicks(1, kC, barTicks(meter))}, meter);
+}
+
 }  // namespace
 
 TEST_CASE("Riff: the tables keep the promises the takes rely on") {
@@ -1089,27 +1099,237 @@ TEST_CASE("Arpeggio, Root-fifth-seventh and Riff: a one-hit C of a quarter beat,
     }
 }
 
-TEST_CASE("Riff: variation is read by Riff only") {
+TEST_CASE("every bass pattern reads its variation modulo its take count") {
+    // Generate takes design K8, K10: the generator reduces `variation` modulo `takeCount(pattern)` for every pattern,
+    // so v + n and v + 7 * n (n the count) write the notes of v; a pattern with one take writes take 0 for any value.
     const Document doc = docOf({ev(1, kC, 4.0), ev(2, kG, 4.0)});
     for (int p = 0; p < kBassPatternCount; ++p) {
         const auto pattern = static_cast<BassPattern>(p);
         CAPTURE(bassPatternName(pattern));
-        CHECK(hasTakes(pattern) == (pattern == BassPattern::Riff));
-        const Pins nine = generated(doc, pattern, {}, GenerateOptions{9, false});
-        const Pins zero = generated(doc, pattern, {}, GenerateOptions{0, false});
-        if (pattern == BassPattern::Riff) {
-            CHECK_FALSE(nine == zero);
-        } else {
-            CHECK(nine == zero);
+        const int n = takeCount(pattern);
+        CHECK(hasTakes(pattern) == (n > 1));
+        for (bool sevenths : {false, true}) {
+            CAPTURE(sevenths);
+            for (int v : {0, 1, n - 1}) {
+                CAPTURE(v);
+                const Pins take = generated(doc, pattern, {}, GenerateOptions{v, sevenths});
+                CHECK(generated(doc, pattern, {}, GenerateOptions{v + n, sevenths}) == take);
+                CHECK(generated(doc, pattern, {}, GenerateOptions{v + 7 * n, sevenths}) == take);
+            }
         }
     }
 }
 
-TEST_CASE("the new patterns keep the track domain") {
-    // The new bass patterns (generators design G3-G5), every one a single voice: whatever the meter, progression,
-    // first chord length, sevenths and take, each chord gets a note, every note lies inside its chord, lasts at least
-    // kMinBassHitTicks and ends by the chord's end, pitches stay in 28..51 (Riff's octave above the register's top,
-    // kBassHighest + 12), and no two notes overlap in time.
+// --- bass takes: Roots and Root pulse (generate takes design K11; bass takes plan, Task 1) -----------------------
+
+// Shared below: 4/4 has bar 3840, pulse 960, subdivision 480; gated lengths are nine tenths of the gap (integer
+// division); accents 100 on the chord's start or a bar start, 90 on another pulse, 80 elsewhere (gridAccent).
+
+TEST_CASE("Roots takes over one bar of 4/4 C") {
+    // r = v % 4 (rhythm), o = v / 4 (octave): P = B = 36, or 48 with o 1.
+    const Document doc = oneBarOfC({4, 4});
+    // Take 0, r0 held: one note (s, e - s, P, 100), today's.
+    CHECK(takeOf(doc, BassPattern::Roots, 0) == Pins{{0, 3840, 36, 100}});
+    // Take 1, r1 restruck every half bar: s = 0 and m = 0 + ((3840 / 960) / 2) * 960 = 1920; gaps 1920, 1920 give
+    // 1728, 1728; 1920 is a pulse, 90.
+    CHECK(takeOf(doc, BassPattern::Roots, 1) == Pins{{0, 1728, 36, 100}, {1920, 1728, 36, 90}});
+    // Take 2, r2 pushed: s = 0 and t = 0 + 960 + 480 = 1440 (the "and" of 2); gaps 1440, 2400 give 1296, 2160;
+    // 1440 % 960 = 480, 80.
+    CHECK(takeOf(doc, BassPattern::Roots, 2) == Pins{{0, 1296, 36, 100}, {1440, 2160, 36, 80}});
+    // Take 3, r3 short hit with rest: s alone, its gap 3840 capped at the pulse, 960, gives 864.
+    CHECK(takeOf(doc, BassPattern::Roots, 3) == Pins{{0, 864, 36, 100}});
+    // Take 4, r0 with o 1: held, 36 + 12 = 48. Take 7, r3 with o 1.
+    CHECK(takeOf(doc, BassPattern::Roots, 4) == Pins{{0, 3840, 48, 100}});
+    CHECK(takeOf(doc, BassPattern::Roots, 5) == Pins{{0, 1728, 48, 100}, {1920, 1728, 48, 90}});
+    CHECK(takeOf(doc, BassPattern::Roots, 6) == Pins{{0, 1296, 48, 100}, {1440, 2160, 48, 80}});
+    CHECK(takeOf(doc, BassPattern::Roots, 7) == Pins{{0, 864, 48, 100}});
+}
+
+TEST_CASE("Roots takes 1 and 2 over one bar of C in other meters") {
+    // r1's m = b + ((bar / pulse) / 2) * pulse when m > b; r2's t = b + pulse + sub when t < b + bar. B = 36.
+    struct Case {
+        const char* name;
+        Meter meter;
+        Pins halfBar;
+        Pins pushed;
+    };
+    const Case cases[] = {
+        // 3/4 (2880, 960, 480): m = (3 / 2) * 960 = 960, gaps 960, 1920 give 864, 1728, 960 a pulse (90);
+        // t = 960 + 480 = 1440, gaps 1440, 1440 give 1296, 1296, 1440 % 960 = 480 (80).
+        {"3/4", {3, 4}, {{0, 864, 36, 100}, {960, 1728, 36, 90}}, {{0, 1296, 36, 100}, {1440, 1296, 36, 80}}},
+        // 6/8 (2880, 1440, 480): m = (2 / 2) * 1440 = 1440, gaps 1440, 1440 give 1296, 1296 (90);
+        // t = 1440 + 480 = 1920, gaps 1920, 960 give 1728, 864, 1920 % 1440 = 480 (80).
+        {"6/8", {6, 8}, {{0, 1296, 36, 100}, {1440, 1296, 36, 90}}, {{0, 1728, 36, 100}, {1920, 864, 36, 80}}},
+        // 7/8 (3360, 480, 240): m = (7 / 2) * 480 = 1440, gaps 1440, 1920 give 1296, 1728, 1440 % 480 = 0 (90);
+        // t = 480 + 240 = 720, gaps 720, 2640 give 648, 2376, 720 % 480 = 240 (80).
+        {"7/8", {7, 8}, {{0, 1296, 36, 100}, {1440, 1728, 36, 90}}, {{0, 648, 36, 100}, {720, 2376, 36, 80}}},
+        // 2/2 (3840, 1920, 960): m = (2 / 2) * 1920 = 1920, gaps 1920, 1920 give 1728, 1728 (90);
+        // t = 1920 + 960 = 2880, gaps 2880, 960 give 2592, 864, 2880 % 1920 = 960 (80).
+        {"2/2", {2, 2}, {{0, 1728, 36, 100}, {1920, 1728, 36, 90}}, {{0, 2592, 36, 100}, {2880, 864, 36, 80}}},
+        // 9/8 (4320, 1440, 480): m = (3 / 2) * 1440 = 1440, gaps 1440, 2880 give 1296, 2592 (90);
+        // t = 1440 + 480 = 1920, gaps 1920, 2400 give 1728, 2160, 1920 % 1440 = 480 (80).
+        {"9/8", {9, 8}, {{0, 1296, 36, 100}, {1440, 2592, 36, 90}}, {{0, 1728, 36, 100}, {1920, 2160, 36, 80}}},
+        // 5/4 (4800, 960, 480): m = (5 / 2) * 960 = 1920, gaps 1920, 2880 give 1728, 2592 (90);
+        // t = 960 + 480 = 1440, gaps 1440, 3360 give 1296, 3024 (80).
+        {"5/4", {5, 4}, {{0, 1728, 36, 100}, {1920, 2592, 36, 90}}, {{0, 1296, 36, 100}, {1440, 3024, 36, 80}}},
+        // 1/4 (960, 960, 480): m = 0 + (1 / 2) * 960 = 0 is not past the bar start, and t = 960 + 480 = 1440 is not
+        // inside the bar: s alone, its gap 960 gated to 864, for both.
+        {"1/4", {1, 4}, {{0, 864, 36, 100}}, {{0, 864, 36, 100}}},
+    };
+    for (const Case& c : cases) {
+        CAPTURE(std::string(c.name));
+        const Document doc = oneBarOfC(c.meter);
+        CHECK(takeOf(doc, BassPattern::Roots, 1) == c.halfBar);
+        CHECK(takeOf(doc, BassPattern::Roots, 2) == c.pushed);
+    }
+}
+
+TEST_CASE("Roots takes over a two-bar C, an off-grid C and a three-bar C starting off the grid") {
+    SUBCASE("two bars of 4/4 C, [0, 7680)") {
+        const Document doc = docOf({ev(1, kC, 8.0)});
+        // r1: s = 0, the bar start 3840, and per bar m = 1920 and 3840 + 1920 = 5760: four gaps of 1920 give 1728;
+        // 3840 is a bar start (100), 1920 and 5760 pulses (90).
+        CHECK(takeOf(doc, BassPattern::Roots, 1) ==
+              Pins{{0, 1728, 36, 100}, {1920, 1728, 36, 90}, {3840, 1728, 36, 100}, {5760, 1728, 36, 90}});
+        // r3: s = 0 and the bar start 3840, each gap capped at 960: 864.
+        CHECK(takeOf(doc, BassPattern::Roots, 3) == Pins{{0, 864, 36, 100}, {3840, 864, 36, 100}});
+    }
+    SUBCASE("C over [720, 3840), after 720 ticks of G") {
+        const Document doc = docOf({evTicks(1, kG, 720), evTicks(2, kC, 3120)});
+        // r0: (720, 3120, 36, 100).
+        CHECK(takeOf(doc, BassPattern::Roots, 0, {2}) == Pins{{720, 3120, 36, 100}});
+        // r1: no bar start inside (720, 3840); the chord's one bar b = (720 / 3840) * 3840 = 0 gives m = 1920, inside;
+        // gaps 1200, 1920 give 1080, 1728; 720 is the chord's start (100), 1920 a pulse (90).
+        CHECK(takeOf(doc, BassPattern::Roots, 1, {2}) == Pins{{720, 1080, 36, 100}, {1920, 1728, 36, 90}});
+        // r2: t = 0 + 960 + 480 = 1440, inside; gaps 720, 2400 give 648, 2160; 1440 % 960 = 480 (80).
+        CHECK(takeOf(doc, BassPattern::Roots, 2, {2}) == Pins{{720, 648, 36, 100}, {1440, 2160, 36, 80}});
+        // r3: 720 alone, its gap 3120 capped at 960: 864.
+        CHECK(takeOf(doc, BassPattern::Roots, 3, {2}) == Pins{{720, 864, 36, 100}});
+        // Take 5, r1 an octave up: 48.
+        CHECK(takeOf(doc, BassPattern::Roots, 5, {2}) == Pins{{720, 1080, 48, 100}, {1920, 1728, 48, 90}});
+    }
+    SUBCASE("C over [720, 12240), three bars starting off the grid, after 720 ticks of G") {
+        const Document doc = docOf({evTicks(1, kG, 720), evTicks(2, kC, 3 * 3840)});
+        // r1: bar starts 3840, 7680, 11520 and, over the bars 0, 3840, 7680, 11520, m = 1920, 5760, 9600 (13440 is
+        // past 12240): sorted 720 1920 3840 5760 7680 9600 11520. Gaps 1200, 1920 * 5, 720 give 1080, 1728 * 5, 648.
+        // Bar starts 100; 1920, 5760 (5760 % 3840 = 1920) and 9600 (9600 % 3840 = 1920) pulses, 90.
+        CHECK(takeOf(doc, BassPattern::Roots, 1, {2}) ==
+              Pins{{720, 1080, 36, 100}, {1920, 1728, 36, 90}, {3840, 1728, 36, 100}, {5760, 1728, 36, 90},
+                   {7680, 1728, 36, 100}, {9600, 1728, 36, 90}, {11520, 648, 36, 100}});
+        // r2: t = 1440, 5280, 9120 (12960 is past 12240): sorted 720 1440 3840 5280 7680 9120 11520. Gaps 720, 2400,
+        // 1440, 2400, 1440, 2400, 720 give 648, 2160, 1296, 2160, 1296, 2160, 648. 1440, 5280 and 9120 lie 480 past a
+        // pulse (80).
+        CHECK(takeOf(doc, BassPattern::Roots, 2, {2}) ==
+              Pins{{720, 648, 36, 100}, {1440, 2160, 36, 80}, {3840, 1296, 36, 100}, {5280, 2160, 36, 80},
+                   {7680, 1296, 36, 100}, {9120, 2160, 36, 80}, {11520, 648, 36, 100}});
+        // r3: 720 and the bar starts, each gap capped at 960 (864), the last one's 720 (648).
+        CHECK(takeOf(doc, BassPattern::Roots, 3, {2}) ==
+              Pins{{720, 864, 36, 100}, {3840, 864, 36, 100}, {7680, 864, 36, 100}, {11520, 648, 36, 100}});
+    }
+}
+
+TEST_CASE("Root pulse takes over 4/4 C then G") {
+    // a = v % 2 (rests), p = (v / 2) % 2 (pickups), h = v / 4 (short). C [0, 3840) is B 36, G [3840, 7680) is 31.
+    // Each chord is one bar starting on its bar line, so G's notes are C's moved by 3840, at 31.
+    const Document doc = docOf({ev(1, kC, 4.0), ev(2, kG, 4.0)});
+    const auto both = [](const Pins& c) {
+        Pins pins = c;
+        for (const Pin& n : c) {
+            pins.push_back(Pin{n.start + 3840, n.length, 31, n.velocity});
+        }
+        return pins;
+    };
+    // Take 0: the pulses 0 960 1920 2880, gaps 960 give 864 (today's).
+    CHECK(takeOf(doc, BassPattern::RootPulse, 0) ==
+          both({{0, 864, 36, 100}, {960, 864, 36, 90}, {1920, 864, 36, 90}, {2880, 864, 36, 90}}));
+    // Take 1, rests: 960 and 2880 have odd pulse indices (1, 3) and go; gaps 1920, 1920 give 1728.
+    CHECK(takeOf(doc, BassPattern::RootPulse, 1) == both({{0, 1728, 36, 100}, {1920, 1728, 36, 90}}));
+    // Take 2, pickups: the bar line 3840 the chord reaches adds 3840 - 480 = 3360 (G's own end, 7680, adds 7200, so
+    // the last chord keeps its pickup); gaps 960, 960, 960, 480, 480 give 864, 864, 864, 432, 432; 3360 % 960 = 480
+    // (80).
+    CHECK(takeOf(doc, BassPattern::RootPulse, 2) ==
+          both({{0, 864, 36, 100}, {960, 864, 36, 90}, {1920, 864, 36, 90}, {2880, 432, 36, 90}, {3360, 432, 36, 80}}));
+    // Take 3, rests and pickups: 0 1920 3360, gaps 1920, 1440, 480 give 1728, 1296, 432.
+    CHECK(takeOf(doc, BassPattern::RootPulse, 3) ==
+          both({{0, 1728, 36, 100}, {1920, 1296, 36, 90}, {3360, 432, 36, 80}}));
+    // Take 4, short: take 0's starts, every gap capped at the subdivision, 480: 432.
+    CHECK(takeOf(doc, BassPattern::RootPulse, 4) ==
+          both({{0, 432, 36, 100}, {960, 432, 36, 90}, {1920, 432, 36, 90}, {2880, 432, 36, 90}}));
+    // Take 7, rests, pickups and short: 0 1920 3360, each 432.
+    CHECK(takeOf(doc, BassPattern::RootPulse, 7) ==
+          both({{0, 432, 36, 100}, {1920, 432, 36, 90}, {3360, 432, 36, 80}}));
+}
+
+TEST_CASE("Root pulse takes 1 and 2 in other meters") {
+    SUBCASE("take 1 over one bar of C in 3/4, 6/8 and 7/8") {
+        // 3/4 (2880, 960): pulses 0 960 1920, 960 has index 1 and goes; gaps 1920, 960 give 1728, 864.
+        CHECK(takeOf(oneBarOfC({3, 4}), BassPattern::RootPulse, 1) == Pins{{0, 1728, 36, 100}, {1920, 864, 36, 90}});
+        // 6/8 (2880, 1440): pulses 0 1440, 1440 (index 1, the second dotted quarter) goes; 0 alone, 2880 * 9 / 10 =
+        // 2592.
+        CHECK(takeOf(oneBarOfC({6, 8}), BassPattern::RootPulse, 1) == Pins{{0, 2592, 36, 100}});
+        // 7/8 (3360, 480): the odd eighths 480 1440 2400 go, 0 960 1920 2880 stay; gaps 960, 960, 960, 480 give 864,
+        // 864, 864, 432; each a pulse (90).
+        CHECK(takeOf(oneBarOfC({7, 8}), BassPattern::RootPulse, 1) ==
+              Pins{{0, 864, 36, 100}, {960, 864, 36, 90}, {1920, 864, 36, 90}, {2880, 432, 36, 90}});
+    }
+    SUBCASE("take 2 over one bar of C in 7/8 and 2/2") {
+        // 7/8 (3360, 480, 240): the pulses 0 .. 2880 and the pickup 3360 - 240 = 3120; gaps 480 * 6, 240, 240 give
+        // 432 * 6, 216, 216; 3120 % 480 = 240 (80).
+        CHECK(takeOf(oneBarOfC({7, 8}), BassPattern::RootPulse, 2) ==
+              Pins{{0, 432, 36, 100},
+                   {480, 432, 36, 90},
+                   {960, 432, 36, 90},
+                   {1440, 432, 36, 90},
+                   {1920, 432, 36, 90},
+                   {2400, 432, 36, 90},
+                   {2880, 216, 36, 90},
+                   {3120, 216, 36, 80}});
+        // 2/2 (3840, 1920, 960): the pulses 0 1920 and the pickup a quarter before the bar line, 3840 - 960 = 2880;
+        // gaps 1920, 960, 960 give 1728, 864, 864; 2880 % 1920 = 960 (80).
+        CHECK(takeOf(oneBarOfC({2, 2}), BassPattern::RootPulse, 2) ==
+              Pins{{0, 1728, 36, 100}, {1920, 864, 36, 90}, {2880, 864, 36, 80}});
+    }
+    SUBCASE("the last chord of a progression keeps its pickup") {
+        // One bar of 4/4 C, the only chord: its own end, 3840, is a bar line it reaches, so 3360 is added.
+        CHECK(takeOf(oneBarOfC({4, 4}), BassPattern::RootPulse, 2) == Pins{{0, 864, 36, 100},
+                                                                           {960, 864, 36, 90},
+                                                                           {1920, 864, 36, 90},
+                                                                           {2880, 432, 36, 90},
+                                                                           {3360, 432, 36, 80}});
+    }
+}
+
+TEST_CASE("Roots and Root pulse: takes pairwise different over 4/4 C then G, repeatable, take count is take 0") {
+    const Document doc = docOf({ev(1, kC, 4.0), ev(2, kG, 4.0)});
+    for (BassPattern pattern : {BassPattern::Roots, BassPattern::RootPulse}) {
+        CAPTURE(bassPatternName(pattern));
+        const int n = takeCount(pattern);
+        REQUIRE(n == 8);
+        std::vector<Pins> takes;
+        for (int take = 0; take < n; ++take) {
+            CAPTURE(take);
+            const Pins pins = takeOf(doc, pattern, take);
+            CHECK(takeOf(doc, pattern, take) == pins);  // the same call gives the same notes
+            takes.push_back(pins);
+        }
+        for (std::size_t i = 0; i < takes.size(); ++i) {
+            for (std::size_t j = i + 1; j < takes.size(); ++j) {
+                CAPTURE(i);
+                CAPTURE(j);
+                CHECK_FALSE(takes[i] == takes[j]);
+            }
+        }
+        CHECK(takeOf(doc, pattern, n) == takes[0]);
+    }
+}
+
+TEST_CASE("every bass pattern and take keeps the track domain") {
+    // Every bass pattern and every take (Riff's 0, 9 and 63; bass takes plan, Task 1): whatever the meter, progression,
+    // first chord length, sevenths and take, every note lies inside its chord, lasts at least kMinBassHitTicks and
+    // ends by the chord's end; pitches stay in 28..52 for Walking and Root-fifth (kWalkingHighest, Root-fifth's octave
+    // above the root), 28..51 for the others (the octave above the register's top, kBassHighest + 12); each chord gets
+    // a note but under Follow feel (a pulse-only take may skip a chord); and no two notes overlap in time, but under
+    // Follow feel takes 2 and 3, whose notes come exactly in pairs (B, B + 12) of equal start, length and velocity.
     struct MeterCase {
         const char* name;
         Meter meter;
@@ -1125,10 +1345,25 @@ TEST_CASE("the new patterns keep the track domain") {
         {"Am7 -> Dm7 -> G7 -> Cmaj7",
          {ev(1, chordOf(9, "m7"), 4.0), ev(2, chordOf(2, "m7"), 4.0), ev(3, chordOf(7, "7"), 4.0),
           ev(4, chordOf(0, "maj7"), 4.0)}}};
-    const BassPattern patterns[] = {BassPattern::Arpeggio, BassPattern::RootFifthSeventh, BassPattern::Riff};
     // 0.75 beats is 720 ticks, off the 480-tick subdivision grid of 4/4 and every pulse of the other meters.
     constexpr double kOffGridBeats = 0.75;
-    constexpr int kBassTop = kBassHighest + 12;  // Riff's octave: 39 + 12 = 51
+    constexpr int kBassTop = kBassHighest + 12;  // the octave above the register's top: 39 + 12 = 51
+    // The takes each pattern is called with: Riff's 0, 9 and 63, every take of every other pattern.
+    const auto takesOf = [](BassPattern pattern) {
+        Ints takes;
+        if (pattern == BassPattern::Riff) {
+            takes = {0, 9, 63};
+        } else {
+            for (int take = 0; take < takeCount(pattern); ++take) {
+                takes.push_back(take);
+            }
+        }
+        return takes;
+    };
+    int callsPerDocument = 0;  // per document and switch value: the sum over the patterns of their takes' sizes
+    for (int p = 0; p < kBassPatternCount; ++p) {
+        callsPerDocument += static_cast<int>(takesOf(static_cast<BassPattern>(p)).size());
+    }
     int combinations = 0;
     int chordsChecked = 0;
     for (const MeterCase& m : meters) {
@@ -1144,19 +1379,22 @@ TEST_CASE("the new patterns keep the track domain") {
                 const Document doc = docOf(events, m.meter);
                 const ChordTimeline timeline = chordTimeline(doc);
                 REQUIRE(timeline.boundaries.size() == events.size() + 1);
-                for (BassPattern pattern : patterns) {
+                const std::vector<std::vector<int>> voiced = voicings(doc);
+                for (int p = 0; p < kBassPatternCount; ++p) {
+                    const auto pattern = static_cast<BassPattern>(p);
                     CAPTURE(std::string(bassPatternName(pattern)));
+                    const bool walkingTop = pattern == BassPattern::Walking || pattern == BassPattern::RootFifth;
+                    const int top = walkingTop ? kWalkingHighest : kBassTop;
                     for (bool sevenths : {false, true}) {
                         CAPTURE(sevenths);
-                        // The take patterns get takes 0, 9 and 63; the others read no variation, so one call.
-                        const Ints takes = hasTakes(pattern) ? Ints{0, 9, 63} : Ints{0};
-                        for (int take : takes) {
+                        for (int take : takesOf(pattern)) {
                             CAPTURE(take);
+                            const bool doubled = pattern == BassPattern::FollowFeel && take >= 2;
                             const std::vector<GeneratedNote> notes =
                                 generateBass(doc, pattern, {}, GenerateOptions{take, sevenths});
                             ++combinations;
                             std::vector<int> perChord(events.size(), 0);
-                            std::vector<std::pair<int, int>> spans;  // absolute [start, end) of every note
+                            std::vector<std::pair<int, int>> spans;  // absolute [start, end) of every single voice
                             for (const GeneratedNote& n : notes) {
                                 const int index = timeline.indexOf(n.anchorEventId);
                                 REQUIRE(index >= 0);
@@ -1168,13 +1406,31 @@ TEST_CASE("the new patterns keep the track domain") {
                                 CHECK(n.lengthTicks >= kMinBassHitTicks);
                                 CHECK(start + n.offsetTick + n.lengthTicks <= end);
                                 CHECK(n.pitch >= kBassLowest);
-                                CHECK(n.pitch <= kBassTop);
+                                CHECK(n.pitch <= top);
                                 ++perChord[static_cast<std::size_t>(index)];
+                                if (doubled) {
+                                    // Two voices: every note is B or B + 12, with its partner at the other pitch
+                                    // and the same chord, start, length and velocity; only the B voice is checked
+                                    // for overlaps.
+                                    const int bass = placeBass(voiced[static_cast<std::size_t>(index)].front());
+                                    CHECK((n.pitch == bass || n.pitch == bass + 12));
+                                    const int partner = n.pitch == bass ? bass + 12 : bass;
+                                    CHECK(std::count_if(notes.begin(), notes.end(), [&](const GeneratedNote& o) {
+                                              return o.anchorEventId == n.anchorEventId &&
+                                                     o.offsetTick == n.offsetTick && o.lengthTicks == n.lengthTicks &&
+                                                     o.velocity == n.velocity && o.pitch == partner;
+                                          }) == 1);
+                                    if (n.pitch != bass) {
+                                        continue;
+                                    }
+                                }
                                 spans.emplace_back(start + n.offsetTick, start + n.offsetTick + n.lengthTicks);
                             }
                             for (std::size_t chord = 0; chord < events.size(); ++chord) {
                                 CAPTURE(chord);
-                                CHECK(perChord[chord] >= 1);
+                                if (pattern != BassPattern::FollowFeel) {
+                                    CHECK(perChord[chord] >= 1);
+                                }
                                 ++chordsChecked;
                             }
                             std::sort(spans.begin(), spans.end());
@@ -1189,11 +1445,12 @@ TEST_CASE("the new patterns keep the track domain") {
         }
     }
     // Calls: 6 meters * 2 progressions * 2 first chords * 2 switch values = 48 documents-with-switch, each making
-    // 5 calls (Arpeggio 1, Root-fifth-seventh 1, Riff 3): 240.
-    CHECK(combinations == 6 * 2 * 2 * 2 * (1 + 1 + 3));
-    // Chords: the two progressions have 2 and 4 chords, and each call checks all of its document's chords:
-    // 6 meters * (2 + 4) * 2 first chords * 2 switch values * 5 calls = 720.
-    CHECK(chordsChecked == 6 * (2 + 4) * 2 * 2 * 5);
+    // callsPerDocument calls: every take of each pattern but Riff, whose 3 (with the counts of bass takes Task 1,
+    // Roots 8 + Root pulse 8 + six patterns of 1 + Riff 3 = 25, so 48 * 25 = 1200).
+    CHECK(combinations == 6 * 2 * 2 * 2 * callsPerDocument);
+    // Chords: the two progressions have 2 and 4 chords, and each call visits all of its document's chords:
+    // 6 meters * (2 + 4) * 2 first chords * 2 switch values * callsPerDocument calls (1800 with Task 1's 25).
+    CHECK(chordsChecked == 6 * (2 + 4) * 2 * 2 * callsPerDocument);
 }
 
 TEST_CASE("bass takes: every take in four meters") {
@@ -1276,15 +1533,20 @@ TEST_CASE("generateBass: auto voice-leading decides the sounding bass") {
     CHECK(pins[0].pitch == 36);             // so its bass is C, not F's 29
 }
 
-TEST_CASE("takeCount: 64 for the riff patterns, 1 for every other, usable in a constant expression") {
+TEST_CASE("takeCount: each bass pattern's count of the table, 64 for the lead riff patterns, 1 for every other lead") {
     static_assert(takeCount(BassPattern::Riff) == 64, "constant expression");
     static_assert(takeCount(LeadPattern::Motif) == 64, "constant expression");
+    static_assert(noexcept(takeCount(BassPattern::Roots)), "never throws");
     CHECK(takeCount(BassPattern::Riff) == kRiffVariationCount);
     CHECK(takeCount(LeadPattern::Motif) == kMotifVariationCount);
     CHECK(takeCount(LeadPattern::PentatonicRiff) == kMotifVariationCount);
+    // The bass takes plan's counts (generate takes design K11, K13), in enum order: Roots, RootPulse, RootFifth,
+    // Octaves, FollowFeel, Walking, Arpeggio, RootFifthSeventh, Riff. Each task of the plan sets its patterns here.
+    constexpr std::array<int, kBassPatternCount> kExpectedBassTakes{8, 8, 1, 1, 1, 1, 1, 1, 64};
     for (int i = 0; i < kBassPatternCount; ++i) {
         const auto p = static_cast<BassPattern>(i);
-        CHECK(takeCount(p) == (p == BassPattern::Riff ? 64 : 1));
+        CAPTURE(bassPatternName(p));
+        CHECK(takeCount(p) == kExpectedBassTakes[static_cast<std::size_t>(i)]);
         CHECK(hasTakes(p) == (takeCount(p) > 1));
     }
     for (int i = 0; i < kLeadPatternCount; ++i) {

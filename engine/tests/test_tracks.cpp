@@ -2945,22 +2945,32 @@ TEST_CASE("generateBass: a role never limits the track it writes to") {
 
 TEST_CASE("generateBass: a negative variation is checked first; any other is accepted for every pattern") {
     // Generators design G12: a negative variation is refused for every pattern, before anything else. Generate takes
-    // design K8: any other is accepted for every pattern and reduced modulo its take count (1 for every pattern but
-    // Riff), so a pattern with one take writes exactly its variation 0 notes.
+    // design K8: any other is accepted for every pattern and reduced modulo its take count (takeCount, generate.h), so
+    // every pattern, Riff included, writes exactly the notes the generator gives that variation.
     DocumentStore store = threeChordsAndBass();
     std::string refusal;
-    for (int variation : {1, 64, INT_MAX}) {
-        CAPTURE(variation);
-        CHECK(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{variation}, &refusal));
-        CHECK(refusal.empty());
-        const std::vector<GeneratedNote> take =
-            generateBass(store.doc(), BassPattern::Riff, {}, GenerateOptions{variation});
-        REQUIRE(notesOf(store).size() == take.size());
-        for (std::size_t i = 0; i < take.size(); ++i) {
-            CHECK(notesOf(store)[i].pitch == take[i].pitch);
-            CHECK(notesOf(store)[i].offsetTick == take[i].offsetTick);
+    for (int p = 0; p < kBassPatternCount; ++p) {
+        const auto pattern = static_cast<BassPattern>(p);
+        CAPTURE(bassPatternName(pattern));
+        for (int variation : {1, 64, INT_MAX}) {
+            CAPTURE(variation);
+            DocumentStore given = threeChordsAndBass();  // fresh, so every pattern starts from an empty track
+            refusal = "stale";
+            CHECK(given.generateBass(1, pattern, {}, GenerateOptions{variation}, &refusal));
+            CHECK(refusal.empty());
+            const std::vector<GeneratedNote> take = generateBass(given.doc(), pattern, {}, GenerateOptions{variation});
+            REQUIRE(notesOf(given).size() == take.size());
+            for (std::size_t i = 0; i < take.size(); ++i) {
+                CAPTURE(i);
+                CHECK(notesOf(given)[i].anchorEventId == take[i].anchorEventId);
+                CHECK(notesOf(given)[i].offsetTick == take[i].offsetTick);
+                CHECK(notesOf(given)[i].lengthTicks == take[i].lengthTicks);
+                CHECK(notesOf(given)[i].pitch == take[i].pitch);
+                CHECK(notesOf(given)[i].velocity == take[i].velocity);
+            }
         }
     }
+    REQUIRE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{1}, &refusal));
     const DocumentStore reference = store;
     for (int p = 0; p < kBassPatternCount; ++p) {
         const auto pattern = static_cast<BassPattern>(p);
@@ -2969,19 +2979,6 @@ TEST_CASE("generateBass: a negative variation is checked first; any other is acc
             CHECK_FALSE(store.generateBass(1, pattern, {}, GenerateOptions{variation}, &refusal));
             CHECK(refusal == "variation must not be negative");
             checkRefused(store, reference);
-        }
-        if (pattern != BassPattern::Riff) {
-            // Accepted, and the same notes as variation 0 (fresh stores, so the ids agree too).
-            DocumentStore zero = threeChordsAndBass();
-            REQUIRE(zero.generateBass(1, pattern, {}, GenerateOptions{0}));
-            for (int variation : {1, 64, INT_MAX}) {
-                CAPTURE(variation);
-                DocumentStore given = threeChordsAndBass();
-                refusal = "stale";
-                CHECK(given.generateBass(1, pattern, {}, GenerateOptions{variation}, &refusal));
-                CHECK(refusal.empty());
-                CHECK(notesOf(given) == notesOf(zero));
-            }
         }
     }
     // Before the track is looked at: a negative variation is reported even for an unknown track; any other is not a
