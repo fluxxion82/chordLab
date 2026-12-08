@@ -1,4 +1,5 @@
 #include "doctest.h"
+#include "golden_file.h"
 
 #include "chordlab/generate.h"
 
@@ -1193,6 +1194,60 @@ TEST_CASE("the new patterns keep the track domain") {
     // Chords: the two progressions have 2 and 4 chords, and each call checks all of its document's chords:
     // 6 meters * (2 + 4) * 2 first chords * 2 switch values * 5 calls = 720.
     CHECK(chordsChecked == 6 * (2 + 4) * 2 * 2 * 5);
+}
+
+TEST_CASE("bass takes: every take in four meters") {
+    // The golden of every bass take (generate takes design K10, K11, K13; bass takes plan, Task 1): for 4/4, 3/4, 6/8
+    // and 7/8, the document C, Am, Dm7 (one bar each) and G7 (two bars), key C major, Loop on, root position, the
+    // arpeggio feel Up at the subdivision rate (only Follow feel reads it). For every bass pattern in enum order and
+    // every take 0 .. takeCount(p) - 1, Add sevenths off; then, for the patterns that read it (Arpeggio, Walking and
+    // Riff), every take again with it on. One line per (meter, pattern, sevenths, take):
+    //     <meter> <pattern> take <v> sevenths <off|on> | <chord>: <pitch>@<offset>/<length>/<velocity> ... | ...
+    // offsets from the chord's start. The loops run in that order, so a pattern's new takes are new lines and no
+    // existing line moves or changes: the file only grows as takes are added. Regenerate with exactly this test
+    // selected (CHORDLAB_UPDATE_FIXTURES=1 engine/build/engine_tests -tc="bass takes: every take in four meters").
+    struct MeterCase {
+        const char* name;
+        Meter meter;
+    };
+    const MeterCase meters[] = {{"4/4", {4, 4}}, {"3/4", {3, 4}}, {"6/8", {6, 8}}, {"7/8", {7, 8}}};
+    const Chord chords[] = {kC, chordOf(9, "min"), chordOf(2, "m7"), chordOf(7, "7")};
+    std::string text;
+    for (const MeterCase& m : meters) {
+        const int bar = barTicks(m.meter);
+        Document doc = docOf({evTicks(1, chords[0], bar), evTicks(2, chords[1], bar), evTicks(3, chords[2], bar),
+                              evTicks(4, chords[3], 2 * bar)},
+                             m.meter, arp(ArpPattern::Up, ArpRate::Subdivision), true);
+        const ChordTimeline timeline = chordTimeline(doc);
+        for (int p = 0; p < kBassPatternCount; ++p) {
+            const auto pattern = static_cast<BassPattern>(p);
+            const bool readsSevenths = pattern == BassPattern::Arpeggio || pattern == BassPattern::Walking ||
+                                       pattern == BassPattern::Riff;
+            for (bool sevenths : {false, true}) {
+                if (sevenths && !readsSevenths) {
+                    continue;
+                }
+                for (int take = 0; take < takeCount(pattern); ++take) {
+                    const std::vector<GeneratedNote> notes =
+                        generateBass(doc, pattern, {}, GenerateOptions{take, sevenths});
+                    std::string line = std::string(m.name) + " " + bassPatternName(pattern) + " take " +
+                                       std::to_string(take) + " sevenths " + (sevenths ? "on" : "off");
+                    for (std::size_t c = 0; c < doc.events.size(); ++c) {
+                        line += " | " + chordSymbol(doc.events[c].chord, doc.projectKey, SymbolStyle::Standard) + ":";
+                        for (const GeneratedNote& n : notes) {
+                            REQUIRE(timeline.indexOf(n.anchorEventId) >= 0);
+                            if (n.anchorEventId == doc.events[c].id) {
+                                line += " " + std::to_string(n.pitch) + "@" + std::to_string(n.offsetTick) + "/" +
+                                        std::to_string(n.lengthTicks) + "/" + std::to_string(n.velocity);
+                            }
+                        }
+                    }
+                    text += line + "\n";
+                }
+            }
+        }
+    }
+    chordlab_golden::checkGolden("bass-takes.txt", text);
 }
 
 // --- scope and anchoring ----------------------------------------------------------------
