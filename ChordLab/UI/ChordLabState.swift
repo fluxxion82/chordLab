@@ -802,22 +802,27 @@ class ChordLabState: NSObject, ObservableObject {
   /// or `generateLead` (its pattern, the chord ids it was offered for or none for every chord, its take as
   /// `variation`, and `"sevenths": true` when the entry was drawn with Add sevenths on): one undo step, no
   /// confirmation. Nothing when the menu current now no longer offers the entry
-  /// (`GenerateOptions.command(for:in:refused:sevenths:lineage:)`, rebuilt from the snapshot (the track's role, record
-  /// and takes), the track's refused takes, `generateSevenths` and the document lineage `clipboardToken` current
-  /// now): the menu was drawn for another selection, set of chords (an every-chord entry), tick, take of the entry's
-  /// pattern or switch, for a role that no longer offers the entry's family (a Lead track made Bass; Lead to Other
-  /// keeps the lead entries), or for the document a state load has since replaced. A refusal ("Add chords first",
-  /// the track limits) comes back as any refused command does (`applyError`, `lastError`).
+  /// (`GenerateOptions.command(for:in:refused:sevenths:lineage:)`, rebuilt from the snapshot (the track's role,
+  /// record, takes and recent takes), the track's refused takes, `generateSevenths` and the document lineage
+  /// `clipboardToken` current now): the menu was drawn for another selection, set of chords (an every-chord entry),
+  /// tick, take of the entry's pattern or switch, for a role that no longer offers the entry's family (a Lead track
+  /// made Bass; Lead to Other keeps the lead entries), or for the document a state load has since replaced. "Back to"
+  /// (generate takes design K14) sends the take before the record's, wrapping from the first to the last, and is
+  /// dropped once the record's pattern, take or count changed; a Recent takes item (K15) sends its listed take and is
+  /// dropped once it left the list or its tick changed, not when it merely moved to another row; both send their own
+  /// take whatever was refused. A refusal ("Add chords first", the track limits) comes back as any refused command
+  /// does (`applyError`, `lastError`).
   ///
-  /// The engine answers inline, inside the send (its new snapshot, carrying the track's new record and takes, or an
-  /// error); what happened is `GenerateOutcome`'s reading of the error serial, the snapshot serial, the snapshot's
-  /// content revision and the lineage around the send. A refusal of a pattern entry by the same document remembers
-  /// the take the entry sent as the pattern's refused take (`GenerateOutcome.refusedTake(for:)`, generate takes plan
-  /// clarification 4); a refused "again" remembers nothing; an applied generate, "again" included, forgets the
-  /// pattern's refused take (`GenerateOutcome.forgetsRefusedTake`); an accepted generate that changed nothing (the
-  /// revision did not move, clarification 8) neither remembers nor forgets. Only an applied generate reveals what was
-  /// written: the track's active notes in the entry's chords (every chord's for a whole-progression entry), from the
-  /// snapshot current now (`RollViewState.reveal`); nothing scrolls when those chords hold no active note.
+  /// The engine answers inline, inside the send (its new snapshot, carrying the track's new record, takes and recent
+  /// takes (K16), or an error); what happened is `GenerateOutcome`'s reading of the error serial, the snapshot
+  /// serial, the snapshot's content revision and the lineage around the send. A refusal of a pattern entry by the
+  /// same document remembers the take the entry sent as the pattern's refused take
+  /// (`GenerateOutcome.refusedTake(for:)`, generate takes plan clarification 4); a refused "again", "Back to" or
+  /// Recent takes item remembers nothing; an applied generate, these three included, forgets the pattern's refused
+  /// take (`GenerateOutcome.forgetsRefusedTake`); an accepted generate that changed nothing (the revision did not
+  /// move, clarification 8) neither remembers nor forgets. Only an applied generate reveals what was written: the
+  /// track's active notes in the entry's chords (every chord's for a whole-progression entry), from the snapshot
+  /// current now (`RollViewState.reveal`); nothing scrolls when those chords hold no active note.
   @MainActor func generate(_ entry: GenerateEntry) {
     let trackId = entry.trackId
     guard let snapshot,

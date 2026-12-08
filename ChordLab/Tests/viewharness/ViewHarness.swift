@@ -1985,23 +1985,31 @@ enum GenerateAnswer {
   case none
 }
 
-/// One document's Generate history as the stub engine keeps it between replies (generate takes design K6): per track
-/// the record of the last generate (family, pattern, the take as the engine reduced it, the take count) and the last
-/// take written per pattern, non-zero only, as the engine writes `generated` and `takes` into a snapshot, and the
-/// content revision. Every applied generate counts as one that changed the notes (the stub writes no notes), so it
-/// moves the revision; a no-op answer (`GenerateAnswer.unchanged`) leaves the document and its revision alone.
+/// One document's Generate history as the stub engine keeps it between replies: per track the last Generate's
+/// record and the non-zero last take per pattern (generate takes design K6), plus the eight newest distinct takes
+/// across patterns and families (generate takes design K15). Only an applied Generate changes these and the content
+/// revision. The stub writes no notes, so every applied Generate counts as one that changed them and moves the
+/// revision; an error answer and a no-op answer (`GenerateAnswer.unchanged`, the same snapshot again) leave the
+/// document and its revision alone.
 struct GenerateDocument {
-  /// A track's `generated` record.
+  /// One written take, for `generated` and for each item in the snapshot's `recent` (generate takes design K16).
   struct Record {
     let family: String
     let pattern: String
     let take: Int
     let takeCount: Int
+
+    var json: [String: Any] {
+      ["family": family, "pattern": pattern, "take": take, "takeCount": takeCount]
+    }
   }
 
   var records: [Int: Record] = [:]
   /// Track, then family, then pattern wire name, then the last take (never 0: a take 0 is left out).
   var takes: [Int: [String: [String: Int]]] = [:]
+  /// Distinct written takes by track ID, newest first, identified by family, pattern and take (generate takes design
+  /// K15). A track without recent writes has no key.
+  var recent: [Int: [Record]] = [:]
   /// The store's content revision (`DocumentStore::revision`): `snapshot-tracks.json`'s 15 to begin with, one more
   /// after every applied generate (a commit that changed the notes), never moved by a no-op.
   var revision: UInt64 = 15
@@ -2022,28 +2030,37 @@ struct GenerateDocument {
 
   /// A generate command applied as the engine applies one that changes the notes (generate takes design K6, K8):
   /// `variation` reduced modulo the pattern's take count (a one-take pattern's every variation is take 0; Riff, Motif
-  /// and Pentatonic riff wrap at 64) becomes the track's record and the pattern's last take (left out when 0), and
-  /// the content revision moves by one.
+  /// and Pentatonic riff wrap at 64) becomes the track's record and the pattern's last take (left out when 0).
+  /// The written take goes to the front of the recent list, replacing any equal entry and evicting the oldest past
+  /// eight (generate takes design K15). The content revision moves by one.
   mutating func apply(_ command: [String: Any]) {
     guard let cmd = command["cmd"] as? String, let trackId = command["trackId"] as? Int,
           let pattern = command["pattern"] as? String, let variation = command["variation"] as? Int else { return }
     let family = cmd == "generateBass" ? "bass" : "lead"
     let count = Self.takeCount(family: family, pattern: pattern)
     let take = variation % count
-    records[trackId] = Record(family: family, pattern: pattern, take: take, takeCount: count)
+    let record = Record(family: family, pattern: pattern, take: take, takeCount: count)
+    records[trackId] = record
     var track = takes[trackId] ?? [:]
     var familyTakes = track[family] ?? [:]
     familyTakes[pattern] = take == 0 ? nil : take
     track[family] = familyTakes.isEmpty ? nil : familyTakes
     takes[trackId] = track.isEmpty ? nil : track
+    var written = recent[trackId] ?? []
+    written.removeAll { $0.family == family && $0.pattern == pattern && $0.take == take }
+    written.insert(record, at: 0)
+    recent[trackId] = Array(written.prefix(8))
     revision += 1
   }
 
-  /// The document ("doc-2") the `otherLineage` answer loads: Lead (2) last written by Motif's take 7 of 64, with
-  /// Pentatonic riff's take 3 written before it; no other track has a record or a take; another store's revision.
-  static let loaded = GenerateDocument(
-    records: [2: Record(family: "lead", pattern: "motif", take: 7, takeCount: 64)],
-    takes: [2: ["lead": ["motif": 7, "pentatonicRiff": 3]]], revision: 3)
+  /// The document ("doc-2") the `otherLineage` answer loads. Only Lead (2) has history: Motif's wire take 7 of 64
+  /// follows Pentatonic riff's wire take 3. The revision is that of the loaded document.
+  static let loaded: GenerateDocument = {
+    let motif = Record(family: "lead", pattern: "motif", take: 7, takeCount: 64)
+    let pentatonic = Record(family: "lead", pattern: "pentatonicRiff", take: 3, takeCount: 64)
+    return GenerateDocument(records: [2: motif], takes: [2: ["lead": ["motif": 7, "pentatonicRiff": 3]]],
+                            recent: [2: [motif, pentatonic]], revision: 3)
+  }()
 }
 
 /// What the stub shell answers a generate command with, and the document it keeps; a check may change the answer
@@ -2074,27 +2091,25 @@ extension Harness {
     return cmd == "generateBass" || cmd == "generateLead"
   }
 
-  /// `snapshot-tracks.json` with a third track, Other (id 3, a copy of Lead): Bass 1, Lead 2, Other 3; four chords,
-  /// chords 2 and 3 selected, so every menu's first group is the selection's (`scope` [2, 3]); `document`'s content
-  /// revision as `revision`. Each track carries
-  /// `document`'s record as `generated` and its takes as `takes`, as the engine writes them; the empty document (the
-  /// first snapshot of every state) carries neither, so no entry is ticked, no group has "again", and an entry with
-  /// nothing refused sends take 0.
-  func generateSnapshot(_ document: GenerateDocument = GenerateDocument()) -> Data {
+  /// `snapshot-tracks.json` with a third track, a copy of Lead (id 3, Other unless given `otherRole`): Bass 1, Lead 2,
+  /// Other 3; four chords, chords 2 and 3 selected, so every menu's first group is the selection's (`scope` [2, 3]);
+  /// `document`'s content revision as `revision`. Each track carries `document`'s record as `generated`, its takes as
+  /// `takes` and its recent takes as `recent` (each with `takeCount`), as the engine writes them (generate takes
+  /// design K16); the empty document (the first snapshot of every state) carries none of the three members, so no
+  /// entry is ticked, no group has "again", and an entry with nothing refused sends take 0.
+  func generateSnapshot(_ document: GenerateDocument = GenerateDocument(), otherRole: TrackRole = .other) -> Data {
     json("snapshot-tracks.json") { object in
       var tracks = object["tracks"] as! [[String: Any]]
       var other = tracks[1]
       other["id"] = 3
       other["name"] = "Other"
-      other["role"] = "other"
+      other["role"] = otherRole.rawValue
       tracks.append(other)
       for i in tracks.indices {
         let id = tracks[i]["id"] as! Int
-        if let record = document.records[id] {
-          tracks[i]["generated"] = ["family": record.family, "pattern": record.pattern, "take": record.take,
-                                    "takeCount": record.takeCount]
-        }
+        if let record = document.records[id] { tracks[i]["generated"] = record.json }
         if let takes = document.takes[id] { tracks[i]["takes"] = takes }
+        if let recent = document.recent[id], !recent.isEmpty { tracks[i]["recent"] = recent.map(\.json) }
       }
       object["tracks"] = tracks
       object["revision"] = document.revision
@@ -2103,7 +2118,7 @@ extension Harness {
 
   /// A state on `defaults` (lineage "doc-1") fed `generateSnapshot()` of an empty document, whose stub shell answers
   /// a generate command inside the send as `box` says, keeping the document in `box` between replies: applied (the
-  /// command's record and take written into the document, its revision moved, then its snapshot), unchanged (the
+  /// command's record, take and recent list written, its revision moved, then its snapshot), unchanged (the
   /// same document's snapshot again, its revision too), an error (the document unchanged),
   /// another document ("doc-2", `GenerateDocument.loaded`, replacing the kept one) and its snapshot, or nothing.
   /// Other commands get no answer.
@@ -2163,8 +2178,8 @@ extension Harness {
     state.rolls.states = states
   }
 
-  /// Track `trackId`'s Generate menu as the roll draws it now (`PianoRollView`: the track's role, record and takes
-  /// from the snapshot, its refused takes, the switch, the lineage); nil for a track the snapshot lacks.
+  /// Track `trackId`'s Generate menu as the roll draws it now (`PianoRollView`: the track's role, record, takes and
+  /// recent takes from the snapshot, its refused takes, the switch, the lineage). Nil for a missing track.
   func generateMenu(_ state: ChordLabState, trackId: Int) -> GenerateMenu? {
     guard let snapshot = state.snapshot, let track = snapshot.track(id: trackId) else { return nil }
     return GenerateOptions.menu(snapshot, trackId: trackId, role: track.role,
@@ -2172,9 +2187,8 @@ extension Harness {
                                 lineage: state.clipboardToken)
   }
 
-  /// The entries of `pattern` in the first group (the selection's) of track `trackId`'s menu drawn now: its one
-  /// entry (generate takes design K1), and "again" too when the track's record names it (never before the stub has
-  /// applied a generate on the track).
+  /// The entries of `pattern` in the first group (the selection's) of track `trackId`'s menu: the pattern entry,
+  /// "again" and "Back to" when offered (generate takes design K5 and K14), and its recent takes (K15).
   func drawnEntries(_ state: ChordLabState, trackId: Int, pattern: GeneratePattern) -> [GenerateEntry] {
     generateMenu(state, trackId: trackId)?.groups.first?.entries.filter { $0.pattern == pattern } ?? []
   }
@@ -2224,16 +2238,18 @@ extension Harness {
 
   /// The `generate-state` mode (generators plan Task 10; generators design G11; generate takes plan clarifications 4,
   /// 6, 7, Task 7): the refused takes of each clicked pattern, the three patterns on one track, the Add sevenths
-  /// switch, a lineage change, and a click of each kind against a stub that keeps each track's record and takes
-  /// between replies, on states whose stub shell answers generate commands itself. The tick, the takes and "again"
-  /// come from the snapshot the stub answers with (`GenerateDocument`; every menu shape is pinned in
-  /// `GenerateOptionsTests`).
+  /// switch, a lineage change, and a click of each kind against a stub that keeps each track's record, takes and
+  /// recent takes between replies. The new menu items are checked through the toolbar's actual menu content
+  /// (generate takes design K14 and K15), fed by the stub's snapshots (`GenerateDocument`).
   func checkGenerateState() {
     for (pattern, trackId) in Self.clickedPatterns { checkGenerateRefusedTakes(pattern, trackId: trackId) }
     checkGenerateOneTrack()
     checkGenerateSevenths()
     checkGenerateLineageReset()
     checkGenerateClicks()
+    checkGeneratePreviousWrap()
+    checkGenerateRecentScopes()
+    checkGenerateRecentCapacity()
     checkGenerateUnchanged()
     checkGenerateOtherDocument()
     checkGenerateMenuMarks()
@@ -2552,11 +2568,160 @@ extension Harness {
           "\(what): one message, the command with variation \(take) (\(Self.describe(sent)))")
   }
 
-  /// A click of each kind on one state whose stub keeps each track's record and takes (generate takes plan Task 7,
-  /// clarifications 4, 7, 9): Stepwise's first click and a click on it ticked; three Riff clicks counting up; "again";
-  /// another pattern's stored take; a refusal, which keeps the tick and moves the next click on; a refused "again",
-  /// which neither stores nor clears a refused take, then an applied one, which clears it. Every click is checked
-  /// against all it sent.
+  /// The toolbar's menu content as native items, built offscreen with the roll's own actions.
+  func nativeGenerateMenu(_ state: ChordLabState, _ trackId: Int) -> NSMenu? {
+    guard let generate = generateMenu(state, trackId: trackId) else { return nil }
+    let menu = NSHostingMenu(rootView: RollToolbar.generateMenuItems(
+      generate, actions: .roll(of: state, trackId: trackId)))
+    menu.update()
+    return menu
+  }
+
+  /// The titles of `menu`'s top-level items, none for a missing menu.
+  func menuTitles(_ menu: NSMenu?) -> [String] { menu?.items.map(\.title) ?? [] }
+
+  /// The unmarked top-level "Recent takes" submenus in scope order (generate takes design K15).
+  func recentMenus(_ menu: NSMenu?) -> [NSMenu] {
+    (menu?.items ?? []).filter { $0.title == "Recent takes" && $0.state == .off }.compactMap(\.submenu)
+  }
+
+  /// Invokes the native item for the first scope by title and checks the whole command, including the wire take.
+  func clickGenerateItem(_ menu: NSMenu?, title: String, state: ChordLabState, shell: ShellStub,
+                         pattern: GeneratePattern, trackId: Int, sends take: Int, _ what: String) {
+    guard let menu, let index = menu.items.firstIndex(where: { $0.title == title }) else {
+      check(false, "\(what): the menu draws \"\(title)\"")
+      return
+    }
+    let lineage = state.clipboardToken
+    let sent = messages(shell) { menu.performActionForItem(at: index) }
+    let expected = Self.expectedGenerate(pattern, trackId: trackId, take: take, sevenths: false, lineage: lineage)
+    check(Self.isOnly(sent, expected), "\(what): one command with variation \(take) (\(Self.describe(sent)))")
+  }
+
+  /// After three applied Riff takes, Back to and the pattern entry step back and forward (generate takes design
+  /// K14). Recent takes moves the rewritten take to the front, recalls an older take and rewrites the checked take
+  /// (generate takes design K15). A refused Back to leaves the menu and the next snapshot's history alone.
+  func checkGenerateGoingBack(_ state: ChordLabState, _ shell: ShellStub, box: GenerateAnswerBox) {
+    let riff = GeneratePattern.bass(.riff)
+    let initial = nativeGenerateMenu(state, 1)
+    let recent = recentMenus(initial).first
+    let titles = ["Riff · take 3", "Riff · take 2", "Riff · take 1"]
+    check(recent?.items.map(\.title) == titles && recent?.items.map(\.state) == [.on, .off, .off],
+          "recent: after three Riff writes the menu lists takes 3, 2, 1, with only take 3 checked")
+
+    let back = "Back to Riff take 2"
+    let before = generateMenu(state, trackId: 1)?.groups.map(\.entries)
+    let errors = state.errorSerial
+    box.answer = .error
+    clickGenerateItem(initial, title: back, state: state, shell: shell, pattern: riff, trackId: 1, sends: 1,
+                      "back: the refused Back to Riff take 2 sends take 1")
+    check(state.errorSerial == errors + 1 && before != nil
+            && generateMenu(state, trackId: 1)?.groups.map(\.entries) == before,
+          "back: a refused Back to leaves every entry's sent take unchanged in both scopes")
+    // A refusal sends only an error. Read the next snapshot too, so an accidental push in the stub cannot hide.
+    state.applySnapshot(json: generateSnapshot(box.document))
+    let afterRefusal = nativeGenerateMenu(state, 1)
+    check(recentMenus(afterRefusal).first?.items.map(\.title) == titles,
+          "recent: the menu drawn from the snapshot after a refused Back to still lists the same Recent takes in the "
+            + "same order")
+
+    box.answer = .snapshot
+    clickGenerateItem(afterRefusal, title: back, state: state, shell: shell, pattern: riff, trackId: 1, sends: 1,
+                      "back: Back to Riff take 2 sends take 1")
+    let afterBack = nativeGenerateMenu(state, 1)
+    let riffTakeTwo = "Riff · take 2 of 64"
+    check(afterBack?.items.first(where: { $0.title == riffTakeTwo })?.state == .on,
+          "back: the Riff pattern row is checked at Riff · take 2 of 64")
+    let moved = recentMenus(afterBack).first
+    check(moved?.items.map(\.title) == ["Riff · take 2", "Riff · take 3", "Riff · take 1"]
+            && moved?.items.map(\.state) == [.on, .off, .off],
+          "recent: Back to moves Riff take 2 to the front, checked, with the other takes in order")
+    clickGenerateItem(moved, title: "Riff · take 2", state: state, shell: shell, pattern: riff, trackId: 1,
+                      sends: 1, "recent: clicking the checked Riff take 2 rewrites its current take")
+
+    let afterRewrite = nativeGenerateMenu(state, 1)
+    let recall = recentMenus(afterRewrite).first
+    check(recall?.items.first(where: { $0.title == "Riff · take 3" })?.state == .off,
+          "recent: Riff take 3 is unchecked while take 2 is current")
+    clickGenerateItem(recall, title: "Riff · take 3", state: state, shell: shell, pattern: riff, trackId: 1,
+                      sends: 2, "recent: clicking the unchecked Riff take 3 recalls it")
+
+    let afterRecall = nativeGenerateMenu(state, 1)
+    clickGenerateItem(afterRecall, title: back, state: state, shell: shell, pattern: riff, trackId: 1, sends: 1,
+                      "back: after the recall, Back to steps back to Riff take 2")
+    clickGenerateItem(nativeGenerateMenu(state, 1), title: riffTakeTwo, state: state, shell: shell, pattern: riff,
+                      trackId: 1, sends: 2, "back: clicking the checked Riff pattern steps forward to take 3")
+  }
+
+  /// Back to wraps from the first Roots take to the eighth (generate takes design K14).
+  func checkGeneratePreviousWrap() {
+    print("  -- Back to wraps from the first take")
+    let (state, shell) = generateState()
+    let roots = GeneratePattern.bass(.roots)
+    clickGenerate(state, shell, patternEntry(state, 1, roots), sends: 0, "wrap: write the first Roots take")
+    clickGenerateItem(nativeGenerateMenu(state, 1), title: "Back to Roots take 8", state: state, shell: shell,
+                      pattern: roots, trackId: 1, sends: 7, "wrap: Back to Roots take 8 sends variation 7")
+  }
+
+  /// The two scope groups draw one unmarked submenu each (generate takes design K15), even when the most recent
+  /// family differs from the first family section. Changing the role filters the list in both groups.
+  func checkGenerateRecentScopes() {
+    print("  -- Recent takes in both scopes")
+    let box = GenerateAnswerBox()
+    let (state, shell) = generateState(box: box)
+    let lead = GeneratePattern.lead(.stepwise), bass = GeneratePattern.bass(.riff)
+    let empty = nativeGenerateMenu(state, 3)
+    let emptyTitles = menuTitles(empty)
+    check(state.snapshot?.track(id: 3)?.recent == nil && emptyTitles.contains("Add sevenths")
+            && emptyTitles.contains("Replace notes in the 2 selected chords")
+            && !emptyTitles.contains("Recent takes"),
+          "recent: an empty history is absent from the snapshot and draws no Recent takes submenu")
+    clickGenerate(state, shell, patternEntry(state, 3, lead), sends: 0, "recent: write Stepwise on the Other track")
+    state.applySnapshot(json: generateSnapshot(box.document, otherRole: .bass))
+    let bassTitles = menuTitles(nativeGenerateMenu(state, 3))
+    check(bassTitles.contains("Add sevenths") && bassTitles.contains("Replace notes in the 2 selected chords")
+            && !bassTitles.contains("Recent takes"),
+          "recent: a role change to Bass hides the submenu when every recent take is Lead")
+
+    state.applySnapshot(json: generateSnapshot(box.document))
+    clickGenerate(state, shell, patternEntry(state, 3, bass), sends: 0, "recent: write Riff on the Other track")
+    let other = nativeGenerateMenu(state, 3)
+    let scopeAndHistory = (other?.items ?? []).map(\.title).filter {
+      $0.hasPrefix("Replace notes") || $0.hasPrefix("Bass line") || $0.hasPrefix("Lead line")
+        || $0.hasPrefix("Write Riff") || $0.hasPrefix("Back to") || $0.hasPrefix("Recent takes")
+    }
+    let history = ["Lead line", "Bass line  ✓", "Write Riff take 1 again", "Back to Riff take 64", "Recent takes"]
+    check(scopeAndHistory == ["Replace notes in the 2 selected chords"] + history
+            + ["Replace notes in all 4 chords"] + history,
+          "recent: each scope group draws the family submenus, again, Back to and one Recent takes submenu in order")
+    let mixedTakes = ["Riff · take 1", "Stepwise"]
+    check(recentMenus(other).map { $0.items.map(\.title) } == [mixedTakes, mixedTakes],
+          "recent: both Other groups show Bass and Lead takes in newest-first order")
+
+    state.applySnapshot(json: generateSnapshot(box.document, otherRole: .bass))
+    let bassMenus = recentMenus(nativeGenerateMenu(state, 3))
+    check(bassMenus.map { $0.items.map(\.title) } == [["Riff · take 1"], ["Riff · take 1"]],
+          "recent: both groups on the same track changed to Bass show only the Bass take")
+  }
+
+  /// Recent takes evicts the oldest entry after the ninth distinct applied write (generate takes design K15).
+  func checkGenerateRecentCapacity() {
+    print("  -- Recent takes capacity")
+    let (state, shell) = generateState()
+    let riff = GeneratePattern.bass(.riff)
+    for take in 0..<9 {
+      clickGenerate(state, shell, patternEntry(state, 1, riff), sends: take,
+                    "recent capacity: Riff click \(take + 1)")
+    }
+    let expected = (2...9).reversed().map { "Riff · take \($0)" }
+    check(recentMenus(nativeGenerateMenu(state, 1)).first?.items.map(\.title) == expected,
+          "recent capacity: after nine distinct writes the eight newest takes remain and the oldest is gone")
+  }
+
+  /// Click every kind of entry against a stub with each track's record, takes and recent takes. Stepwise keeps its
+  /// only take. Riff counts up and then steps back and recalls earlier takes (generate takes design K14 and K15).
+  /// "Again" writes the ticked take. Ordinary pattern clicks reuse stored takes or advance past a refusal.
+  /// Refusing "again" preserves the refused take, while applying it clears that take. Every click checks all it sent.
   func checkGenerateClicks() {
     print("  -- a click of each kind")
     let box = GenerateAnswerBox()
@@ -2575,7 +2740,7 @@ extension Harness {
             + "\"\(ticked?.menuTitle ?? "none")\"")
     check(ticked?.accessibilityLabel == "Stepwise, wrote the current notes"
             && againEntry(state, 2)?.menuTitle == "Write Stepwise again",
-          "clicks 1: VoiceOver reads \"Stepwise, wrote the current notes\"; the group ends with \"Write Stepwise "
+          "clicks 1: VoiceOver reads \"Stepwise, wrote the current notes\" and the group offers \"Write Stepwise "
             + "again\" (\(againEntry(state, 2)?.menuTitle ?? "none"))")
 
     // 2. The ticked Stepwise again (its toggle set off): its last take (none: 0) + 1, which the engine reduces to
@@ -2597,10 +2762,12 @@ extension Harness {
               + "(\(after?.menuTitle ?? "none"))")
     }
 
+    checkGenerateGoingBack(state, shell, box: box)
+
     // 4. "Again" sends the ticked take, 2, and the tick and the takes stay.
     let againRiff = againEntry(state, 1)
     check(againRiff?.menuTitle == "Write Riff take 3 again",
-          "clicks 4: the group ends with \"Write Riff take 3 again\" (\(againRiff?.menuTitle ?? "none"))")
+          "clicks 4: the group offers \"Write Riff take 3 again\" (\(againRiff?.menuTitle ?? "none"))")
     clickGenerate(state, shell, againRiff, sends: 2, "clicks 4: again sends the ticked take, 2")
     let afterAgain = patternEntry(state, 1, riff)
     check(afterAgain?.menuTitle == "Riff · take 3 of 64" && afterAgain?.take == 3,
@@ -2619,7 +2786,7 @@ extension Harness {
                   "clicks 5: the ticked Roots sends its last take 0 + 1")
     check(patternEntry(state, 1, .bass(.roots))?.menuTitle == "Roots · take 2 of 8"
             && againEntry(state, 1)?.menuTitle == "Write Roots take 2 again",
-          "clicks 5: the title reads \"Roots · take 2 of 8\" and the group ends with \"Write Roots take 2 again\" "
+          "clicks 5: the title reads \"Roots · take 2 of 8\" and the group offers \"Write Roots take 2 again\" "
             + "(\(patternEntry(state, 1, .bass(.roots))?.menuTitle ?? "none"), \(againEntry(state, 1)?.menuTitle ?? "none"))")
     clickGenerate(state, shell, patternEntry(state, 1, riff), sends: 2, "clicks 5: Riff, unticked, sends its stored take 2")
     check(patternEntry(state, 1, riff)?.menuTitle == "Riff · take 3 of 64",
@@ -2696,6 +2863,9 @@ extension Harness {
     check(state.snapshot?.revision == revision && revision != nil && state.errorSerial == errors,
           "unchanged 3: the answer kept the revision (\(revision.map(String.init) ?? "none") -> "
             + "\(state.snapshot?.revision.map(String.init) ?? "none")) and carried no error")
+    let recent = recentMenus(nativeGenerateMenu(state, 1)).first
+    check(recent?.items.map(\.title) == ["Riff · take 3", "Riff · take 2", "Riff · take 1"],
+          "recent: an accepted no-op leaves the recent takes unchanged")
     check(state.rolls.states[1].refusedTakes == [riff: 3] && after?.take == 4
             && after?.menuTitle == "Riff · take 3 of 64" && after?.isTicked == true,
           "unchanged 3: the refused take 3 is still remembered, Riff still sends 4 and still reads \"Riff · take 3 of "
