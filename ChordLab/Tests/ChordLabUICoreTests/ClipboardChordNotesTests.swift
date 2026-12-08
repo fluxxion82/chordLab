@@ -60,6 +60,22 @@ final class ClipboardChordNotesTests: XCTestCase {
     XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("notes"), "an entry without notes is the old shape")
   }
 
+  func testAChordCopyCarriesNoGenerateHistory() throws {
+    // Generate takes design K9, K16: the clipboard carries notes, never a track's record, takes or recent takes.
+    var history = tracks
+    history[0].generated = TrackGeneratedJSON(family: "bass", pattern: "riff", take: 5, takeCount: 64)
+    history[0].takes = ["bass": ["riff": 5]]
+    history[0].recent = [TrackGeneratedJSON(family: "bass", pattern: "riff", take: 5, takeCount: 64),
+                         TrackGeneratedJSON(family: "bass", pattern: "roots", take: 2, takeCount: 8)]
+    let chords = ClipboardChords.chords(of: events, ids: [1, 2, 3], tracks: history)
+    XCTAssertEqual(chords, ClipboardChords.chords(of: events, ids: [1, 2, 3], tracks: tracks))
+    let data = try XCTUnwrap(ClipboardChords.encode(chords, token: "A"))
+    let text = String(decoding: data, as: UTF8.self)
+    for key in ["recent", "generated", "takes", "takeCount", "riff"] {
+      XCTAssertFalse(text.contains(key), "the payload names no \(key): \(text)")
+    }
+  }
+
   // MARK: - Payload
 
   func testThePayloadRoundTripsWithNotesAndTheToken() throws {

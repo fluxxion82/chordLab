@@ -1,12 +1,13 @@
 import XCTest
 @testable import ChordLabUICore
 
-/// The snapshot's per-track `generated` record and `takes` (generate takes design K6, K9; plan Task 5) and the value
-/// that reads them (`GenerateTrackTakes`).
+/// The snapshot's per-track `generated` record, `takes` and `recent` list (generate takes design K6, K9, K15, K16;
+/// plan Task 5, going-back plan Task 3) and the value that reads them (`GenerateTrackTakes`).
 ///
 /// The fixture is the engine's snapshot-generated.json: track 1 (Bass) carries a current bass Riff record, take 5 of
-/// 64, and takes {bass riff 5}; track 2 (Lead) a current lead Stepwise record, take 0 of 1, and takes {lead motif 3};
-/// track 3 (Other) nothing, its stale Arpeggio record being left out by the engine.
+/// 64, takes {bass riff 5} and recent [bass riff 5, bass roots 0]; track 2 (Lead) a current lead Stepwise record, take
+/// 0 of 1, takes {lead motif 3} and recent [lead stepwise 0, lead motif 3]; track 3 (Other) no record and no takes,
+/// its stale Arpeggio record being left out by the engine, but its recent list [lead arpeggio 0] (live history).
 final class GenerateRecordTests: XCTestCase {
   /// The generated fixture's snapshot.
   private func fixture() throws -> Snapshot {
@@ -54,12 +55,53 @@ final class GenerateRecordTests: XCTestCase {
     XCTAssertEqual(takes.take(for: .bass(.riff)), 0)
   }
 
-  func testATrackWithoutMembersTicksNothingAndHasNoTakes() throws {
+  func testATrackWithoutARecordOrTakesTicksNothingAndHasNoTakes() throws {
+    // The third track has history now (its recent list), but no record and no takes.
     let tracks = try XCTUnwrap(fixture().tracks)
     let takes = GenerateTrackTakes(tracks[2])
     XCTAssertNil(takes.ticked)
     XCTAssertEqual(takes.take(for: .bass(.riff)), 0)
-    XCTAssertEqual(takes, GenerateTrackTakes(try patched(track: 0) { $0.removeValue(forKey: "generated"); $0.removeValue(forKey: "takes") }))
+    XCTAssertEqual(takes.recent, [GenerateTrackTakes.Ticked(pattern: .lead(.arpeggio), take: 0, takeCount: 1)])
+    XCTAssertEqual(takes, GenerateTrackTakes(try patched(track: 0) {
+      $0.removeValue(forKey: "generated")
+      $0.removeValue(forKey: "takes")
+      $0["recent"] = [["family": "lead", "pattern": "arpeggio", "take": 0, "takeCount": 1]]
+    }))
+    XCTAssertEqual(GenerateTrackTakes(try patched(track: 2) { $0.removeValue(forKey: "recent") }), GenerateTrackTakes(),
+                   "without its list, as a track the snapshot lacks")
+  }
+
+  func testTheGeneratedFixtureDecodesEachTracksRecentTakes() throws {
+    let tracks = try XCTUnwrap(fixture().tracks)
+    XCTAssertEqual(tracks[0].recent, [TrackGeneratedJSON(family: "bass", pattern: "riff", take: 5, takeCount: 64),
+                                      TrackGeneratedJSON(family: "bass", pattern: "roots", take: 0, takeCount: 8)])
+    XCTAssertEqual(tracks[1].recent, [TrackGeneratedJSON(family: "lead", pattern: "stepwise", take: 0, takeCount: 1),
+                                      TrackGeneratedJSON(family: "lead", pattern: "motif", take: 3, takeCount: 64)])
+    XCTAssertEqual(tracks[2].recent, [TrackGeneratedJSON(family: "lead", pattern: "arpeggio", take: 0, takeCount: 1)])
+    XCTAssertEqual(GenerateTrackTakes(tracks[0]).recent,
+                   [GenerateTrackTakes.Ticked(pattern: .bass(.riff), take: 5, takeCount: 64),
+                    GenerateTrackTakes.Ticked(pattern: .bass(.roots), take: 0, takeCount: 8)], "newest first")
+    XCTAssertEqual(GenerateTrackTakes(tracks[1]).recent,
+                   [GenerateTrackTakes.Ticked(pattern: .lead(.stepwise), take: 0, takeCount: 1),
+                    GenerateTrackTakes.Ticked(pattern: .lead(.motif), take: 3, takeCount: 64)])
+    XCTAssertEqual(GenerateTrackTakes().recent, [])
+  }
+
+  func testUnknownNamesInTheRecentListAreDroppedAndTheRestKeptInOrder() throws {
+    let track = try patched(track: 0) {
+      $0["recent"] = [["family": "bass", "pattern": "futurePattern", "take": 1, "takeCount": 4],
+                      ["family": "lead", "pattern": "motif", "take": 2, "takeCount": 64],
+                      ["family": "drums", "pattern": "riff", "take": 1, "takeCount": 64],
+                      ["family": "bass", "pattern": "motif", "take": 0, "takeCount": 64],
+                      ["family": "bass", "pattern": "followFeel", "take": 3, "takeCount": 4],
+                      ["family": "lead", "pattern": "followFeel", "take": 0, "takeCount": 1]]
+    }
+    XCTAssertEqual(track.recent?.count, 6, "every entry decodes")
+    XCTAssertEqual(GenerateTrackTakes(track).recent,
+                   [GenerateTrackTakes.Ticked(pattern: .lead(.motif), take: 2, takeCount: 64),
+                    GenerateTrackTakes.Ticked(pattern: .bass(.followFeel), take: 3, takeCount: 4),
+                    GenerateTrackTakes.Ticked(pattern: .lead(.followFeel), take: 0, takeCount: 1)])
+    XCTAssertEqual(GenerateTrackTakes(track).ticked?.pattern, .bass(.riff), "the record is unaffected")
   }
 
   func testTheOlderFixturesDecodeWithBothMembersNil() throws {
@@ -69,6 +111,8 @@ final class GenerateRecordTests: XCTestCase {
       for track in snapshot.tracks ?? [] {
         XCTAssertNil(track.generated, name)
         XCTAssertNil(track.takes, name)
+        XCTAssertNil(track.recent, name)
+        XCTAssertEqual(GenerateTrackTakes(track).recent, [], name)
       }
     }
   }
@@ -78,6 +122,7 @@ final class GenerateRecordTests: XCTestCase {
                           notes: TrackNotesJSON(id: [], pitch: [], start: [], length: [], velocity: [], anchor: [], offset: [], active: []))
     XCTAssertNil(track.generated)
     XCTAssertNil(track.takes)
+    XCTAssertNil(track.recent)
   }
 
   func testAnUnknownPatternNameInTheRecordStillDecodesAndTicksNothing() throws {

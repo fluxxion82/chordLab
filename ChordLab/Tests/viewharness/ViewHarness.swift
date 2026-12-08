@@ -2525,10 +2525,11 @@ extension Harness {
       .compactMap(RollToolbar.generateSubmenuTitle) ?? []
   }
 
-  /// Clicks `entry` as the roll's menu item does: a pattern entry flips its toggle (`RollToolbar.generateToggle` with
-  /// the roll's actions, as AppKit sets a menu `Toggle` to the opposite of its check), "again" calls the roll's
-  /// generate action as its `Button` does; then checks the click sent exactly one message, the whole generate command
-  /// of the entry's pattern for the selection with variation `take` and the lineage the menu was drawn for.
+  /// Clicks `entry` as the roll's menu item does: a pattern or Recent takes entry flips its toggle
+  /// (`RollToolbar.generateToggle` with the roll's actions, as AppKit sets a menu `Toggle` to the opposite of its
+  /// check), "again" and "Back to" call the roll's generate action as their `Button` does; then checks the click sent
+  /// exactly one message, the whole generate command of the entry's pattern for the selection with variation `take`
+  /// and the lineage the menu was drawn for.
   func clickGenerate(_ state: ChordLabState, _ shell: ShellStub, _ entry: GenerateEntry?, sends take: Int,
                      _ what: String) {
     guard let entry else {
@@ -2539,10 +2540,10 @@ extension Harness {
     let actions = RollToolbarActions.roll(of: state, trackId: entry.trackId)
     let sent = messages(shell) {
       switch entry.kind {
-      case .pattern:
+      case .pattern, .recent:
         let toggle = RollToolbar.generateToggle(entry, choose: actions.generate)
         toggle.wrappedValue = !toggle.wrappedValue
-      case .again:
+      case .again, .previous:
         actions.generate(entry)
       }
     }

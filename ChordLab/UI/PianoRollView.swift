@@ -473,20 +473,23 @@ struct RollToolbar: View, Equatable {
   /// plan clarification 6): a pattern entry as a `Toggle`, on when it is the ticked entry (`GenerateEntry.isTicked`),
   /// so AppKit draws its native check, read by VoiceOver as `accessibilityLabel` ("Stepwise, take 3 of 16, wrote the
   /// current notes"); any change of the toggle, on or off, is one click and chooses the entry, and the tick moves only
-  /// with the snapshot that follows (`generateToggle`). "Again" as a plain button.
+  /// with the snapshot that follows (`generateToggle`). A Recent takes item likewise (K15: on when it names the
+  /// record's pattern and take, "Riff · take 12, wrote the current notes"). "Again" and "Back to" (K14) as plain
+  /// buttons.
   @ViewBuilder private func generateEntry(_ entry: GenerateEntry) -> some View {
     switch entry.kind {
-    case .pattern:
+    case .pattern, .recent:
       Toggle(entry.menuTitle, isOn: Self.generateToggle(entry, choose: actions.generate))
         .accessibilityLabel(entry.accessibilityLabel)
-    case .again:
+    case .again, .previous:
       Button(entry.menuTitle) { actions.generate(entry) }
     }
   }
 
-  /// A pattern entry's toggle state (generate takes plan clarification 6): on exactly when the entry is the ticked one
-  /// (`GenerateEntry.isTicked`, from the menu model, never from the track); setting it, to on or off, chooses the
-  /// entry once through `choose` and changes nothing else, so the check follows the snapshot the generate brings.
+  /// A pattern or Recent takes entry's toggle state (generate takes plan clarification 6, design K15): on exactly when
+  /// the entry is ticked (`GenerateEntry.isTicked`, from the menu model, never from the track); setting it, to on or
+  /// off, chooses the entry once through `choose` and changes nothing else, so the check follows the snapshot the
+  /// generate brings.
   static func generateToggle(_ entry: GenerateEntry,
                              choose: @escaping @MainActor (GenerateEntry) -> Void) -> Binding<Bool> {
     Binding(get: { entry.isTicked }, set: { _ in choose(entry) })

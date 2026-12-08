@@ -346,10 +346,16 @@ struct TrackJSON: Codable, Equatable, Identifiable {
   /// The last take written per pattern, `[family: [pattern wire name: take]]`, non-zero entries only; absent when
   /// empty and from older builds (generate takes design K6).
   var takes: [String: [String: Int]]? = nil
+  /// The last takes a Generate wrote on this track, newest first, at most 8, pairwise different (generate takes
+  /// design K15, K16), each with the engine's current take count for its pattern; absent when empty and from older
+  /// builds.
+  var recent: [TrackGeneratedJSON]? = nil
 }
 
-/// A track's current Generate record (generate takes design K6): the family and wire name of the pattern that wrote
-/// the notes, the take it wrote (already reduced) and how many takes that pattern has.
+/// One take a Generate wrote on a track, as the snapshot carries it in two places: the track's current record
+/// (`TrackJSON.generated`, generate takes design K6: the pattern that wrote the notes) and each entry of its recent
+/// takes (`TrackJSON.recent`, K15). The family and wire name of the pattern, the take written (already reduced) and
+/// how many takes that pattern has.
 struct TrackGeneratedJSON: Codable, Equatable {
   let family: String
   let pattern: String

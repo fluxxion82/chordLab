@@ -144,11 +144,13 @@ enum GeneratePattern: Hashable {
   }
 }
 
-/// What the engine's snapshot says about one track's Generate history (generate takes design K6): the pattern whose
-/// record is current (`ticked`) and the last take written per pattern. Built from the track's `generated` and `takes`;
-/// a family or pattern name this build does not know gives no tick and no take.
+/// What the engine's snapshot says about one track's Generate history (generate takes design K6, K15): the pattern
+/// whose record is current (`ticked`), the last take written per pattern and the last takes written on the track
+/// (`recent`). Built from the track's `generated`, `takes` and `recent`; a family or pattern name this build does not
+/// know gives no tick, no take and no recent take.
 struct GenerateTrackTakes: Equatable {
-  /// The ticked pattern: the track's notes were last written by `pattern`'s take `take` of `takeCount`.
+  /// One take a Generate wrote: `pattern`'s take `take` of `takeCount`. Serves both the ticked record (the track's
+  /// notes were last written by it, `ticked`) and each of the recent takes (`recent`).
   struct Ticked: Equatable {
     let pattern: GeneratePattern
     let take: Int
@@ -157,15 +159,20 @@ struct GenerateTrackTakes: Equatable {
 
   /// The pattern whose record is current, nil when there is none or this build does not know its name.
   let ticked: Ticked?
+  /// The last takes written on the track, newest first, as the engine lists them (generate takes design K15: at most
+  /// 8, pairwise different), entries naming a family or pattern this build does not know left out; empty when the
+  /// snapshot has none.
+  let recent: [Ticked]
   private let byPattern: [GeneratePattern: Int]
 
   /// No record and no takes: what a track the snapshot lacks reads.
   init() {
     ticked = nil
+    recent = []
     byPattern = [:]
   }
 
-  /// Reads `track`'s `generated` and `takes`; unknown names are dropped.
+  /// Reads `track`'s `generated`, `takes` and `recent`; unknown names are dropped.
   init(_ track: TrackJSON) {
     if let record = track.generated, let pattern = GeneratePattern(family: record.family, wireName: record.pattern) {
       ticked = Ticked(pattern: pattern, take: record.take, takeCount: record.takeCount)
@@ -179,6 +186,10 @@ struct GenerateTrackTakes: Equatable {
       }
     }
     byPattern = taken
+    recent = (track.recent ?? []).compactMap { entry in
+      GeneratePattern(family: entry.family, wireName: entry.pattern)
+        .map { Ticked(pattern: $0, take: entry.take, takeCount: entry.takeCount) }
+    }
   }
 
   /// The last take written for `pattern`: 0 when the snapshot has none.
@@ -215,20 +226,24 @@ enum GenerateScope: Equatable {
   }
 }
 
-/// One entry of the Generate menu (generate takes design K1-K5): a pattern for a scope on one track, or "again" for
-/// the ticked pattern, and the command choosing it sends. What identifies it, so the click-time check
-/// (`GenerateOptions.command(for:in:refused:sevenths:lineage:)`) can tell whether the menu current at the click still
-/// offers it (its equality): the pattern (and so the family), the scope, `kind`, `take` (the variation it sends),
-/// `shownTake`, `isTicked` and `takeCount` (what its title says), `sevenths` (the Add sevenths switch it was drawn
-/// with), `chordIds` (the chords it writes, as drawn: "every chord" over four chords is not "every chord" over five),
-/// the track and `lineage`, the document it was offered for (the state's clipboard token, which a state load renews:
-/// "every chord" and reused chord ids look the same in any document).
+/// One entry of the Generate menu (generate takes design K1-K5, K14, K15): a pattern for a scope on one track, "again"
+/// or "Back to" for the ticked pattern, or one of the track's recent takes, and the command choosing it sends. What
+/// identifies it, so the click-time check (`GenerateOptions.command(for:in:refused:sevenths:lineage:)`) can tell
+/// whether the menu current at the click still offers it (its equality): the pattern (and so the family), the scope,
+/// `kind`, `take` (the variation it sends), `shownTake`, `isTicked` and `takeCount` (what its title says), `sevenths`
+/// (the Add sevenths switch it was drawn with), `chordIds` (the chords it writes, as drawn: "every chord" over four
+/// chords is not "every chord" over five), the track and `lineage`, the document it was offered for (the state's
+/// clipboard token, which a state load renews: "every chord" and reused chord ids look the same in any document).
 struct GenerateEntry: Equatable, Identifiable {
-  /// What a click writes: the pattern's take `take` (`.pattern`), or the ticked pattern's recorded take again over
-  /// the entry's chords (`.again`, generate takes design K5).
+  /// What a click writes: the pattern's take `take` (`.pattern`), the ticked pattern's recorded take again over
+  /// the entry's chords (`.again`, generate takes design K5), the take before the recorded one (`.previous`, "Back
+  /// to", K14), or a take written on the track earlier (`.recent`, an item of Recent takes, K15). Each writes its
+  /// pattern's take `take` over its group's chords.
   enum Kind: Equatable {
     case pattern
     case again
+    case previous
+    case recent
   }
 
   let pattern: GeneratePattern
@@ -239,16 +254,21 @@ struct GenerateEntry: Equatable, Identifiable {
   /// engine refused a take of the pattern: the refused take + 1 (clarification 4); "again": the record's take, always
   /// (a refused "again" is not remembered, `GenerateOutcome.refusedTake(for:)`, so it never moves what an entry
   /// sends). Sent as it is: the engine reduces it modulo the pattern's take count, the editor never wraps or counts
-  /// takes. Never shown (clarification 9: after an undo or a refusal it differs from `shownTake` by more than one).
+  /// takes, except for "Back to" (generate takes design K14): the record's take - 1, before take 0 the record's last
+  /// take, computed from the record's take and count. A Recent takes item (K15): the entry's own take. Neither of
+  /// those two moves after a refusal (going-back plan Made exact 10). Never shown for a pattern entry (clarification
+  /// 9: after an undo or a refusal it differs from `shownTake` by more than one).
   let take: Int
-  /// The take the title shows, counting from 0: the ticked record's take, for the ticked entry and "again"; nil
-  /// otherwise.
+  /// The take the title shows, counting from 0: the ticked record's take, for the ticked entry and "again"; `take`
+  /// for "Back to" and a Recent takes item; nil otherwise.
   let shownTake: Int?
   let kind: Kind
   /// Whether the track's current notes were written by this entry's pattern (generate takes design K2, K7: the
-  /// snapshot carries a current `generated` record naming it). Always false for "again".
+  /// snapshot carries a current `generated` record naming it); for a Recent takes item, by its pattern's take `take`
+  /// (K15: the record names both). Always false for "again" and "Back to".
   let isTicked: Bool
-  /// The pattern's take count, as the record says, for the ticked entry and "again"; 1 otherwise (no number shown).
+  /// The pattern's take count: as the record says, for the ticked entry, "again" and "Back to"; as the recent take
+  /// says, for a Recent takes item; 1 otherwise (no number shown).
   let takeCount: Int
   /// The Add sevenths switch the entry was drawn with (generators design G11): its command carries `"sevenths": true`
   /// when on. Part of the equality, not of `id`.
@@ -294,15 +314,22 @@ struct GenerateEntry: Equatable, Identifiable {
 
   /// Unique within one menu, across its groups and families (the same pattern appears for the selection and for the
   /// whole progression; Follow feel and Arpeggio in both families; the ticked pattern again as "again", whose id ends
-  /// in "/again"). Not what the click-time check compares (that is the whole entry), and the same with the switch on
-  /// or off.
+  /// in "/again", and as "Back to", ending in "/previous"; a recent take as
+  /// "<chords>/recent/<family>/<pattern>/<take>", the engine's list holding each (family, pattern, take) once). Not
+  /// what the click-time check compares (that is the whole entry), and the same with the switch on or off.
   var id: String {
     let chords: String
     switch scope {
     case .everyChord: chords = "all"
     case .chords(let ids): chords = ids.map(String.init).joined(separator: ",")
     }
-    return "\(chords)/\(family.rawValue)/\(pattern.wireName)" + (kind == .again ? "/again" : "")
+    let named = "\(family.rawValue)/\(pattern.wireName)"
+    switch kind {
+    case .pattern: return "\(chords)/\(named)"
+    case .again: return "\(chords)/\(named)/again"
+    case .previous: return "\(chords)/\(named)/previous"
+    case .recent: return "\(chords)/recent/\(named)/\(take)"
+    }
   }
 
   /// " · take 3 of 16" for a shown take (counting from 1) of a pattern with more than one take; empty otherwise, so
@@ -319,9 +346,9 @@ struct GenerateEntry: Equatable, Identifiable {
     return pattern.title
   }
 
-  /// The pattern's title as "again" names it inside its sentence: a title that holds a comma (the lead arpeggios,
-  /// "Arpeggio, down") is closed by one, so the name reads as one ("Write Arpeggio, down, take 3 again"); any other
-  /// title as it is ("Write Stepwise take 3 again").
+  /// The pattern's title as "again" and "Back to" name it inside their sentence: a title that holds a comma (the lead
+  /// arpeggios, "Arpeggio, down") is closed by one, so the name reads as one ("Write Arpeggio, down, take 3 again",
+  /// "Back to Arpeggio, down, take 3"); any other title as it is ("Write Stepwise take 3 again").
   private var againName: String {
     pattern.title.contains(", ") ? pattern.title + "," : pattern.title
   }
@@ -329,7 +356,10 @@ struct GenerateEntry: Equatable, Identifiable {
   /// The full, self-describing text of the entry, from `shownTake`, never from `take` (plan clarification 9): the
   /// pattern's title ("Arpeggio, down"); ticked "Stepwise · take 3 of 16" (just the title for a one-take pattern);
   /// "again" "Write Stepwise take 3 again" ("Write Stepwise again" for a one-take pattern; a lead arpeggio's title
-  /// closed by a comma, `againName`: "Write Arpeggio, down, take 3 again", "Write Arpeggio, down, again").
+  /// closed by a comma, `againName`: "Write Arpeggio, down, take 3 again", "Write Arpeggio, down, again"); "Back to"
+  /// "Back to Riff take 11" (generate takes design K14; "Back to Arpeggio, down, take 3"; only offered for a pattern
+  /// with more than one take); a Recent takes item "Riff · take 12" (K15: no "of", the submenu lists several
+  /// patterns), just the title for a one-take pattern ("Stepwise"), a lead arpeggio by its full title.
   var title: String {
     switch kind {
     case .pattern:
@@ -337,18 +367,26 @@ struct GenerateEntry: Equatable, Identifiable {
     case .again:
       guard let shownTake, takeCount > 1 else { return "Write \(againName) again" }
       return "Write \(againName) take \(shownTake + 1) again"
+    case .previous:
+      return "Back to \(againName) take \((shownTake ?? take) + 1)"
+    case .recent:
+      guard takeCount > 1 else { return pattern.title }
+      return "\(pattern.title) · take \((shownTake ?? take) + 1)"
     }
   }
 
   /// What the menu item shows: inside the Arpeggio submenu (whose title names the pattern) the direction, with the
-  /// shown take when ticked ("Down · take 3 of 8"); everywhere else `title`.
+  /// shown take when ticked ("Down · take 3 of 8"); everywhere else, "again", "Back to" and Recent takes included,
+  /// `title`.
   var menuTitle: String { kind == .pattern ? itemName + takeSuffix : title }
 
   /// What VoiceOver reads for the item (generate takes design K2): for the ticked entry "Stepwise, take 3 of 16,
   /// wrote the current notes" ("Stepwise, wrote the current notes" for a one-take pattern; inside the Arpeggio
-  /// submenu the direction names it); otherwise `menuTitle`.
+  /// submenu the direction names it); for the ticked Recent takes item its title, then ", wrote the current notes"
+  /// ("Riff · take 12, wrote the current notes", K15); otherwise `menuTitle`.
   var accessibilityLabel: String {
     guard isTicked else { return menuTitle }
+    if kind == .recent { return "\(title), wrote the current notes" }
     guard let shownTake, takeCount > 1 else { return "\(itemName), wrote the current notes" }
     return "\(itemName), take \(shownTake + 1) of \(takeCount), wrote the current notes"
   }
@@ -367,8 +405,9 @@ struct GenerateEntry: Equatable, Identifiable {
 
 /// What the roll toolbar's Generate menu shows for one track (`GenerateOptions.menu`), so the view decides nothing:
 /// the Add sevenths switch, whether it is enabled, the families it offers and whether it nests them, its groups (a
-/// header, then a section per family, each a list of entries and submenus, then "again" for the ticked pattern), the
-/// tick (generate takes design K2), the Walking note, its accessibility value and its tooltip. `Equatable` over plain
+/// header, then a section per family, each a list of entries and submenus, then "again" and "Back to" for the ticked
+/// pattern, then the recent takes), the tick (generate takes design K2), the Walking note, its accessibility value
+/// and its tooltip. `Equatable` over plain
 /// values: the toolbar compares it to decide whether to re-render, so everything the tick needs lives in it.
 struct GenerateMenu: Equatable {
   /// One item of a section (generators design G10, generate takes design K1): an entry, which the roll draws as a
@@ -418,7 +457,8 @@ struct GenerateMenu: Equatable {
     var isTicked: Bool { entries.contains(where: \.isTicked) }
   }
 
-  /// One scope's part of the menu (generate takes design K4): a header, a section per family, then "again".
+  /// One scope's part of the menu (generate takes design K4): a header, a section per family, then "again", "Back to"
+  /// and the recent takes (K5, K14, K15).
   struct Group: Equatable, Identifiable {
     /// The group's header: what its entries replace ("Replace notes in the 2 selected chords", "Replace notes in all
     /// 4 chords").
@@ -429,9 +469,21 @@ struct GenerateMenu: Equatable {
     /// after its sections (outside any family submenu); present when the track has a current record whose family the
     /// track's role offers, nil otherwise.
     let again: GenerateEntry?
+    /// "Back to Riff take 11" over the group's own chords (generate takes design K14): the take before the record's,
+    /// drawn after `again`, outside any family submenu; present when `again` is and the record's pattern has more
+    /// than one take, nil otherwise (`GenerateOptions.previous`).
+    let previous: GenerateEntry?
+    /// The track's recent takes over the group's own chords (generate takes design K15), newest first, those of a
+    /// family the track's role does not offer left out: the items of the "Recent takes" submenu after `previous`,
+    /// outside any family submenu; empty when none is left (the submenu is then not drawn;
+    /// `GenerateOptions.recent`).
+    let recent: [GenerateEntry]
     var id: String { title }
-    /// Every entry of the group, family by family, then `again` (what the click-time check searches).
-    var entries: [GenerateEntry] { sections.flatMap(\.entries) + (again.map { [$0] } ?? []) }
+    /// Every entry of the group, family by family, then `again`, `previous` and `recent` (what the click-time check
+    /// searches).
+    var entries: [GenerateEntry] {
+      sections.flatMap(\.entries) + (again.map { [$0] } ?? []) + (previous.map { [$0] } ?? []) + recent
+    }
   }
 
   /// What the Add sevenths item on top shows (generators design G10, G11): the editor-wide switch the entries were
@@ -469,14 +521,18 @@ struct GenerateMenu: Equatable {
 /// `generated` (the pattern, take and take count of the last Generate, only while its notes are still there) and
 /// `takes` (the last take written per pattern), read through `GenerateTrackTakes`. The recorded pattern's entry is
 /// ticked and titled with the record's take ("Stepwise · take 3 of 16"; no number for a one-take pattern) and sends
-/// the pattern's last take + 1; every other entry sends its pattern's last take (0 the first time); each group ends
-/// with "Write Stepwise take 3 again", which sends the record's take. The editor never wraps or counts a take: the
-/// engine reduces `variation` modulo the pattern's take count. The one thing the editor remembers is a take the
-/// engine refused, per track and pattern (`RollViewState.refusedTakes`, UI-only, plan clarification 4): the next
-/// click on that pattern, ticked or not, sends the refused take + 1, so a take over a track limit is never re-sent
-/// forever. A refused "again" is not remembered (`GenerateOutcome.refusedTake(for:)`). An applied generate of the
-/// pattern, "again" included, forgets it (`ChordLabState.generate`; one the engine accepted without changing the
-/// notes does not, `GenerateOutcome.unchanged`), and so does a loaded document (`RollViewStates.resetRefusedTakes`).
+/// the pattern's last take + 1; every other entry sends its pattern's last take (0 the first time); after the
+/// sections each group has "Write Stepwise take 3 again", which sends the record's take, then "Back to Stepwise take
+/// 2" (K14, for a pattern with more than one take), which sends the take before it, then the track's recent takes
+/// (`recent`, K15: "Riff · take 12", the one the record names ticked), each sending its own take. The editor never
+/// wraps or counts a take, but for "Back to" (the record's take - 1, before take 0 its last): the engine reduces
+/// `variation` modulo the pattern's take count. The one thing the editor remembers is a take the engine refused, per
+/// track and pattern (`RollViewState.refusedTakes`, UI-only, plan clarification 4): the next click on that pattern's
+/// entry, ticked or not, sends the refused take + 1, so a take over a track limit is never re-sent forever. "Again",
+/// "Back to" and a recent take send their own take whatever was refused, and their refusal is not remembered
+/// (`GenerateOutcome.refusedTake(for:)`). An applied generate of the pattern, "again", "Back to" and a recent take
+/// included, forgets it (`ChordLabState.generate`; one the engine accepted without changing the notes does not,
+/// `GenerateOutcome.unchanged`), and so does a loaded document (`RollViewStates.resetRefusedTakes`).
 ///
 /// **Add sevenths:** one editor-wide switch (`GenerateSevenths`), drawn on top of the menu; every entry carries it,
 /// and its command carries `"sevenths": true` when it is on (no key when off, so a command is then today's).
@@ -638,12 +694,40 @@ enum GenerateOptions {
                          sevenths: sevenths, lineage: lineage)
   }
 
+  /// "Back to" for `scope` (writing the chords `chordIds`, `GenerateEntry.chordIds`; generate takes design K14): the
+  /// recorded pattern's take before the recorded one, `(take + takeCount - 1) % takeCount` (before take 0 the last),
+  /// titled "Back to Riff take 11"; nil when "again" is (no current record, or its family is not among `families`) or
+  /// the record's pattern has one take. Sends its take whatever was refused (going-back plan Made exact 10).
+  static func previous(scope: GenerateScope, chordIds: [Int], trackId: Int, takes: GenerateTrackTakes,
+                       families: [GenerateFamily], sevenths: Bool, lineage: String) -> GenerateEntry? {
+    guard let ticked = takes.ticked, families.contains(ticked.pattern.family), ticked.takeCount > 1 else { return nil }
+    let take = (ticked.take + ticked.takeCount - 1) % ticked.takeCount
+    return GenerateEntry(pattern: ticked.pattern, scope: scope, chordIds: chordIds, trackId: trackId, take: take,
+                         shownTake: take, kind: .previous, isTicked: false, takeCount: ticked.takeCount,
+                         sevenths: sevenths, lineage: lineage)
+  }
+
+  /// The Recent takes items for `scope` (writing the chords `chordIds`; generate takes design K15): one per entry of
+  /// the track's recent takes whose family is among `families`, in the list's order (newest first), each sending its
+  /// own take whatever was refused (going-back plan Made exact 10), titled "Riff · take 12", ticked when the track's
+  /// current record names its pattern and take; empty when none is left.
+  static func recent(scope: GenerateScope, chordIds: [Int], trackId: Int, takes: GenerateTrackTakes,
+                     families: [GenerateFamily], sevenths: Bool, lineage: String) -> [GenerateEntry] {
+    takes.recent.filter { families.contains($0.pattern.family) }.map { written in
+      let isTicked = takes.ticked.map { $0.pattern == written.pattern && $0.take == written.take } ?? false
+      return GenerateEntry(pattern: written.pattern, scope: scope, chordIds: chordIds, trackId: trackId,
+                           take: written.take, shownTake: written.take, kind: .recent, isTicked: isTicked,
+                           takeCount: written.takeCount, sevenths: sevenths, lineage: lineage)
+    }
+  }
+
   /// The menu of track `trackId`, whose role is `role`, for `snapshot`, with the Add sevenths switch `sevenths` on
   /// top: disabled with `unavailableReason` on an empty progression; otherwise the scope's group, plus every chord's
   /// when the scope is a selection (a click on the strip usually leaves a chord selected, so the whole progression
   /// stays one choice away without deselecting first), each with a section per family the role offers (`items`) and
-  /// then `again` over its own chords; the tick and the takes from the track's `generated` and `takes` in `snapshot`
-  /// (`GenerateTrackTakes`; the tick in both groups, generate takes design K4), `refused` the editor's refused takes
+  /// then `again`, `previous` and `recent` over its own chords; the tick, the takes and the recent takes from the
+  /// track's `generated`, `takes` and `recent` in `snapshot` (`GenerateTrackTakes`; the tick in both groups, generate
+  /// takes design K4), `refused` the editor's refused takes
   /// of the track (`RollViewState.refusedTakes`); the Walking note when bass patterns are offered (at the end of a
   /// flat menu, as the last item of each Bass line submenu of a nested one); the tooltip naming the kind of line.
   /// Every entry carries the track, the switch and `lineage`, the document it is offered for
@@ -659,8 +743,8 @@ enum GenerateOptions {
     let scope = scope(snapshot)
     let note = walkingNote(loop: snapshot.progressionLoop)
     let nests = families.count > 1
-    /// The group for `scope`: its header, a section per family, then "again"; every entry carries the chords it
-    /// writes, the selection's or every chord id now (`GenerateEntry.chordIds`).
+    /// The group for `scope`: its header, a section per family, then "again", "Back to" and the recent takes; every
+    /// entry carries the chords it writes, the selection's or every chord id now (`GenerateEntry.chordIds`).
     func group(_ scope: GenerateScope) -> GenerateMenu.Group {
       let chordIds: [Int]
       switch scope {
@@ -673,7 +757,11 @@ enum GenerateOptions {
                                                       lineage: lineage),
                              note: nests && $0 == .bass ? note : nil)
       }, again: again(scope: scope, chordIds: chordIds, trackId: trackId, takes: takes, families: families,
-                      sevenths: sevenths, lineage: lineage))
+                      sevenths: sevenths, lineage: lineage),
+         previous: previous(scope: scope, chordIds: chordIds, trackId: trackId, takes: takes, families: families,
+                            sevenths: sevenths, lineage: lineage),
+         recent: recent(scope: scope, chordIds: chordIds, trackId: trackId, takes: takes, families: families,
+                        sevenths: sevenths, lineage: lineage))
     }
     var groups = [group(scope)]
     if scope != .everyChord { groups.append(group(.everyChord)) }
@@ -688,7 +776,9 @@ enum GenerateOptions {
   /// document now), and searched for the whole entry. An open menu keeps the entries it was drawn with, so a click is
   /// dropped when meanwhile the track changed role so its family is no longer offered (a Lead track became Bass), the
   /// tick or the take of the entry's own pattern changed (the entry would no longer write, or show, what it said;
-  /// another pattern's take leaves it alone), the switch changed (generators design G11), the selection changed, a
+  /// another pattern's take leaves it alone; "Back to": the record's pattern, take or count; a recent take: it left
+  /// the list, its tick changed, or its family is no longer offered, while the same take on another row of the list
+  /// still sends), the switch changed (generators design G11), the selection changed, a
   /// chord was added or removed under an every-chord entry (it said "all 4 chords"; `GenerateEntry.chordIds`), a
   /// host state load replaced the document (another lineage: not even "every chord", which any progression offers,
   /// or chord ids the new document happens to reuse, is sent), or the track was removed. A dropped click does
@@ -751,15 +841,18 @@ enum GenerateOutcome: Equatable {
   var reveals: Bool { self == .applied }
 
   /// Whether the editor forgets the refused take of the entry's pattern on its track (plan clarification 4,
-  /// `RollViewState.refusedTakes`): only after an applied generate of the pattern, "again" included. A generate that
-  /// changed nothing (`unchanged`) keeps it, so the next click still sends the refused take + 1.
+  /// `RollViewState.refusedTakes`): only after an applied generate of the pattern, "again", "Back to" and a recent
+  /// take included (going-back plan Made exact 10). A generate that changed nothing (`unchanged`) keeps it, so the
+  /// next click still sends the refused take + 1.
   var forgetsRefusedTake: Bool { self == .applied }
 
   /// The take the editor remembers as refused for `entry`'s pattern on its track after this outcome (plan
   /// clarification 4, `RollViewState.refusedTakes`): for a pattern entry, the take it sent when the same document
   /// refused it, so the next click on the pattern sends the one after; nil for a refused "again" (it rewrote the
-  /// record's take, not a new one, so nothing is remembered and every entry sends what it sent before) and for every
-  /// other outcome (an applied generate, "again" included, forgets the pattern's refused take instead,
+  /// record's take, not a new one, so nothing is remembered and every entry sends what it sent before), a refused
+  /// "Back to" or recent take (they chose a take already heard, going-back plan Made exact 10: nothing is remembered,
+  /// as for "again") and for every other outcome (an applied generate, any kind, forgets the pattern's refused take
+  /// instead,
   /// `forgetsRefusedTake`; one that changed nothing neither remembers nor forgets).
   func refusedTake(for entry: GenerateEntry) -> Int? {
     self == .refused && entry.kind == .pattern ? entry.take : nil
