@@ -1345,6 +1345,147 @@ TEST_CASE("Roots and Root pulse: takes pairwise different over 4/4 C then G, rep
     }
 }
 
+TEST_CASE("Root-fifth takes over 4/4 C, G and E") {
+    const Document c = oneBarOfC({4, 4});
+    const Document g = docOf({ev(1, kG, 4.0)});
+    const Document e = docOf({ev(1, chordOf(4, "maj"), 4.0)});
+    // Take 1 (f1 r0 l0): pulses every 960, gated to 960 * 9 / 10 = 864; chord start 100, other pulses 90.
+    // The figure is [R, F, O, F]: R = 36, F = 36 + 7 = 43, O = 36 + 12 = 48.
+    CHECK(takeOf(c, BassPattern::RootFifth, 1) ==
+          Pins{{0, 864, 36, 100}, {960, 864, 43, 90}, {1920, 864, 48, 90}, {2880, 864, 43, 90}});
+    // Take 2 (f0 r1 l0): slots 0, 3, 4, 7 of eight 480-tick subdivisions give starts 0, 1440, 1920, 3360.
+    // Gaps 1440, 480, 1440, 480 gate to 1296, 432, 1296, 432; 1440 and 3360 are off-pulse (80).
+    CHECK(takeOf(c, BassPattern::RootFifth, 2) ==
+          Pins{{0, 1296, 36, 100}, {1440, 432, 43, 80}, {1920, 1296, 36, 90}, {3360, 432, 43, 80}});
+    // Take 4 (f0 r0 l1): C's upper 43 can move down to 43 - 12 = 31 >= 28 with R still 36.
+    CHECK(pitchesOf(takeOf(c, BassPattern::RootFifth, 4)) == Ints{36, 31, 36, 31});
+    // G's upper 31 + 7 = 38 cannot move down (38 - 12 = 26 < 28), so R goes up to 31 + 12 = 43.
+    CHECK(pitchesOf(takeOf(g, BassPattern::RootFifth, 4)) == Ints{43, 38, 43, 38});
+    // Take 5 (f1 r0 l1): G's R + 12 = 55 > 52, so O = 43 - 12 = 31.
+    CHECK(pitchesOf(takeOf(g, BassPattern::RootFifth, 5)) == Ints{43, 38, 31, 38});
+    // E: B = 28, upper = 28 + 7 = 35; 35 - 12 = 23 < 28, so R = 40. O = 40 + 12 = 52 fits exactly.
+    CHECK(pitchesOf(takeOf(e, BassPattern::RootFifth, 5)) == Ints{40, 35, 52, 35});
+    // F: B = 29, upper = 29 + 7 = 36; 36 - 12 = 24 < 28, so R = 41; 41 + 12 = 53 > 52, so O = 41 - 12 = 29.
+    const Document f = docOf({ev(1, chordOf(5, "maj"), 4.0)});
+    CHECK(pitchesOf(takeOf(f, BassPattern::RootFifth, 5)) == Ints{41, 36, 29, 36});
+}
+
+TEST_CASE("Root-fifth takes with absent, inverted, diminished and augmented fifths") {
+    const Document noFifth = docOf({ev(1, Chord{0, &kNoFifth}, 4.0)});
+    const Document fifthInBass = docOf({ev(1, kC, 4.0, 100, 2)});
+    for (int take = 0; take < 8; ++take) {
+        CAPTURE(take);
+        // Without a fifth (C, B = 36), or with the fifth already in the bass (C/G, B = 31; mod12(7 - 31) = 0),
+        // upper = B and R = F = B even with l1. Both rhythms give four hits. Only f1 uses O at index 2:
+        // C's O = 36 + 12 = 48 and C/G's O = 31 + 12 = 43, both <= 52.
+        CHECK(pitchesOf(takeOf(noFifth, BassPattern::RootFifth, take)) ==
+              Ints{36, 36, take % 2 == 1 ? 48 : 36, 36});
+        CHECK(pitchesOf(takeOf(fifthInBass, BassPattern::RootFifth, take)) ==
+              Ints{31, 31, take % 2 == 1 ? 43 : 31, 31});
+    }
+    // Adim: upper = 33 + 6 = 39; 39 - 12 = 27 < 28, so take 4 raises R to 33 + 12 = 45 and keeps F = 39.
+    const Document dim = docOf({ev(1, chordOf(9, "dim"), 4.0)});
+    CHECK(pitchesOf(takeOf(dim, BassPattern::RootFifth, 4)) == Ints{45, 39, 45, 39});
+    // G#aug: upper = 32 + 8 = 40; 40 - 12 = 28 fits exactly, so take 4 keeps R = 32 and lowers F to 28.
+    const Document aug = docOf({ev(1, chordOf(8, "aug"), 4.0)});
+    CHECK(pitchesOf(takeOf(aug, BassPattern::RootFifth, 4)) == Ints{32, 28, 32, 28});
+}
+
+TEST_CASE("Root-fifth takes the dotted slots in 3/4 and 7/8") {
+    // Take 2 alternates C's B = 36 and upper = 36 + 7 = 43. In 3/4, (slot * 6 / 8) * 480 gives starts
+    // 0, 960, 1440, 2400. Gaps 960, 480, 960, 480 gate to 864, 432, 864, 432; only 960 is another pulse (90).
+    CHECK(takeOf(oneBarOfC({3, 4}), BassPattern::RootFifth, 2) ==
+          Pins{{0, 864, 36, 100}, {960, 432, 43, 90}, {1440, 864, 36, 80}, {2400, 432, 43, 80}});
+    // In 7/8, (slot * 14 / 8) * 240 gives starts 0, 1200, 1680, 2880. Gaps 1200, 480, 1200, 480 gate to
+    // 1080, 432, 1080, 432; only 2880 is another pulse (2880 % 480 = 0, 90).
+    CHECK(takeOf(oneBarOfC({7, 8}), BassPattern::RootFifth, 2) ==
+          Pins{{0, 1080, 36, 100}, {1200, 432, 43, 80}, {1680, 1080, 36, 80}, {2880, 432, 43, 90}});
+}
+
+TEST_CASE("Root-fifth takes count kept hits across bar lines") {
+    // Take 3 (f1 r1 l0), C [1439, 6240) after G. Dotted candidates 1439, 1440, 1920, 3360, 3840, 5280, 5760.
+    // The first gap 1 gates to 0, so 1440 is pruned. Gaps 481, 1440, 480, 1440, 480, 480 gate to
+    // 432, 1296, 432, 1296, 432, 432. Starts 1439 and 3840 get 100; 1920 and 5760 get 90; the others get 80.
+    // The figure [36, 36 + 7, 36 + 12, 36 + 7] uses kept hits, so the bar start is index 3 and plays 43.
+    const Document doc = docOf({evTicks(1, kG, 1439), evTicks(2, kC, 6240 - 1439)});
+    CHECK(takeOf(doc, BassPattern::RootFifth, 3, {2}) ==
+          Pins{{1439, 432, 36, 100}, {1920, 1296, 43, 90}, {3360, 432, 48, 80}, {3840, 1296, 43, 100},
+               {5280, 432, 36, 80}, {5760, 432, 43, 90}});
+}
+
+TEST_CASE("Root-fifth-seventh takes reorder and lower the colour note over 4/4 C") {
+    const Document doc = oneBarOfC({4, 4});
+    // The entries are [36, 36 + 7, 36 + 11, 36 + 12] and the four hits are pulses.
+    // Take 1 (o1 l0) reads 0, 3, 2, 1.
+    CHECK(pitchesOf(takeOf(doc, BassPattern::RootFifthSeventh, 1)) == Ints{36, 48, 47, 43});
+    // Take 2 (o2 l0) reads 0, 1, 3, 2.
+    CHECK(pitchesOf(takeOf(doc, BassPattern::RootFifthSeventh, 2)) == Ints{36, 43, 48, 47});
+    // Take 3 (o3 l0) reads 0, 2, 1, 3.
+    CHECK(pitchesOf(takeOf(doc, BassPattern::RootFifthSeventh, 3)) == Ints{36, 47, 43, 48});
+    // Take 4 (o0 l1) reads 0, 1, 2, 3, with colour 47 - 12 = 35 >= 28.
+    CHECK(pitchesOf(takeOf(doc, BassPattern::RootFifthSeventh, 4)) == Ints{36, 43, 35, 48});
+}
+
+TEST_CASE("Root-fifth-seventh takes keep the colour note in range") {
+    // Take 4 keeps order 0, 1, 2, 3 on the four 4/4 pulses and tries to lower the colour by 12.
+    // G in C major: B = 31, fifth = 31 + 7 = 38, F = 31 + 10 = 41 lowers to 29, octave = 31 + 12 = 43.
+    const Document g = docOf({ev(1, kG, 4.0)});
+    CHECK(pitchesOf(takeOf(g, BassPattern::RootFifthSeventh, 4)) == Ints{31, 38, 29, 43});
+    // E7: B = 28, fifth = 28 + 7 = 35, D = 28 + 10 = 38 stays (38 - 12 = 26 < 28), octave = 40.
+    const Document e7 = docOf({ev(1, chordOf(4, "7"), 4.0)});
+    CHECK(pitchesOf(takeOf(e7, BassPattern::RootFifthSeventh, 4)) == Ints{28, 35, 38, 40});
+    // Fmaj7: B = 29, fifth = 29 + 7 = 36, E = 29 + 11 = 40 lowers exactly to 28, octave = 41.
+    const Document fMaj7 = docOf({ev(1, chordOf(5, "maj7"), 4.0)});
+    CHECK(pitchesOf(takeOf(fMaj7, BassPattern::RootFifthSeventh, 4)) == Ints{29, 36, 28, 41});
+    // Cmaj7/B: B = 35, fifth = 35 + mod12(7 - 35) = 43, colour is B and stays (35 - 12 = 23 < 28), octave = 47.
+    const Document cMaj7OverB = docOf({ev(1, chordOf(0, "maj7"), 4.0, 100, 3)});
+    CHECK(pitchesOf(takeOf(cMaj7OverB, BassPattern::RootFifthSeventh, 4)) == Ints{35, 43, 35, 47});
+    // F7: B = 29, fifth = 36, Eb = 29 + mod12(3 - 29) = 39 stays (39 - 12 = 27 < 28), octave = 41.
+    const Document f7 = docOf({ev(1, chordOf(5, "7"), 4.0)});
+    CHECK(pitchesOf(takeOf(f7, BassPattern::RootFifthSeventh, 4)) == Ints{29, 36, 39, 41});
+}
+
+TEST_CASE("Root-fifth-seventh takes restart at every bar in 6/8 and 7/8") {
+    // Two bars of C in 6/8, pulse 1440, bar 2880. Gated lengths 1440 * 9 / 10 = 1296; bar starts 100, pulses 90.
+    // Take 5 (o1 l1) plays the first two entries, B = 36 and B + 12 = 48, in both bars. Without the restart the
+    // hit at 2880 would get the colour 36 + 11 - 12 = 35.
+    const Document sixEight = docOf({ev(1, kC, 6.0)}, {6, 8});
+    CHECK(takeOf(sixEight, BassPattern::RootFifthSeventh, 5) ==
+          Pins{{0, 1296, 36, 100}, {1440, 1296, 48, 90}, {2880, 1296, 36, 100}, {4320, 1296, 48, 90}});
+    // Two bars of C in 7/8, seven 480-tick pulses per bar, bar 3360, lengths 480 * 9 / 10 = 432.
+    // Take 7 (o3 l1) cycles [36, 36 + 11 - 12, 36 + 7, 36 + 12] by the kept index in each bar. The hit at 3360
+    // starts again on 36; a chord-counted index would be 7 % 4 = 3 and play 48.
+    const Document sevenEight = docOf({ev(1, kC, 7.0)}, {7, 8});
+    const Pins pins = takeOf(sevenEight, BassPattern::RootFifthSeventh, 7);
+    CHECK(startsOf(pins) == Ints{0, 480, 960, 1440, 1920, 2400, 2880, 3360, 3840, 4320, 4800, 5280, 5760, 6240});
+    CHECK(lengthsOf(pins) == repeated(14, 432));
+    CHECK(velocitiesOf(pins) == Ints{100, 90, 90, 90, 90, 90, 90, 100, 90, 90, 90, 90, 90, 90});
+    CHECK(pitchesOf(pins) == Ints{36, 35, 43, 48, 36, 35, 43, 36, 35, 43, 48, 36, 35, 43});
+}
+
+TEST_CASE("Root-fifth and Root-fifth-seventh takes are distinct and repeatable over 4/4 C then G") {
+    const Document doc = docOf({ev(1, kC, 4.0), ev(2, kG, 4.0)});
+    for (BassPattern pattern : {BassPattern::RootFifth, BassPattern::RootFifthSeventh}) {
+        CAPTURE(bassPatternName(pattern));
+        std::vector<Pins> takes;
+        for (int take = 0; take < 8; ++take) {
+            CAPTURE(take);
+            const Pins pins = takeOf(doc, pattern, take);
+            CHECK(takeOf(doc, pattern, take) == pins);
+            // Both patterns keep their pitches and rhythm with Add sevenths on, for all 8 takes.
+            CHECK(generated(doc, pattern, {}, GenerateOptions{take, true}) == pins);
+            takes.push_back(pins);
+        }
+        for (std::size_t i = 0; i < takes.size(); ++i) {
+            for (std::size_t j = i + 1; j < takes.size(); ++j) {
+                CAPTURE(i);
+                CAPTURE(j);
+                CHECK_FALSE(takes[i] == takes[j]);
+            }
+        }
+    }
+}
+
 TEST_CASE("every bass pattern and take keeps the track domain") {
     // Every bass pattern and every take (Riff's 0, 9 and 63; bass takes plan, Task 1): whatever the meter, progression,
     // first chord length, sevenths and take, every note lies inside its chord, lasts at least kMinBassHitTicks and
@@ -1563,7 +1704,7 @@ TEST_CASE("takeCount: each bass pattern's count of the table, 64 for the lead ri
     CHECK(takeCount(LeadPattern::PentatonicRiff) == kMotifVariationCount);
     // The bass takes plan's counts (generate takes design K11, K13), in enum order: Roots, RootPulse, RootFifth,
     // Octaves, FollowFeel, Walking, Arpeggio, RootFifthSeventh, Riff. Each task of the plan sets its patterns here.
-    constexpr std::array<int, kBassPatternCount> kExpectedBassTakes{8, 8, 1, 1, 1, 1, 1, 1, 64};
+    constexpr std::array<int, kBassPatternCount> kExpectedBassTakes{8, 8, 8, 1, 1, 1, 1, 8, 64};
     for (int i = 0; i < kBassPatternCount; ++i) {
         const auto p = static_cast<BassPattern>(i);
         CAPTURE(bassPatternName(p));

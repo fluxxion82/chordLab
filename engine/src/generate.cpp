@@ -67,6 +67,15 @@ constexpr std::array<std::array<int, 4>, 8> kRiffShapes{{
     {{0, 2, 2, 3}},
 }};
 
+/// Root-fifth-seventh's orders (generate takes design K11), indexed by `take % 4`. Each order indexes the entries
+/// bass, structural fifth, colour note, octave in that order.
+constexpr std::array<std::array<std::size_t, 4>, 4> kRootFifthSeventhOrders{{
+    {{0, 1, 2, 3}},
+    {{0, 3, 2, 1}},
+    {{0, 1, 3, 2}},
+    {{0, 2, 1, 3}},
+}};
+
 /// The longest gated length an Avoid passing note of Stepwise may have (D22).
 constexpr int kLongestPassingNote = 480;
 
@@ -548,12 +557,27 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
                 break;
             }
             case BassPattern::RootFifth: {
+                // Figure f = take % 2, rhythm r = (take / 2) % 2, fifth below l = take / 4 (K11).
                 const std::optional<int> fifth = structuralFifth(*event.chord.type);
-                // The fifth above the sounding bass; 0 (the fifth is the bass) and no fifth repeat it.
-                const int upper = fifth ? bass + mod12(event.chord.root + *fifth - bass) : bass;
-                const std::vector<BassHit> hits = bassGridHits(doc.meter, s, e, pulse, false);
+                const int upper = fifth ? above(bass, event.chord.root + *fifth) : bass;
+                int root = bass;
+                int fifthPitch = upper;
+                if (take / 4 == 1 && upper != bass) {
+                    if (upper - 12 >= kBassLowest) {
+                        fifthPitch = upper - 12;
+                    } else {
+                        root = bass + 12;
+                    }
+                }
+                const int octave = root + 12 <= kWalkingHighest ? root + 12 : root - 12;
+                const std::array<int, 4> figure{root, fifthPitch, octave, fifthPitch};
+                const std::size_t figureSize = take % 2 == 0 ? 2 : figure.size();
+                const bool dotted = (take / 2) % 2 == 1;
+                const std::vector<BassHit> hits =
+                    dotted ? finalizeHits(doc.meter, slotStarts(doc.meter, s, e, {0, 3, 4, 7}), e, HitGate::Gated)
+                           : bassGridHits(doc.meter, s, e, pulse, false);
                 for (std::size_t k = 0; k < hits.size(); ++k) {
-                    notes.add(hits[k].start, hits[k].length, k % 2 == 0 ? bass : upper, hits[k].velocity);
+                    notes.add(hits[k].start, hits[k].length, figure[k % figureSize], hits[k].velocity);
                 }
                 break;
             }
@@ -632,16 +656,20 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
                 break;
             }
             case BassPattern::RootFifthSeventh: {
-                // Four fixed entries, never deduplicated: no fifth, or the fifth in the bass, repeats B; the colour
-                // note always plays, whatever `sevenths` says (G4).
+                // Order o = take % 4, seventh below l = take / 4 (K11). The entries keep duplicates and include the
+                // colour note with either setting of `sevenths` (G4).
                 const std::optional<int> fifth = structuralFifth(*event.chord.type);
-                const std::array<int, 4> cycle{bass, fifth ? above(bass, event.chord.root + *fifth) : bass,
-                                               above(bass, colourTone(event.chord, doc.projectKey).pitchClass),
-                                               bass + 12};
+                int colour = above(bass, colourTone(event.chord, doc.projectKey).pitchClass);
+                if (take / 4 == 1 && colour - 12 >= kBassLowest) {
+                    colour -= 12;
+                }
+                const std::array<int, 4> entries{bass, fifth ? above(bass, event.chord.root + *fifth) : bass,
+                                                 colour, bass + 12};
+                const auto& order = kRootFifthSeventhOrders[static_cast<std::size_t>(take % 4)];
                 const std::vector<BassHit> hits = bassGridHits(doc.meter, s, e, pulse, false);
                 const std::vector<std::size_t> index = barRestartIndices(hits, bar);
                 for (std::size_t k = 0; k < hits.size(); ++k) {
-                    notes.add(hits[k].start, hits[k].length, cycle[index[k] % cycle.size()], hits[k].velocity);
+                    notes.add(hits[k].start, hits[k].length, entries[order[index[k] % order.size()]], hits[k].velocity);
                 }
                 break;
             }
