@@ -4,6 +4,7 @@
 #include "chordlab/limits.h"
 #include "chordlab/meter.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -90,13 +91,64 @@ inline bool operator!=(const TrackTakes& a, const TrackTakes& b) noexcept {
     return !(a == b);
 }
 
+/// How many takes a track remembers (generate takes design K15).
+constexpr int kMaxRecentTakes = 8;
+
+/// One take written by Generate (generate takes design K15). `pattern` is a BassPattern or LeadPattern value of
+/// `family`, and `take` is reduced to 0 .. takeCount(pattern) - 1.
+struct RecentTake {
+    GenerateFamily family = GenerateFamily::Bass;
+    int pattern = 0;
+    int take = 0;
+};
+
+constexpr bool operator==(const RecentTake& a, const RecentTake& b) noexcept {
+    return a.family == b.family && a.pattern == b.pattern && a.take == b.take;
+}
+
+constexpr bool operator!=(const RecentTake& a, const RecentTake& b) noexcept {
+    return !(a == b);
+}
+
+/// The last takes written on a track, newest first (generate takes design K15), live state by track id like
+/// `takes`. `entries[0 .. count)` are distinct. The remaining slots are default and ignored by `operator==`.
+struct TrackRecent {
+    std::array<RecentTake, kMaxRecentTakes> entries{};
+    int count = 0;  // 0 .. kMaxRecentTakes
+
+    /// Moves an equal entry to the front, or inserts a new one there. The others keep their order, and a new
+    /// entry evicts the oldest when the list is full.
+    void push(const RecentTake& take) noexcept {
+        const RecentTake newest = take;
+        const auto end = entries.begin() + count;
+        auto slot = std::find(entries.begin(), end, newest);
+        if (slot == end) {
+            if (count < kMaxRecentTakes) {
+                ++count;
+            } else {
+                --slot;
+            }
+        }
+        std::move_backward(entries.begin(), slot, slot + 1);
+        entries.front() = newest;
+    }
+};
+
+static_assert(std::is_nothrow_copy_assignable_v<TrackRecent>, "keepLiveState copies the recent list noexcept");
+
+inline bool operator==(const TrackRecent& a, const TrackRecent& b) noexcept {
+    return a.count == b.count && std::equal(a.entries.begin(), a.entries.begin() + a.count, b.entries.begin());
+}
+
+inline bool operator!=(const TrackRecent& a, const TrackRecent& b) noexcept {
+    return !(a == b);
+}
+
 /// A lane of notes over the progression (D1). `id` is in 1..INT_MAX-1, unique within a `DocumentStore` and
 /// never reused. `name` is any UTF-8 string of at most `kMaxTrackNameBytes` bytes (it may be empty, see
 /// `DocumentStore::patchTrack`). `notes` are sorted by (derived start, pitch, id) after every store edit.
-/// `mute`, `solo` and `takes` are live state (`mute` and `solo` via `setTrackMute` / `setTrackSolo`, `takes` by an
-/// applied Generate: no history, kept by undo and redo by track id), the rest, `generated` included, is undoable
-/// content. `operator==` compares every
-/// field, `takes` too.
+/// `mute`, `solo`, `takes` and `recent` are live state by track id (generate takes design K15 for `recent`).
+/// The other fields, including `generated`, are undoable content. `operator==` compares every field.
 struct Track {
     int id;
     std::string name;
@@ -106,11 +158,12 @@ struct Track {
     std::vector<TrackNote> notes;
     std::optional<GeneratedRecord> generated{};
     TrackTakes takes{};
+    TrackRecent recent{};
 };
 
 inline bool operator==(const Track& a, const Track& b) noexcept {
     return a.id == b.id && a.name == b.name && a.role == b.role && a.mute == b.mute && a.solo == b.solo &&
-           a.notes == b.notes && a.generated == b.generated && a.takes == b.takes;
+           a.notes == b.notes && a.generated == b.generated && a.takes == b.takes && a.recent == b.recent;
 }
 
 inline bool operator!=(const Track& a, const Track& b) noexcept {

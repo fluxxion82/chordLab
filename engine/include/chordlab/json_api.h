@@ -121,7 +121,8 @@ struct SnapshotExtras {
 ///             "notes":{"id":[1,...],"pitch":[36,...],"start":[0,...],"length":[960,...],"velocity":[100,...],
 ///                      "anchor":[1,...],"offset":[0,...],"active":[true,...]},
 ///             "generated":{"family":"bass","pattern":"riff","take":5,"takeCount":64},
-///             "takes":{"bass":{"riff":5},"lead":{"motif":3}}}, ...],
+///             "takes":{"bass":{"riff":5},"lead":{"motif":3}},
+///             "recent":[{"family":"bass","pattern":"riff","take":5,"takeCount":64}, ...]}, ...],
 ///  "chordsMuted":false, "chordsSolo":false, "chordsAudible":true,
 ///  "noteSelection":{"trackId":1,"ids":[1]}|null,
 ///  "trackLimits":{"maxTracks":4,"maxNotesPerTrack":1024,"minNoteTicks":30,"maxPolyphony":8,"maxOnsetsPerBeat":15},
@@ -322,14 +323,16 @@ struct SnapshotExtras {
 ///   empty array. `start` is the derived absolute tick, `noteStart` (the anchor's boundary plus the offset, so the UI
 ///   never resolves anchors), `anchor` the id of the chord it belongs to, `offset` the ticks into it, `active`
 ///   `noteActive` (false once its chord is shorter than its offset: kept and drawn, not played). `tracks` is empty
-///   without tracks. (The state JSON keeps one object per note.) Two optional members per track (generate takes
-///   design K6, K7): `generated` `{family, pattern, take, takeCount}` only while the track's record is current
+///   without tracks. (The state JSON keeps one object per note.) Optional track members include `generated`
+///   `{family, pattern, take, takeCount}` (generate takes design K6, K7) only while the track's record is current
 ///   (`generatedIsCurrent`, tracks.h: every recorded chord still exists and the notes anchored to them match the
 ///   record's fingerprint), absent otherwise and on a track that never generated: `family` "bass" or "lead"
 ///   (`generateFamilyName`), `pattern` that family's wire name (`bassPatternName` / `leadPatternName`), `take` the
 ///   reduced take that wrote the notes (0..takeCount - 1, wire takes count from 0), `takeCount` the pattern's
 ///   `takeCount` (generate.h); no fingerprint and no chord list. `takes` the last take written per pattern, in the
 ///   state's shape (below), present only when one is non-zero.
+///   `recent` (generate takes design K16) is present only when non-empty. It lists the track's recent takes newest
+///   first with `{family, pattern, take, takeCount}` for each entry, using the engine's current count for its pattern.
 /// - `chordsMuted`, `chordsSolo`: `Document::chordsMuted` / `chordsSolo`; `chordsAudible`: `chordsAudible(doc)`.
 /// - `noteSelection`: `extras.noteSelection` as `{"trackId":n,"ids":[...]}`, normalised against `doc` as
 ///   `selectedEventIds` is: the ids the track holds, in its note order, once each; null when the selection is empty,
@@ -615,7 +618,8 @@ bool applyCommandJson(DocumentStore& store, std::string_view json, std::string& 
 ///  "tracks":[{"id":1,"name":"Bass","role":"bass","mute":false,"solo":false,
 ///             "notes":[{"id":1,"pitch":36,"anchor":1,"offset":0,"length":960,"velocity":100}, ...],
 ///             "generated":{"family":"bass","pattern":"riff","take":5,"chords":[1,2,3,4],"notes":"24772a61b67050b3"},
-///             "takes":{"bass":{"riff":5},"lead":{"motif":3}}}, ...],
+///             "takes":{"bass":{"riff":5},"lead":{"motif":3}},
+///             "recent":[{"family":"bass","pattern":"riff","take":5}, ...]}, ...],
 ///  "chordsMuted":false, "chordsSolo":false,
 ///  "nextId":5, "nextSectionId":2, "nextTrackId":2, "nextNoteId":2, "editor":{"width":900,"height":620}}
 /// ```
@@ -639,14 +643,17 @@ bool applyCommandJson(DocumentStore& store, std::string_view json, std::string& 
 /// family's wire name, `take` the reduced take, `chords` the recorded chord ids ascending, `notes` the record's
 /// `noteFingerprint` as exactly 16 lowercase hex digits (a string: a JSON number would lose bits in Swift); and
 /// `takes` (`Track::takes`, live state saved with the set) as `{"bass": {"<wire name>": take, ...}, "lead": {...}}`
-/// holding only the non-zero entries, a family left out when it has none and the member left out when both are. A
-/// track without a record and with every take zero writes neither, so its text is what it was before them. A build
-/// from before them ignores both and drops them on its next save.
+/// holding only the non-zero entries. Families with no non-zero entries are omitted, as is an empty `takes`.
+/// `recent` (generate takes design K16) is another optional schema 1 member. It stores `Track::recent` as an array
+/// of `{family, pattern, take}` objects, newest first, and is omitted when empty. A track without a record, with
+/// every take zero and with an empty recent list writes none of the three, so its text is what it was before them.
+/// Older builds ignore and drop any of these optional members that they do not recognize.
 /// Size: the largest state the store can hold (`kMaxChords` chords, a section on each, every section and track name at
 /// its byte bound of control characters, which escape to six bytes each, `kMaxTracks` tracks of `kMaxNotesPerTrack`
 /// inactive notes with eight-digit offsets and seven-digit lengths, every id ten digits, and on every track the
-/// largest valid record, the longest pattern name over all `kMaxChords` chord ids, and take 63 for each of the three
-/// patterns with takes) is pinned by test_json_api.cpp under `kMaxJsonBytes`, so a saved state always loads.
+/// largest valid record over all `kMaxChords` chord ids, the highest take of each multi-take pattern, and the
+/// `kMaxRecentTakes` longest distinct recent entries) is pinned by test_json_api.cpp under `kMaxJsonBytes`, so a
+/// saved state always loads.
 ///
 /// The instance block (per-track instruments plan I11). With `instance == nullptr` the text is exactly the above,
 /// byte for byte. With an instance it is that text with one more top-level member appended after everything else
@@ -715,6 +722,10 @@ std::string stateJson(const DocumentStore& store, int editorWidth = kDefaultEdit
 /// `takes` is read entry by entry: an entry is kept when its family and pattern are known and its take is an integer
 /// in 0..takeCount(pattern) - 1 (so a pattern with one take holds only 0); any other entry, a family member that is
 /// not an object or an unknown family is skipped and the rest kept; a `takes` that is not an object is ignored.
+/// `recent` (generate takes design K16) also never rejects a state or reaches `error`. An absent or non-array member
+/// gives an empty list, replacing any prior list for that track. Array entries are kept in file order when they are
+/// objects with a known family and a pattern of that family, have an integer take in 0..takeCount(pattern) - 1,
+/// and are distinct from all earlier kept entries. Reading stops after `kMaxRecentTakes` entries are kept.
 /// This tolerance is for members of a document that parses: text the JSON parser rejects as a whole (for example a
 /// number it cannot represent, such as 1e400, anywhere in the state) is malformed JSON and refused, as for every other
 /// member.

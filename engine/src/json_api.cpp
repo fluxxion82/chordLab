@@ -400,10 +400,28 @@ json takesJson(const TrackTakes& takes) {
     return out;
 }
 
+/// A track's non-empty `recent` list (generate takes design K16), newest first. Each entry has `family`, `pattern`
+/// and `take`. `withCount` adds the engine's `takeCount` for the snapshot.
+json recentJson(const TrackRecent& recent, bool withCount) {
+    json out = json::array();
+    for (int i = 0; i < recent.count; ++i) {
+        const RecentTake& take = recent.entries[static_cast<std::size_t>(i)];
+        json entry = {{"family", generateFamilyName(take.family)},
+                      {"pattern", generatedPatternName(take.family, take.pattern)},
+                      {"take", take.take}};
+        if (withCount) {
+            entry["takeCount"] = generatedTakeCount(take.family, take.pattern);
+        }
+        out.push_back(std::move(entry));
+    }
+    return out;
+}
+
 /// The snapshot's `tracks` (tracks design D6): each track with its audibility and its notes column-wise
 /// (`snapshotNoteColumnsJson`: derived start, anchor, offset, active), and (generate takes design K7) `generated`
 /// `{family, pattern, take, takeCount}` only while `generatedIsCurrent`, `takes` (`takesJson`) only when a take is
-/// non-zero. The chord timeline is built once for all notes.
+/// non-zero, and `recent` (`recentJson`, generate takes design K16) only when non-empty. The chord timeline is built
+/// once for all notes.
 json snapshotTracksJson(const Document& doc) {
     const ChordTimeline timeline = chordTimeline(doc);
     json tracks = json::array();
@@ -426,6 +444,9 @@ json snapshotTracksJson(const Document& doc) {
         json takes = takesJson(t.takes);
         if (!takes.empty()) {
             track["takes"] = std::move(takes);
+        }
+        if (t.recent.count != 0) {
+            track["recent"] = recentJson(t.recent, true);
         }
         tracks.push_back(std::move(track));
     }
@@ -2507,13 +2528,56 @@ void readTakes(const json& value, TrackTakes& out) {
     }
 }
 
+/// A state track's `recent` list (generate takes design K16). Keeps the first `kMaxRecentTakes` valid distinct
+/// entries in file order. A non-array yields an empty list. Entries need known family and pattern names and an
+/// integer take in 0..takeCount(pattern) - 1. Malformed entries are skipped without an error.
+TrackRecent readRecent(const json& value) {
+    TrackRecent out;
+    if (!value.is_array()) {
+        return out;
+    }
+    for (const json& entry : value) {
+        if (!entry.is_object()) {
+            continue;
+        }
+        const auto family = entry.find("family");
+        const auto pattern = entry.find("pattern");
+        const auto take = entry.find("take");
+        if (family == entry.end() || pattern == entry.end() || take == entry.end() || !family->is_string() ||
+            !pattern->is_string()) {
+            continue;
+        }
+        const std::optional<GenerateFamily> namedFamily = generateFamilyFromName(family->get_ref<const std::string&>());
+        if (!namedFamily) {
+            continue;
+        }
+        const auto namedPattern = generatedPatternFromName(*namedFamily, pattern->get_ref<const std::string&>());
+        int number = 0;
+        if (!namedPattern || !toInt(*take, number) || number < 0 ||
+            number >= generatedTakeCount(*namedFamily, *namedPattern)) {
+            continue;
+        }
+        const RecentTake recent{*namedFamily, *namedPattern, number};
+        const auto end = out.entries.begin() + out.count;
+        if (std::find(out.entries.begin(), end, recent) != end) {
+            continue;
+        }
+        *end = recent;
+        ++out.count;
+        if (out.count == kMaxRecentTakes) {
+            break;
+        }
+    }
+    return out;
+}
+
 /// Reads the optional `tracks` array of a state into `doc.tracks` (tracks design D7): each entry needs `id` (1..INT_MAX-1,
 /// so a derived counter cannot overflow), `name`, `role`, `mute`, `solo` and `notes`, each note `id` (1..INT_MAX-1),
 /// `pitch`, `anchor`, `offset`, `length` and `velocity`. Types only: nothing is clamped, and the invariant (anchors,
 /// domain, ids, order, names, counts, playback limits) is `validateTracks`', run by `parseState` on the whole.
-/// The optional `generated` and `takes` (generate takes design K9) are read by `readGeneratedRecord` and `readTakes`
-/// against `nextId`, the state's chord id counter (read before the tracks): a malformed one is ignored and never
-/// touches `error`. `maxTrackId` / `maxNoteId` are the largest ids read (0 without any).
+/// `readGeneratedRecord` checks the optional `generated` against the state's `nextId`, read before the tracks.
+/// `readTakes` and `readRecent` read the optional `takes` and `recent`. Malformed optional data for these three
+/// members is ignored without touching `error`. `maxTrackId` / `maxNoteId` are the largest ids read (0 without any).
 bool parseTracks(Fields& fields, Document& doc, int nextId, int& maxTrackId, int& maxNoteId, std::string& error) {
     maxTrackId = 0;
     maxNoteId = 0;
@@ -2565,6 +2629,9 @@ bool parseTracks(Fields& fields, Document& doc, int nextId, int& maxTrackId, int
         }
         if (const json* takes = trackFields.find("takes")) {
             readTakes(*takes, track.takes);
+        }
+        if (const json* recent = trackFields.find("recent")) {
+            track.recent = readRecent(*recent);
         }
         maxTrackId = std::max(maxTrackId, track.id);
         doc.tracks.push_back(std::move(track));
@@ -3218,7 +3285,8 @@ std::string fingerprintHex(std::uint64_t fingerprint) {
 /// The state's `tracks` (tracks design D7): every track with its live flags, each note as stored (anchor and offset,
 /// no derived start), in the track's note order; and (generate takes design K6, K9) `generated` `{family, pattern,
 /// take, chords, notes}` whenever the track has a record, current or not (`notes` the fingerprint as `fingerprintHex`),
-/// and `takes` (`takesJson`) only when a take is non-zero, so a track with neither writes the text it always did.
+/// `takes` (`takesJson`) only when a take is non-zero, and `recent` (`recentJson`, generate takes design K16) only
+/// when non-empty.
 json stateTracksJson(const Document& doc) {
     json tracks = json::array();
     for (const Track& t : doc.tracks) {
@@ -3250,6 +3318,9 @@ json stateTracksJson(const Document& doc) {
         json takes = takesJson(t.takes);
         if (!takes.empty()) {
             track["takes"] = std::move(takes);
+        }
+        if (t.recent.count != 0) {
+            track["recent"] = recentJson(t.recent, false);
         }
         tracks.push_back(std::move(track));
     }
