@@ -520,10 +520,10 @@ struct GenerateMenu: Equatable {
 /// **The tick and the takes come from the engine** (generate takes design K2-K8): the snapshot's track carries
 /// `generated` (the pattern, take and take count of the last Generate, only while its notes are still there) and
 /// `takes` (the last take written per pattern), read through `GenerateTrackTakes`. The recorded pattern's entry is
-/// ticked and titled with the record's take ("Stepwise · take 3 of 16"; no number for a one-take pattern) and sends
-/// the pattern's last take + 1; every other entry sends its pattern's last take (0 the first time); after the
-/// sections each group has "Write Stepwise take 3 again", which sends the record's take, then "Back to Stepwise take
-/// 2" (K14, for a pattern with more than one take), which sends the take before it, then the track's recent takes
+/// ticked and titled with the record's take ("Riff · take 3 of 64"; no number for a one-take pattern) and sends the
+/// pattern's last take + 1; every other entry sends its pattern's last take (0 the first time); after the sections
+/// each group has "Write Riff take 3 again", which sends the record's take, then "Back to Riff take 2" (K14, for a
+/// pattern with more than one take), which sends the take before it, then the track's recent takes
 /// (`recent`, K15: "Riff · take 12", the one the record names ticked), each sending its own take. The editor never
 /// wraps or counts a take, but for "Back to" (the record's take - 1, before take 0 its last): the engine reduces
 /// `variation` modulo the pattern's take count. The one thing the editor remembers is a take the engine refused, per

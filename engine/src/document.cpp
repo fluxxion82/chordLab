@@ -1529,8 +1529,9 @@ bool DocumentStore::generateIntoTrack(int trackId, const std::vector<int>& scope
     } else {
         written.takes.lead.at(slot) = mark.take;
     }
-    // Applied path only: refusals and no-ops returned above (generate takes design K15). Staged on the candidate like
-    // `takes`, so it is published only by a successful commit below; `recent` is live state too.
+    // Applied path only: the earlier refusals and the no-op returned above (generate takes design K15). Staged on the
+    // candidate like `takes`: a refusal by the commit below discards it with the candidate, so only a successful
+    // commit publishes it; `recent` is live state too.
     written.recent.push(RecentTake{mark.family, mark.pattern, mark.take});
     // Validated whole with the counter it will publish.
     const int published = static_cast<int>(publishedNoteId);
