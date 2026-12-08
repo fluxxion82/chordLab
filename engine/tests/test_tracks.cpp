@@ -4104,14 +4104,18 @@ TEST_CASE("recent: an applied generateBass and generateLead each add their famil
     REQUIRE(lead.generateLead(1, LeadPattern::Stepwise, {}, GenerateOptions{5}));
     CHECK(recentOf(lead) ==
           std::vector<RecentTake>{leadTake(LeadPattern::Stepwise, 0), leadTake(LeadPattern::Motif, 9)});
-    // The same enum value of the other family is another entry (Bass Roots 0 beside Lead Stepwise 0).
+    // The same enum value of the other family is another entry: Bass Roots and Lead Held tone are both pattern 0,
+    // take 0, and both stay; Roots written again moves to the front without touching Held tone.
+    static_assert(static_cast<int>(BassPattern::Roots) == static_cast<int>(LeadPattern::HeldTone));
     DocumentStore other = threeChords();
     REQUIRE(other.addTrack(TrackRole::Other) == 1);
     REQUIRE(other.generateBass(1, BassPattern::Roots, {}));
-    REQUIRE(other.generateLead(1, LeadPattern::Motif, {}, GenerateOptions{0}));
+    REQUIRE(other.generateLead(1, LeadPattern::HeldTone, {}, GenerateOptions{0}));
+    CHECK(recentOf(other) ==
+          std::vector<RecentTake>{leadTake(LeadPattern::HeldTone, 0), bassTake(BassPattern::Roots, 0)});
     REQUIRE(other.generateBass(1, BassPattern::Roots, {1}));
     CHECK(recentOf(other) ==
-          std::vector<RecentTake>{bassTake(BassPattern::Roots, 0), leadTake(LeadPattern::Motif, 0)});
+          std::vector<RecentTake>{bassTake(BassPattern::Roots, 0), leadTake(LeadPattern::HeldTone, 0)});
 }
 
 TEST_CASE("recent: a refusal or a no-op adds nothing") {
@@ -4150,6 +4154,19 @@ TEST_CASE("recent: a refusal or a no-op adds nothing") {
     CHECK(refusal.empty());
     CHECK(recentOf(quiet).empty());
     checkRefused(quiet, quietReference);
+
+    // An applied Generate that writes no note (Follow feel removing Roots' notes) adds its take; a no-op afterwards
+    // leaves a populated list exactly as it was.
+    REQUIRE(quiet.generateBass(1, BassPattern::Roots, {}));
+    REQUIRE_FALSE(quiet.doc().tracks.at(0).notes.empty());
+    REQUIRE(quiet.generateBass(1, BassPattern::FollowFeel, {}));
+    CHECK(quiet.doc().tracks.at(0).notes.empty());
+    CHECK(recentOf(quiet) ==
+          std::vector<RecentTake>{bassTake(BassPattern::FollowFeel, 0), bassTake(BassPattern::Roots, 0)});
+    const DocumentStore silentReference = quiet;
+    CHECK_FALSE(quiet.generateBass(1, BassPattern::FollowFeel, {}, {}, &refusal));
+    CHECK(refusal.empty());
+    checkRefused(quiet, silentReference);
 }
 
 TEST_CASE("recent: the same pattern and take again moves to the front, a new one evicts the oldest past eight") {

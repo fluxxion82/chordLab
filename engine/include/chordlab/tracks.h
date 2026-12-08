@@ -148,7 +148,8 @@ inline bool operator!=(const TrackRecent& a, const TrackRecent& b) noexcept {
 /// never reused. `name` is any UTF-8 string of at most `kMaxTrackNameBytes` bytes (it may be empty, see
 /// `DocumentStore::patchTrack`). `notes` are sorted by (derived start, pitch, id) after every store edit.
 /// `mute`, `solo` (via `setTrackMute` / `setTrackSolo`), `takes` and `recent` are live state by track id: no history,
-/// kept by undo and redo. `takes` and `recent` are set by an applied Generate only (generate takes design K6, K15).
+/// kept by undo and redo. `takes` and `recent` change only with an applied Generate (staged on its candidate document,
+/// published by its successful commit; generate takes design K6, K15) or a state load, which installs the saved ones.
 /// The other fields, including `generated`, are undoable content. `operator==` compares every field.
 struct Track {
     int id;
