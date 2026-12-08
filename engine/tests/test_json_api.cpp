@@ -36,6 +36,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -2987,7 +2988,46 @@ namespace {
 ///   (all nine bass patterns: take 7 for Roots, Root pulse, Root-fifth, Octaves, Arpeggio and Root-fifth-seventh, 3
 ///   for Follow feel, 11 for Walking, 63 for Riff; and lead Motif and Pentatonic riff at 63): a one-take pattern can
 ///   hold only 0, which is not written.
+/// - on every track the eight longest distinct `recent` entries (generate takes design K16), measured over every
+///   valid family, pattern and take combination by `widestRecentTakes`.
 constexpr double kWidestLengthBeats = 0.30000000000000004;
+
+/// The eight longest `recent` state entries, measured over every valid take of both families' patterns.
+TrackRecent widestRecentTakes() {
+    struct Candidate {
+        std::size_t bytes;
+        RecentTake take;
+    };
+    std::vector<Candidate> candidates;
+    const auto addPattern = [&](GenerateFamily family, int pattern, const char* name, int count) {
+        for (int take = 0; take < count; ++take) {
+            const json entry = {{"family", generateFamilyName(family)}, {"pattern", name}, {"take", take}};
+            candidates.push_back({entry.dump().size(), {family, pattern, take}});
+        }
+    };
+    for (int p = 0; p < kBassPatternCount; ++p) {
+        const auto pattern = static_cast<BassPattern>(p);
+        addPattern(GenerateFamily::Bass, p, bassPatternName(pattern), takeCount(pattern));
+    }
+    for (int p = 0; p < kLeadPatternCount; ++p) {
+        const auto pattern = static_cast<LeadPattern>(p);
+        addPattern(GenerateFamily::Lead, p, leadPatternName(pattern), takeCount(pattern));
+    }
+    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+        if (a.bytes != b.bytes) {
+            return a.bytes > b.bytes;
+        }
+        return std::tie(a.take.family, a.take.pattern, a.take.take) <
+               std::tie(b.take.family, b.take.pattern, b.take.take);
+    });
+    TrackRecent recent;
+    recent.count = kMaxRecentTakes;
+    REQUIRE(candidates.size() >= recent.entries.size());
+    for (std::size_t i = 0; i < recent.entries.size(); ++i) {
+        recent.entries[i] = candidates[i].take;
+    }
+    return recent;
+}
 
 DocumentStore worstCaseStore() {
     REQUIRE(json(kWidestLengthBeats).dump().size() == 19);
@@ -3039,6 +3079,7 @@ DocumentStore worstCaseStore() {
     for (const ChordEvent& e : doc.events) {
         allChords.push_back(e.id);
     }
+    const TrackRecent recent = widestRecentTakes();
     for (Track& track : doc.tracks) {
         track.generated = GeneratedRecord{GenerateFamily::Bass, static_cast<int>(BassPattern::RootFifthSeventh), 0,
                                           allChords, noteFingerprint(track.notes, allChords)};
@@ -3054,6 +3095,7 @@ DocumentStore worstCaseStore() {
                 track.takes.lead[static_cast<std::size_t>(p)] = takeCount(pattern) - 1;
             }
         }
+        track.recent = recent;
     }
     std::string error;
     REQUIRE_MESSAGE(validateTracks(doc, INT_MAX, INT_MAX, error), error);
@@ -3072,8 +3114,10 @@ DocumentStore worstCaseStore() {
 /// (448): `"<name>":<take>,` is the name, two quotes, a colon, the digits and a comma, for roots 5, rootPulse 9,
 /// rootFifth 9, octaves 7, followFeel 10, walking 7, arpeggio 8 and rootFifthSeventh 16 (71 characters of names), plus
 /// 8 x 4 for the quotes, the colon and one digit, one more digit for Walking's 11, and 8 commas: 71 + 32 + 1 + 8 = 112.
-/// 576036 in all.
-constexpr std::size_t kWorstCaseStateBytes = 576036;
+/// 576036 before `recent`. Its eight largest entries are Root-fifth-seventh takes 0 through 7, 55 bytes each.
+/// `,"recent":[` and `]` add 12 bytes, and the seven commas between entries add 7. That gives
+/// 8 x 55 + 12 + 7 = 459 bytes per track, or 1836 across four tracks: 577872 in all.
+constexpr std::size_t kWorstCaseStateBytes = 577872;
 
 }  // namespace
 
@@ -6971,9 +7015,9 @@ InstanceState worstCaseInstance() {
 
 /// `stateJson` of `worstCaseStore()` with `worstCaseInstance()` at the default editor size, measured; pinned beside
 /// `kWorstCaseStateBytes` so that a change to the block's shape shows up here against `kMaxJsonBytes`. 681219 before
-/// the generated record and takes, plus the same 12412 bytes as `kWorstCaseStateBytes` (the block is unchanged):
-/// 576036 - 563624 = 12412.
-constexpr std::size_t kWorstCaseStateWithInstanceBytes = 693631;
+/// the generated record, takes and recent list, plus the same 14248 bytes as `kWorstCaseStateBytes`
+/// (577872 - 563624), including 4 x 459 = 1836 for `recent`. This gives 695467 bytes in all.
+constexpr std::size_t kWorstCaseStateWithInstanceBytes = 695467;
 
 }  // namespace
 
@@ -7761,4 +7805,232 @@ TEST_CASE("generateBass: a variation that is a multiple of the take count applie
     CHECK(track.at("generated") == json({{"family", "bass"}, {"pattern", "roots"}, {"take", 0}, {"takeCount", 8}}));
     CHECK_FALSE(track.contains("takes"));  // take 0 is never written
     CHECK(track.at("notes").at("pitch") == json({36, 29, 31}));  // Roots as with no variation: C, F, G7 bass roots
+}
+
+namespace {
+
+constexpr RecentTake kRecentRiff{GenerateFamily::Bass, static_cast<int>(BassPattern::Riff), 11};
+constexpr RecentTake kRecentMotif{GenerateFamily::Lead, static_cast<int>(LeadPattern::Motif), 3};
+constexpr RecentTake kRecentRoots{GenerateFamily::Bass, static_cast<int>(BassPattern::Roots), 7};
+constexpr TrackRecent kRiffAndMotif{{kRecentRiff, kRecentMotif}, 2};
+
+/// `trackedStore` with the first track's recent list installed directly.
+DocumentStore storeWithRecent(const TrackRecent& recent) {
+    DocumentStore store = trackedStore();
+    Document doc = store.doc();
+    doc.tracks.at(0).recent = recent;
+    store.replace(std::move(doc), store.nextId(), store.nextSectionId(), store.nextTrackId(), store.nextNoteId());
+    return store;
+}
+
+}  // namespace
+
+TEST_CASE("recent takes: push puts the newest first and moves an existing entry to the front") {
+    TrackRecent recent;
+    recent.push(kRecentRoots);
+    recent.push(kRecentMotif);
+    recent.push(kRecentRiff);
+    REQUIRE(recent.count == 3);
+    CHECK(recent.entries[0] == kRecentRiff);
+    CHECK(recent.entries[1] == kRecentMotif);
+    CHECK(recent.entries[2] == kRecentRoots);
+    CHECK(recent.entries[3] == RecentTake{});
+
+    recent.push(recent.entries[2]);
+    REQUIRE(recent.count == 3);
+    CHECK(recent.entries[0] == kRecentRoots);
+    CHECK(recent.entries[1] == kRecentRiff);
+    CHECK(recent.entries[2] == kRecentMotif);
+
+    const TrackRecent before = recent;
+    recent.push(kRecentRoots);
+    CHECK(recent == before);
+}
+
+TEST_CASE("recent takes: a held entry pushed on a full list moves to the front and nothing is evicted") {
+    TrackRecent recent;
+    for (int take = 0; take < kMaxRecentTakes; ++take) {
+        recent.push({GenerateFamily::Bass, static_cast<int>(BassPattern::Riff), take});
+    }
+    const TrackRecent before = recent;
+    recent.push(before.entries[3]);
+    CHECK(recent == TrackRecent{{before.entries[3], before.entries[0], before.entries[1], before.entries[2],
+                                 before.entries[4], before.entries[5], before.entries[6], before.entries[7]},
+                                kMaxRecentTakes});
+}
+
+TEST_CASE("recent takes: push keeps eight entries and evicts the oldest only for a new take") {
+    TrackRecent recent;
+    for (int take = 0; take < 9; ++take) {
+        recent.push({GenerateFamily::Bass, static_cast<int>(BassPattern::Riff), take});
+    }
+    REQUIRE(recent.count == 8);
+    for (int i = 0; i < 8; ++i) {
+        CHECK(recent.entries[static_cast<std::size_t>(i)] ==
+              RecentTake{GenerateFamily::Bass, static_cast<int>(BassPattern::Riff), 8 - i});
+    }
+
+    const TrackRecent before = recent;
+    recent.push(before.entries[7]);
+    REQUIRE(recent.count == 8);
+    CHECK(recent.entries[0] == before.entries[7]);
+    for (std::size_t i = 1; i < recent.entries.size(); ++i) {
+        CHECK(recent.entries[i] == before.entries[i - 1]);
+    }
+}
+
+TEST_CASE("recent takes: entry identity includes family, pattern and take") {
+    const RecentTake bass{GenerateFamily::Bass, static_cast<int>(BassPattern::Octaves), 0};
+    const RecentTake lead{GenerateFamily::Lead, static_cast<int>(LeadPattern::Stepwise), 0};
+    const RecentTake otherPattern{GenerateFamily::Bass, static_cast<int>(BassPattern::Roots), 0};
+    const RecentTake otherTake{GenerateFamily::Bass, static_cast<int>(BassPattern::Octaves), 1};
+    REQUIRE(bass.pattern == lead.pattern);
+    CHECK(bass != lead);
+    CHECK(bass != otherPattern);
+    CHECK(bass != otherTake);
+    TrackRecent recent;
+    for (const RecentTake& take : {bass, lead, otherPattern, otherTake}) {
+        recent.push(take);
+    }
+    CHECK(recent == TrackRecent{{otherTake, otherPattern, lead, bass}, 4});
+}
+
+TEST_CASE("recent takes: list equality compares only the occupied entries in order") {
+    CHECK(kRiffAndMotif == TrackRecent{{kRecentRiff, kRecentMotif, kRecentRoots}, 2});
+    CHECK(kRiffAndMotif != TrackRecent{{kRecentMotif, kRecentRiff}, 2});
+    CHECK(kRiffAndMotif != TrackRecent{{kRecentRiff, kRecentMotif}, 1});
+
+    const Document empty = trackedStore().doc();
+    Document withRecent = empty;
+    withRecent.tracks.at(0).recent = kRiffAndMotif;
+    CHECK_FALSE(withRecent.tracks.at(0) == empty.tracks.at(0));
+}
+
+TEST_CASE("state: recent takes are saved newest first and round-trip in order") {
+    const DocumentStore original = storeWithRecent(kRiffAndMotif);
+    const std::string text = stateJson(original);
+    CHECK(text.find(R"("recent":[{"family":"bass","pattern":"riff","take":11},)"
+                    R"({"family":"lead","pattern":"motif","take":3}])") != std::string::npos);
+
+    DocumentStore loaded;
+    std::string error;
+    REQUIRE_MESSAGE(loadStateJson(loaded, text, error), error);
+    CHECK(error.empty());
+    CHECK(loaded.doc().tracks.at(0).recent == kRiffAndMotif);
+    CHECK(loaded.doc() == original.doc());
+    CHECK(stateJson(loaded) == text);
+}
+
+TEST_CASE("state: an absent recent list loads empty and writes the same track text") {
+    json state = json::parse(stateJson(trackedStore()));
+    state["tracks"] = kTrackedStateTracks;
+    const std::string text = state.dump();
+    DocumentStore loaded;
+    std::string error;
+    REQUIRE_MESSAGE(loadStateJson(loaded, text, error), error);
+    for (const Track& track : loaded.doc().tracks) {
+        CHECK(track.recent == TrackRecent{});
+    }
+    CHECK(stateJson(loaded) == text);
+}
+
+TEST_CASE("state: malformed recent members and entries are ignored") {
+    const DocumentStore original = trackedStore();
+    const json state = json::parse(stateJson(original));
+    const json valid = {{"family", "bass"}, {"pattern", "riff"}, {"take", 11}};
+    const auto dropsRecent = [&](const std::string& what, const json& recent) {
+        CAPTURE(what);
+        json edited = state;
+        edited["tracks"][0]["recent"] = recent;
+        DocumentStore loaded;
+        std::string error = "stale";
+        REQUIRE_MESSAGE(loadStateJson(loaded, edited.dump(), error), error);
+        CHECK(error.empty());
+        CHECK(loaded.doc().tracks.at(0).recent == TrackRecent{});
+        CHECK(loaded.doc() == original.doc());
+    };
+    dropsRecent("not an array", {{"entry", valid}});
+    dropsRecent("entry is not an object", json::array({11}));
+
+    const auto dropsEditedEntry = [&](const std::string& what, const std::function<void(json&)>& edit) {
+        json entry = valid;
+        edit(entry);
+        dropsRecent(what, json::array({entry}));
+    };
+    dropsEditedEntry("missing family", [](json& e) { e.erase("family"); });
+    dropsEditedEntry("unknown family", [](json& e) { e["family"] = "drums"; });
+    dropsEditedEntry("family is not a string", [](json& e) { e["family"] = 1; });
+    dropsEditedEntry("missing pattern", [](json& e) { e.erase("pattern"); });
+    dropsEditedEntry("unknown pattern", [](json& e) { e["pattern"] = "riffs"; });
+    dropsEditedEntry("pattern from the other family", [](json& e) { e["pattern"] = "motif"; });
+    dropsEditedEntry("pattern is not a string", [](json& e) { e["pattern"] = false; });
+    dropsEditedEntry("missing take", [](json& e) { e.erase("take"); });
+    dropsEditedEntry("take is not an integer", [](json& e) { e["take"] = 11.0; });
+    dropsEditedEntry("take is a boolean", [](json& e) { e["take"] = true; });
+    dropsEditedEntry("take is a string", [](json& e) { e["take"] = "11"; });
+    dropsEditedEntry("take is too large for int", [](json& e) { e["take"] = 4294967307ULL; });
+    dropsEditedEntry("negative take", [](json& e) { e["take"] = -1; });
+    dropsEditedEntry("take equal to the pattern's count", [](json& e) { e["take"] = 64; });
+    dropsRecent("non-zero take for a one-take pattern",
+                json::array({{{"family", "lead"}, {"pattern", "stepwise"}, {"take", 1}}}));
+}
+
+TEST_CASE("state: recent takes keep the first eight valid distinct entries in file order") {
+    json state = json::parse(stateJson(trackedStore()));
+    state["tracks"][0]["recent"] = json::parse(R"([
+        {"family":"bass","pattern":"riff","take":11},
+        false,
+        {"family":"lead","pattern":"motif","take":3},
+        {"family":"bass","pattern":"riff","take":11},
+        {"family":"bass","pattern":"octaves","take":0},
+        {"family":"lead","pattern":"stepwise","take":0},
+        {"family":"bass","pattern":"riff","take":12},
+        {"family":"lead","pattern":"stepwise","take":1},
+        {"family":"lead","pattern":"pentatonicRiff","take":63},
+        {"family":"bass","pattern":"walking","take":11},
+        {"family":"bass","pattern":"roots","take":7},
+        {"family":"bass","pattern":"roots","take":6},
+        {"family":"bass","pattern":"riff","take":63}
+    ])");
+    DocumentStore loaded;
+    std::string error;
+    REQUIRE_MESSAGE(loadStateJson(loaded, state.dump(), error), error);
+    CHECK(error.empty());
+    const TrackRecent& recent = loaded.doc().tracks.at(0).recent;
+    CHECK(recent.count == 8);
+    const json track = shellSnapshot(loaded).at("tracks").at(0);
+    REQUIRE(track.contains("recent"));
+    CHECK(track.at("recent") == json::parse(R"([
+        {"family":"bass","pattern":"riff","take":11,"takeCount":64},
+        {"family":"lead","pattern":"motif","take":3,"takeCount":64},
+        {"family":"bass","pattern":"octaves","take":0,"takeCount":8},
+        {"family":"lead","pattern":"stepwise","take":0,"takeCount":1},
+        {"family":"bass","pattern":"riff","take":12,"takeCount":64},
+        {"family":"lead","pattern":"pentatonicRiff","take":63,"takeCount":64},
+        {"family":"bass","pattern":"walking","take":11,"takeCount":12},
+        {"family":"bass","pattern":"roots","take":7,"takeCount":8}
+    ])"));
+}
+
+TEST_CASE("state: loading replaces a matching track's recent takes") {
+    const DocumentStore original = trackedStore();
+    json state = json::parse(stateJson(original));
+    state["tracks"][0]["recent"] = json::array({{{"family", "bass"}, {"pattern", "roots"}, {"take", 7}}});
+    DocumentStore loaded = storeWithRecent(kRiffAndMotif);
+    REQUIRE(loaded.doc().tracks.at(0).id == original.doc().tracks.at(0).id);
+    std::string error;
+    REQUIRE_MESSAGE(loadStateJson(loaded, state.dump(), error), error);
+    CHECK(loaded.doc().tracks.at(0).recent == TrackRecent{{kRecentRoots}, 1});
+
+    REQUIRE_MESSAGE(loadStateJson(loaded, stateJson(original), error), error);
+    CHECK(loaded.doc().tracks.at(0).recent == TrackRecent{});
+}
+
+TEST_CASE("snapshot: recent takes include the pattern take count and are omitted when empty") {
+    const json tracks = shellSnapshot(storeWithRecent(kRiffAndMotif)).at("tracks");
+    CHECK(tracks.at(0).value("recent", json()) == json::parse(R"([
+        {"family":"bass","pattern":"riff","take":11,"takeCount":64},
+        {"family":"lead","pattern":"motif","take":3,"takeCount":64}
+    ])"));
+    CHECK_FALSE(tracks.at(1).contains("recent"));
 }

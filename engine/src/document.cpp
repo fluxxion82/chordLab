@@ -233,9 +233,10 @@ std::string sectionNameOr(std::string name, const std::vector<Section>& sections
 /// key the progression is in, not on the key it just left. A browse elsewhere is kept as it is.
 /// `autoVoiceLead`, `feel` and `meter` are deliberately absent: they change the notes `compile`
 /// produces, so they are restored with the progression (see `Document`).
-/// The lane flags too: the chords lane's, and each track's `mute`, `solo` and `takes` (generate takes design K6) by
-/// track id, so a restored track that `current` holds takes its current flags and takes, and one it does not hold (an
-/// undone `removeTrack`) keeps its stored ones. A track's `generated` is undoable content and is restored, not kept.
+/// The lane flags too: the chords lane's, and each track's `mute`, `solo`, `takes` (generate takes design K6) and
+/// `recent` (K15) by track id, so a restored track that `current` holds takes its current flags and takes, and one it
+/// does not hold (an undone `removeTrack`) keeps its stored ones. A track's `generated` is undoable content and is
+/// restored, not kept.
 void keepLiveState(Document& target, const Document& current) noexcept {
     target.browsedKey = current.browsedKey == current.projectKey ? target.projectKey : current.browsedKey;
     target.progressionLoop = current.progressionLoop;
@@ -253,6 +254,7 @@ void keepLiveState(Document& target, const Document& current) noexcept {
                 restored.mute = now.mute;
                 restored.solo = now.solo;
                 restored.takes = now.takes;  // a fixed array: no allocation, no throw
+                restored.recent = now.recent;  // likewise
                 break;
             }
         }
@@ -1527,6 +1529,10 @@ bool DocumentStore::generateIntoTrack(int trackId, const std::vector<int>& scope
     } else {
         written.takes.lead.at(slot) = mark.take;
     }
+    // Applied path only: the earlier refusals and the no-op returned above (generate takes design K15). Staged on the
+    // candidate like `takes`: a refusal by the commit below discards it with the candidate, so only a successful
+    // commit publishes it; `recent` is live state too.
+    written.recent.push(RecentTake{mark.family, mark.pattern, mark.take});
     // Validated whole with the counter it will publish.
     const int published = static_cast<int>(publishedNoteId);
     if (!commitTracks(std::move(next), nextTrackId_, published, refusal)) {

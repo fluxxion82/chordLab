@@ -63,6 +63,14 @@ final class GenerateOptionsTests: XCTestCase {
     track(trackId) { $0["takes"] = takes }
   }
 
+  /// Track `trackId`'s `recent` list, newest first, as the engine writes it (generate takes design K15): each entry
+  /// `(family, pattern, take, takeCount)`, the count the engine's (see `record`).
+  private func recent(_ entries: [(String, String, Int, Int)], on trackId: Int) -> Patch {
+    track(trackId) { track in
+      track["recent"] = entries.map { ["family": $0.0, "pattern": $0.1, "take": $0.2, "takeCount": $0.3] }
+    }
+  }
+
   private func all(_ patches: Patch...) -> Patch {
     { object in for patch in patches { patch(&object) } }
   }
@@ -178,7 +186,9 @@ final class GenerateOptionsTests: XCTestCase {
     XCTAssertEqual(stepwise.takeCount, 1)
     XCTAssertEqual(stepwise.take, 1, "the ticked entry sends takes[stepwise] + 1 = 0 + 1 (the engine reduces 1 mod 1)")
     XCTAssertEqual(stepwise.accessibilityLabel, "Stepwise, wrote the current notes")
-    XCTAssertEqual(lead.entries.filter(\.isTicked), [stepwise], "one tick")
+    XCTAssertEqual(lead.entries.filter { $0.isTicked && $0.kind == .pattern }, [stepwise], "one ticked pattern entry")
+    XCTAssertEqual(lead.recent.filter(\.isTicked).map(\.title), ["Stepwise"],
+                   "and the Recent takes item of the record's take (generate takes design K15)")
     let motif = try entry(.lead(.motif), in: lead.entries)
     XCTAssertFalse(motif.isTicked)
     XCTAssertEqual(motif.title, "Motif")
@@ -318,7 +328,8 @@ final class GenerateOptionsTests: XCTestCase {
       XCTAssertEqual(ticked.first?.take, 3, group.title)
       let again = try XCTUnwrap(group.again, group.title)
       XCTAssertEqual(again.scope, scope, "\(group.title): again over its own group's chords")
-      XCTAssertEqual(group.entries.last, again, "\(group.title): again is the group's last entry")
+      XCTAssertEqual(Array(group.entries.suffix(2)), [again, try XCTUnwrap(group.previous)],
+                     "\(group.title): again, then Back to, end the group (no recent takes)")
     }
     XCTAssertEqual(try json(groups[0].again?.command),
                    #"{"cmd":"generateLead","pattern":"stepwise","scope":[2,3],"trackId":2,"variation":2}"#)
@@ -337,7 +348,9 @@ final class GenerateOptionsTests: XCTestCase {
         XCTAssertEqual(again.title, "Write Stepwise take 3 again")
         XCTAssertFalse(group.sections.contains { $0.entries.contains { $0.kind == .again } },
                        "\(group.title): again sits in no Lead line or Bass line submenu")
-        XCTAssertEqual(group.entries.last, again, group.title)
+        XCTAssertEqual(Array(group.entries.suffix(2)), [again, try XCTUnwrap(group.previous)], group.title)
+        XCTAssertFalse(group.sections.contains { $0.entries.contains { $0.kind == .previous } },
+                       "\(group.title): Back to sits in no Lead line or Bass line submenu either")
         XCTAssertEqual(group.sections.map(\.isTicked), [true, false],
                        "\(group.title): the Lead line submenu holds the tick")
       }
@@ -444,6 +457,409 @@ final class GenerateOptionsTests: XCTestCase {
       && entry.pattern != .lead(.arpeggioUpDown) && entry.pattern != .lead(.arpeggioBroken) {
       XCTAssertEqual(entry.menuTitle, entry.title, "a top-level entry shows its title")
     }
+  }
+
+  // MARK: - Back to the previous take (generate takes design K14)
+
+  func testBackToTheTakeBeforeTheRecordsOne() throws {
+    // Riff wrote take 11 (shown as take 12 of 64): "Back to Riff take 11" writes wire take 10.
+    let snapshot = try fixture(all(selecting([]), record("bass", "riff", take: 11, of: 64, on: 1),
+                                   taken(["bass": ["riff": 11]], on: 1)))
+    let group = try menu(snapshot, trackId: 1).groups[0]
+    let back = try XCTUnwrap(group.entries.first { $0.title == "Back to Riff take 11" },
+                             "\(group.entries.map(\.title))")
+    XCTAssertEqual(back.command["variation"] as? Int, 10)
+  }
+
+  func testBackToIsAButtonEntryTitledAndSentFromTheRecord() throws {
+    let snapshot = try fixture(all(selecting([]), record("bass", "riff", take: 11, of: 64, on: 1),
+                                   taken(["bass": ["riff": 11]], on: 1)))
+    let group = try menu(snapshot, trackId: 1).groups[0]
+    let back = try XCTUnwrap(group.previous)
+    XCTAssertEqual(back.kind, .previous)
+    XCTAssertEqual(back.pattern, .bass(.riff))
+    XCTAssertEqual(back.take, 10)
+    XCTAssertEqual(back.shownTake, 10)
+    XCTAssertEqual(back.takeCount, 64, "the record's count")
+    XCTAssertFalse(back.isTicked)
+    XCTAssertEqual(back.title, "Back to Riff take 11")
+    XCTAssertEqual(back.menuTitle, "Back to Riff take 11")
+    XCTAssertEqual(back.accessibilityLabel, "Back to Riff take 11")
+    XCTAssertEqual(try json(back.command), #"{"cmd":"generateBass","pattern":"riff","trackId":1,"variation":10}"#)
+    XCTAssertEqual(group.entries, group.sections.flatMap(\.entries) + [try XCTUnwrap(group.again), back],
+                   "sections, again, then Back to (no recent takes here)")
+  }
+
+  func testBackToBeforeTakeOneIsTheLastTake() throws {
+    let snapshot = try fixture(all(selecting([]), record("bass", "riff", take: 0, of: 64, on: 1)))
+    let back = try XCTUnwrap(try menu(snapshot, trackId: 1).groups[0].previous)
+    XCTAssertEqual(back.title, "Back to Riff take 64")
+    XCTAssertEqual(back.take, 63, "the one place the editor wraps (K14)")
+    XCTAssertEqual(back.command["variation"] as? Int, 63)
+    let roots = try fixture(all(selecting([]), record("bass", "roots", take: 0, of: 8, on: 1)))
+    XCTAssertEqual(try menu(roots, trackId: 1).groups[0].previous?.title, "Back to Roots take 8")
+    XCTAssertEqual(try menu(roots, trackId: 1).groups[0].previous?.take, 7)
+    let two = try fixture(all(selecting([]), record("lead", "stepwise", take: 1, of: 2, on: 2)))
+    XCTAssertEqual(try menu(two, trackId: 2).groups[0].previous?.take, 0, "two takes: 1 - 1 does not wrap")
+  }
+
+  func testNoBackToWithoutARecordWithOneTakeOrForAFamilyTheRoleDoesNotOffer() throws {
+    for snapshot in [try fixture(), try fixture(taken(["bass": ["riff": 11]], on: 1))] {
+      XCTAssertTrue(try menu(snapshot, trackId: 1).groups.allSatisfy { $0.previous == nil }, "no record")
+    }
+    let stepwise = try fixture(record("lead", "stepwise", take: 0, of: 1, on: 2))
+    for group in try menu(stepwise, trackId: 2).groups {
+      XCTAssertNotNil(group.again, group.title)
+      XCTAssertNil(group.previous, "\(group.title): a one-take record has no take before it")
+      XCTAssertFalse(group.entries.contains { $0.kind == .previous }, group.title)
+    }
+    // A bass record on a track made Lead since: no "again", no "Back to".
+    let riffOnLead = try fixture(record("bass", "riff", take: 11, of: 64, on: 2))
+    XCTAssertTrue(try menu(riffOnLead, trackId: 2).groups.allSatisfy { $0.previous == nil && $0.again == nil })
+    let riffOnOther = try fixture(both(role("other", of: 2), record("bass", "riff", take: 11, of: 64, on: 2)))
+    XCTAssertTrue(try menu(riffOnOther, trackId: 2).groups.allSatisfy { $0.previous != nil },
+                  "an Other track offers the bass family")
+  }
+
+  func testBackToIsInBothGroupsEachOverItsOwnChords() throws {
+    let snapshot = try fixture(record("lead", "motif", take: 5, of: 64, on: 2))
+    let groups = try menu(snapshot, trackId: 2).groups
+    XCTAssertEqual(groups.count, 2)
+    XCTAssertEqual(groups.map { $0.previous?.scope }, [.chords([2, 3]), .everyChord])
+    XCTAssertEqual(groups.map { $0.previous?.title }, ["Back to Motif take 5", "Back to Motif take 5"])
+    XCTAssertEqual(try json(groups[0].previous?.command),
+                   #"{"cmd":"generateLead","pattern":"motif","scope":[2,3],"trackId":2,"variation":4}"#)
+    XCTAssertEqual(try json(groups[1].previous?.command),
+                   #"{"cmd":"generateLead","pattern":"motif","trackId":2,"variation":4}"#)
+  }
+
+  func testBackToALeadArpeggioClosesItsTitleWithAComma() throws {
+    let snapshot = try fixture(all(selecting([]), record("lead", "arpeggioDown", take: 3, of: 8, on: 2)))
+    let back = try XCTUnwrap(try menu(snapshot, trackId: 2).groups[0].previous)
+    XCTAssertEqual(back.title, "Back to Arpeggio, down, take 3", "as again names it")
+    XCTAssertEqual(back.menuTitle, "Back to Arpeggio, down, take 3", "not the direction: Back to sits in no submenu")
+    XCTAssertEqual(back.take, 2)
+  }
+
+  func testARefusedTakeOfThePatternLeavesBackToAndRecentItemsAlone() throws {
+    // K10 of the plan: Back to and a Recent item send their own take, never a refused take + 1.
+    let snapshot = try fixture(all(selecting([]), record("bass", "riff", take: 11, of: 64, on: 1),
+                                   taken(["bass": ["riff": 11]], on: 1),
+                                   recent([("bass", "riff", 11, 64), ("bass", "riff", 3, 64)], on: 1)))
+    let refused: [GeneratePattern: Int] = [.bass(.riff): 20]
+    let group = try menu(snapshot, trackId: 1, refused: refused).groups[0]
+    XCTAssertEqual(try entry(.bass(.riff), in: group.entries).take, 21, "the pattern entry: refused 20 + 1")
+    XCTAssertEqual(group.previous?.take, 10)
+    XCTAssertEqual(group.recent.map(\.take), [11, 3])
+    XCTAssertEqual(group.previous, try menu(snapshot, trackId: 1).groups[0].previous, "the same entry as unrefused")
+    XCTAssertEqual(group.recent, try menu(snapshot, trackId: 1).groups[0].recent)
+    for entry in [try XCTUnwrap(group.previous)] + group.recent {
+      XCTAssertNotNil(command(entry, in: snapshot, refused: refused), entry.title)
+      XCTAssertEqual(entry.command["variation"] as? Int, entry.take, entry.title)
+    }
+  }
+
+  func testAfterAnUndoBackToAndRecentFollowTheRecordAndTheListNotTheCursor() throws {
+    // Riff 0, Riff 1, then undo: the record is take 0 again, `takes` (live) says 1, the list (live) [1, 0].
+    let snapshot = try fixture(all(selecting([]), record("bass", "riff", take: 0, of: 64, on: 1),
+                                   taken(["bass": ["riff": 1]], on: 1),
+                                   recent([("bass", "riff", 1, 64), ("bass", "riff", 0, 64)], on: 1)))
+    let group = try menu(snapshot, trackId: 1).groups[0]
+    XCTAssertEqual(group.previous?.take, 63, "from the record's take 0, not from the cursor")
+    XCTAssertEqual(group.previous?.title, "Back to Riff take 64")
+    XCTAssertEqual(group.recent.map(\.title), ["Riff · take 2", "Riff · take 1"])
+    XCTAssertEqual(group.recent.map(\.isTicked), [false, true], "the second item names the record's take")
+    XCTAssertEqual(group.again?.take, 0)
+    let riff = try entry(.bass(.riff), in: group.entries)
+    XCTAssertTrue(riff.isTicked)
+    XCTAssertEqual(riff.take, 2, "the cursor 1 + 1")
+    XCTAssertEqual(group.entries,
+                   group.sections.flatMap(\.entries) + [try XCTUnwrap(group.again), try XCTUnwrap(group.previous)]
+                     + group.recent,
+                   "sections, again, Back to, then the recent takes")
+  }
+
+  // MARK: - Recent takes (generate takes design K15)
+
+  func testRecentTakesInListOrderTitledWithTheirTakes() throws {
+    let snapshot = try fixture(all(selecting([]),
+                                   recent([("bass", "riff", 11, 64), ("bass", "walking", 2, 12),
+                                           ("bass", "roots", 0, 8), ("bass", "riff", 3, 64)], on: 1)))
+    let group = try menu(snapshot, trackId: 1).groups[0]
+    XCTAssertEqual(group.recent.map(\.title),
+                   ["Riff · take 12", "Walking · take 3", "Roots · take 1", "Riff · take 4"],
+                   "newest first, counting from 1, no \"of\"")
+    XCTAssertEqual(group.recent.map(\.menuTitle), group.recent.map(\.title))
+    XCTAssertEqual(group.recent.map(\.accessibilityLabel), group.recent.map(\.title), "none ticked")
+    XCTAssertEqual(group.recent.map(\.take), [11, 2, 0, 3], "each sends exactly its take")
+    XCTAssertEqual(group.recent.map(\.shownTake), [11, 2, 0, 3])
+    XCTAssertEqual(group.recent.map(\.takeCount), [64, 12, 8, 64], "the entry's own count")
+    XCTAssertTrue(group.recent.allSatisfy { $0.kind == .recent && !$0.isTicked && $0.scope == .everyChord })
+    XCTAssertEqual(try group.recent.map { try json($0.command) }, [
+      #"{"cmd":"generateBass","pattern":"riff","trackId":1,"variation":11}"#,
+      #"{"cmd":"generateBass","pattern":"walking","trackId":1,"variation":2}"#,
+      #"{"cmd":"generateBass","pattern":"roots","trackId":1,"variation":0}"#,
+      #"{"cmd":"generateBass","pattern":"riff","trackId":1,"variation":3}"#,
+    ])
+    XCTAssertNil(group.again, "no record")
+    XCTAssertNil(group.previous)
+    XCTAssertEqual(group.entries, group.sections.flatMap(\.entries) + group.recent, "the recent takes end the group")
+  }
+
+  func testAOneTakePatternInRecentShowsNoNumberAndALeadArpeggioItsFullTitle() throws {
+    let snapshot = try fixture(all(selecting([]),
+                                   recent([("lead", "stepwise", 0, 1), ("lead", "arpeggioDown", 2, 8),
+                                           ("lead", "heldTone", 0, 1), ("lead", "motif", 9, 64)], on: 2)))
+    let recentTakes = try menu(snapshot, trackId: 2).groups[0].recent
+    XCTAssertEqual(recentTakes.map(\.title), ["Stepwise", "Arpeggio, down · take 3", "Held tone", "Motif · take 10"])
+    XCTAssertEqual(recentTakes.map(\.menuTitle), recentTakes.map(\.title), "Recent sits in no Arpeggio submenu")
+  }
+
+  func testTheRecentItemOfTheRecordsPatternAndTakeIsTicked() throws {
+    let snapshot = try fixture(all(selecting([]), record("bass", "riff", take: 3, of: 64, on: 1),
+                                   taken(["bass": ["riff": 3, "walking": 3]], on: 1),
+                                   recent([("bass", "riff", 3, 64), ("bass", "riff", 4, 64),
+                                           ("bass", "walking", 3, 12)], on: 1)))
+    let group = try menu(snapshot, trackId: 1).groups[0]
+    XCTAssertEqual(group.recent.map(\.isTicked), [true, false, false],
+                   "Riff take 3 only: not Riff at another take, not another pattern at take 3")
+    XCTAssertEqual(group.recent.map(\.accessibilityLabel),
+                   ["Riff · take 4, wrote the current notes", "Riff · take 5", "Walking · take 4"])
+    XCTAssertEqual(group.recent.map(\.title), ["Riff · take 4", "Riff · take 5", "Walking · take 4"],
+                   "the tick is not in the title")
+    XCTAssertEqual(group.recent[0].take, 3, "the ticked item rewrites its own take (unlike the ticked entry)")
+    XCTAssertEqual(try entry(.bass(.riff), in: group.entries).take, 4)
+    // A one-take record ticks its item too.
+    let stepwise = try fixture(all(selecting([]), record("lead", "stepwise", take: 0, of: 1, on: 2),
+                                   recent([("lead", "stepwise", 0, 1)], on: 2)))
+    let item = try XCTUnwrap(try menu(stepwise, trackId: 2).groups[0].recent.first)
+    XCTAssertTrue(item.isTicked)
+    XCTAssertEqual(item.accessibilityLabel, "Stepwise, wrote the current notes")
+  }
+
+  func testRecentTakesOfAFamilyTheRoleDoesNotOfferAreLeftOut() throws {
+    let list: [(String, String, Int, Int)] = [("lead", "motif", 4, 64), ("bass", "riff", 11, 64),
+                                              ("lead", "followFeel", 0, 1), ("bass", "followFeel", 2, 4),
+                                              ("bass", "walking", 1, 12)]
+    let bassTitles = ["Riff · take 12", "Follow feel · take 3", "Walking · take 2"]
+    let leadTitles = ["Motif · take 5", "Follow feel"]
+    let onBass = try fixture(all(selecting([]), recent(list, on: 1)))
+    XCTAssertEqual(try menu(onBass, trackId: 1).groups[0].recent.map(\.title), bassTitles)
+    let onLead = try fixture(all(selecting([]), recent(list, on: 2)))
+    XCTAssertEqual(try menu(onLead, trackId: 2).groups[0].recent.map(\.title), leadTitles)
+    let onOther = try fixture(all(role("other", of: 2), recent(list, on: 2)))
+    for group in try menu(onOther, trackId: 2).groups {
+      XCTAssertEqual(group.recent.map(\.title),
+                     ["Motif · take 5", "Riff · take 12", "Follow feel", "Follow feel · take 3", "Walking · take 2"],
+                     "\(group.title): both families, in the list's order")
+      XCTAssertEqual(group.recent.map(\.family), [.lead, .bass, .lead, .bass, .bass], group.title)
+      XCTAssertFalse(group.sections.contains { $0.entries.contains { $0.kind == .recent } },
+                     "\(group.title): Recent takes sit in no Lead line or Bass line submenu")
+    }
+  }
+
+  func testAnEmptyOrFullyLeftOutListGivesNoRecentTakes() throws {
+    XCTAssertTrue(try menu(try fixture(), trackId: 1).groups.allSatisfy { $0.recent.isEmpty }, "no member")
+    XCTAssertTrue(try menu(try fixture(recent([], on: 1)), trackId: 1).groups.allSatisfy { $0.recent.isEmpty })
+    let leadOnly = try fixture(recent([("lead", "motif", 4, 64), ("lead", "stepwise", 0, 1)], on: 1))
+    XCTAssertTrue(try menu(leadOnly, trackId: 1).groups.allSatisfy { $0.recent.isEmpty }, "lead takes on a Bass track")
+    let unknown = try fixture(recent([("bass", "futurePattern", 1, 4), ("drums", "riff", 1, 64)], on: 1))
+    XCTAssertTrue(try menu(unknown, trackId: 1).groups.allSatisfy { $0.recent.isEmpty }, "unknown names")
+  }
+
+  func testUnknownNamesInTheListAreDroppedAndTheRestKept() throws {
+    let snapshot = try fixture(all(selecting([]),
+                                   recent([("bass", "futurePattern", 1, 4), ("bass", "riff", 2, 64),
+                                           ("drums", "riff", 1, 64), ("bass", "motif", 0, 64),
+                                           ("bass", "roots", 1, 8)], on: 1)))
+    XCTAssertEqual(try menu(snapshot, trackId: 1).groups[0].recent.map(\.title), ["Riff · take 3", "Roots · take 2"])
+  }
+
+  func testRecentTakesAreInBothGroupsEachOverItsOwnChords() throws {
+    let snapshot = try fixture(recent([("bass", "riff", 11, 64), ("bass", "roots", 0, 8)], on: 1))
+    let groups = try menu(snapshot, trackId: 1).groups
+    XCTAssertEqual(groups.count, 2)
+    for (group, scope) in zip(groups, [GenerateScope.chords([2, 3]), .everyChord]) {
+      XCTAssertEqual(group.recent.map(\.title), ["Riff · take 12", "Roots · take 1"], group.title)
+      XCTAssertTrue(group.recent.allSatisfy { $0.scope == scope }, group.title)
+    }
+    XCTAssertEqual(try json(groups[0].recent[0].command),
+                   #"{"cmd":"generateBass","pattern":"riff","scope":[2,3],"trackId":1,"variation":11}"#)
+    XCTAssertEqual(try json(groups[1].recent[0].command),
+                   #"{"cmd":"generateBass","pattern":"riff","trackId":1,"variation":11}"#)
+    let on = try menu(snapshot, trackId: 1, sevenths: true).groups[1].recent[1]
+    XCTAssertEqual(try json(on.command),
+                   #"{"cmd":"generateBass","pattern":"roots","sevenths":true,"trackId":1,"variation":0}"#)
+  }
+
+  func testTheEnginesFixtureGivesBackToAndRecentTakes() throws {
+    // snapshot-generated.json: track 1 (Bass) Riff take 5 of 64 current, recent [riff 5, roots 0]; track 2 (Lead)
+    // Stepwise take 0 of 1 current, recent [stepwise 0, motif 3]; track 3 (Other) no record, recent [lead arpeggio 0].
+    let snapshot = try load("snapshot-generated.json", selecting([]))
+    let bass = try menu(snapshot, trackId: 1).groups[0]
+    XCTAssertEqual(bass.previous?.title, "Back to Riff take 5")
+    XCTAssertEqual(bass.previous?.take, 4)
+    XCTAssertEqual(bass.recent.map(\.title), ["Riff · take 6", "Roots · take 1"])
+    XCTAssertEqual(bass.recent.map(\.isTicked), [true, false])
+    let lead = try menu(snapshot, trackId: 2).groups[0]
+    XCTAssertNil(lead.previous, "a one-take record")
+    XCTAssertEqual(lead.recent.map(\.title), ["Stepwise", "Motif · take 4"])
+    XCTAssertEqual(lead.recent.map(\.isTicked), [true, false])
+    let other = try menu(snapshot, trackId: 3).groups[0]
+    XCTAssertNil(other.previous)
+    XCTAssertEqual(other.recent.map(\.title), ["Arpeggio, up"], "a one-take lead arpeggio, its full title")
+    XCTAssertEqual(other.recent.map(\.isTicked), [false], "no current record")
+  }
+
+  // MARK: - Back to and Recent takes at the click (the click-time check, Made exact 11)
+
+  func testARecentItemThatFellOffOrWhoseTickOrFamilyOrChordsChangedIsDropped() throws {
+    let drawnList = recent([("bass", "riff", 3, 64), ("bass", "roots", 0, 8)], on: 2)
+    let drawnAt = try fixture(all(role("other", of: 2), record("bass", "riff", take: 3, of: 64, on: 2),
+                                  taken(["bass": ["riff": 3]], on: 2), drawnList))
+    let drawn = try menu(drawnAt, trackId: 2).groups[0].recent
+    XCTAssertEqual(drawn.map(\.title), ["Riff · take 4", "Roots · take 1"])
+    XCTAssertEqual(drawn.map(\.isTicked), [true, false])
+    for entry in drawn { XCTAssertNotNil(command(entry, in: drawnAt), entry.title) }
+    let riff = drawn[0], roots = drawn[1]
+    // Roots fell off the list (eight newer takes were written; here: the list no longer holds it).
+    let fellOff = try fixture(all(role("other", of: 2), record("bass", "riff", take: 3, of: 64, on: 2),
+                                  taken(["bass": ["riff": 3]], on: 2), recent([("bass", "riff", 3, 64)], on: 2)))
+    XCTAssertNil(command(roots, in: fellOff), "no longer in the list")
+    XCTAssertNotNil(command(riff, in: fellOff))
+    // The notes were edited: no record, so Riff take 3 is no longer ticked.
+    let untick = try fixture(all(role("other", of: 2), taken(["bass": ["riff": 3]], on: 2), drawnList))
+    XCTAssertNil(command(riff, in: untick), "drawn ticked, clicked once unticked")
+    XCTAssertNotNil(command(roots, in: untick), "its tick did not change")
+    // Roots take 0 rewritten since (its notes current): Roots ticked now.
+    let rootsTicked = try fixture(all(role("other", of: 2), record("bass", "roots", take: 0, of: 8, on: 2),
+                                      taken(["bass": ["riff": 3]], on: 2),
+                                      recent([("bass", "roots", 0, 8), ("bass", "riff", 3, 64)], on: 2)))
+    XCTAssertNil(command(roots, in: rootsTicked), "drawn unticked, clicked once ticked")
+    XCTAssertNil(command(riff, in: rootsTicked), "drawn ticked, clicked once unticked")
+    // The track became Lead: the bass items are no longer offered.
+    let asLead = try fixture(all(record("bass", "riff", take: 3, of: 64, on: 2), taken(["bass": ["riff": 3]], on: 2),
+                                 drawnList))
+    XCTAssertNil(command(riff, in: asLead))
+    XCTAssertNil(command(roots, in: asLead))
+    // Another selection: the items wrote chords [2, 3].
+    let otherChords = try fixture(all(selecting([2]), role("other", of: 2),
+                                      record("bass", "riff", take: 3, of: 64, on: 2),
+                                      taken(["bass": ["riff": 3]], on: 2), drawnList))
+    XCTAssertNil(command(riff, in: otherChords))
+    XCTAssertNil(command(roots, in: otherChords))
+    // An every-chord item drawn over four chords, a fifth chord added since.
+    let everyChord = try menu(drawnAt, trackId: 2).groups[1].recent
+    XCTAssertEqual(everyChord.map(\.scope), [.everyChord, .everyChord])
+    let grown = try fixture(all(role("other", of: 2), record("bass", "riff", take: 3, of: 64, on: 2),
+                                taken(["bass": ["riff": 3]], on: 2), drawnList, addingChord5))
+    for entry in everyChord {
+      XCTAssertNotNil(command(entry, in: drawnAt), entry.title)
+      XCTAssertNil(command(entry, in: grown), "\(entry.title): drawn for all 4 chords")
+    }
+  }
+
+  func testAPatternEntryAndARecentItemSendingTheSameTakeStayApart() throws {
+    // Riff take 5 recorded, the engine refused take 4: the ticked Riff entry sends take 5 over the same chords, as does
+    // the Recent item for Riff take 5. Every field but the kind is equal, so only the kind keeps their clicks apart.
+    let refused: [GeneratePattern: Int] = [.bass(.riff): 4]
+    let current = all(record("bass", "riff", take: 5, of: 64, on: 1), taken(["bass": ["riff": 5]], on: 1))
+    let drawnAt = try fixture(all(current, recent([("bass", "riff", 5, 64)], on: 1)))
+    let group = try menu(drawnAt, trackId: 1, refused: refused).groups[0]
+    let ticked = try entry(.bass(.riff), in: group.sections.flatMap(\.entries))
+    let item = try XCTUnwrap(group.recent.first)
+    XCTAssertEqual(ticked.take, 5)
+    XCTAssertEqual(item.take, 5)
+    XCTAssertEqual(try json(ticked.command), try json(item.command), "the same command")
+    XCTAssertEqual([ticked.kind, item.kind], [.pattern, .recent])
+    XCTAssertNotNil(command(ticked, in: drawnAt, refused: refused))
+    XCTAssertNotNil(command(item, in: drawnAt, refused: refused))
+    // The Recent row left the list: the pattern entry still sends take 5, the old Recent item is not offered.
+    let listEmptied = try fixture(current)
+    XCTAssertNotNil(command(ticked, in: listEmptied, refused: refused))
+    XCTAssertNil(command(item, in: listEmptied, refused: refused), "the list no longer holds it")
+    // The refusal was cleared: the Recent item still sends take 5, the pattern entry now sends take 6.
+    XCTAssertNotNil(command(item, in: drawnAt))
+    XCTAssertNil(command(ticked, in: drawnAt), "the pattern entry no longer sends take 5")
+  }
+
+  func testARecentItemMovedToAnotherRowStillSends() throws {
+    let drawnAt = try fixture(recent([("bass", "riff", 3, 64), ("bass", "roots", 0, 8)], on: 1))
+    let drawn = try menu(drawnAt, trackId: 1).groups[0].recent
+    let moved = try fixture(all(taken(["bass": ["walking": 1]], on: 1),
+                                recent([("bass", "walking", 1, 12), ("bass", "roots", 0, 8), ("bass", "riff", 3, 64)],
+                                       on: 1)))
+    XCTAssertEqual(try menu(moved, trackId: 1).groups[0].recent.map(\.title),
+                   ["Walking · take 2", "Roots · take 1", "Riff · take 4"])
+    for entry in drawn {
+      XCTAssertEqual(try json(command(entry, in: moved)), try json(entry.command),
+                     "\(entry.title): the same item on another row writes what it said")
+    }
+  }
+
+  func testABackToDrawnBeforeTheRecordChangedIsDropped() throws {
+    let drawnAt = try fixture(all(record("bass", "riff", take: 11, of: 64, on: 1),
+                                  taken(["bass": ["riff": 11]], on: 1)))
+    let back = try XCTUnwrap(try menu(drawnAt, trackId: 1).groups[0].previous)
+    XCTAssertNotNil(command(back, in: drawnAt))
+    let changed: [(String, Snapshot)] = [
+      ("another take", try fixture(all(record("bass", "riff", take: 12, of: 64, on: 1),
+                                       taken(["bass": ["riff": 12]], on: 1)))),
+      ("another pattern", try fixture(all(record("bass", "walking", take: 11, of: 12, on: 1),
+                                          taken(["bass": ["riff": 11]], on: 1)))),
+      ("another count", try fixture(all(record("bass", "riff", take: 11, of: 32, on: 1),
+                                        taken(["bass": ["riff": 11]], on: 1)))),
+      ("no record", try fixture(taken(["bass": ["riff": 11]], on: 1))),
+    ]
+    for (what, snapshot) in changed {
+      XCTAssertNil(command(back, in: snapshot), what)
+    }
+    let cursorMoved = try fixture(all(record("bass", "riff", take: 11, of: 64, on: 1),
+                                      taken(["bass": ["riff": 20, "walking": 3]], on: 1),
+                                      recent([("bass", "riff", 11, 64)], on: 1)))
+    XCTAssertEqual(try json(command(back, in: cursorMoved)), try json(back.command),
+                   "the record is unchanged: takes and the list do not matter to Back to")
+  }
+
+  func testNeitherBackToNorARecentItemRemembersARefusedTake() throws {
+    let snapshot = try fixture(all(record("bass", "riff", take: 11, of: 64, on: 1),
+                                   taken(["bass": ["riff": 11]], on: 1),
+                                   recent([("bass", "riff", 11, 64), ("bass", "roots", 2, 8)], on: 1)))
+    let group = try menu(snapshot, trackId: 1).groups[0]
+    let entries = [try XCTUnwrap(group.previous)] + group.recent
+    XCTAssertEqual(entries.map(\.kind), [.previous, .recent, .recent])
+    for entry in entries {
+      for result in [GenerateOutcome.refused, .applied, .unchanged, .otherDocument, .noReply] {
+        XCTAssertNil(result.refusedTake(for: entry), "\(entry.title), \(result)")
+      }
+    }
+  }
+
+  func testIdsAreUniqueWithBackToAndRecentTakesInBothGroups() throws {
+    let snapshot = try fixture(all(role("other", of: 2), record("lead", "motif", take: 4, of: 64, on: 2),
+                                   taken(["lead": ["motif": 4]], on: 2),
+                                   recent([("lead", "motif", 4, 64), ("bass", "followFeel", 1, 4),
+                                           ("lead", "followFeel", 0, 1), ("bass", "riff", 4, 64),
+                                           ("lead", "motif", 3, 64)], on: 2)))
+    let groups = try menu(snapshot, trackId: 2).groups
+    let entries = groups.flatMap(\.entries)
+    XCTAssertEqual(entries.count, 2 * (20 + 1 + 1 + 5), "two groups of 20 entries, again, Back to and 5 recent takes")
+    XCTAssertEqual(Set(entries.map(\.id)).count, entries.count)
+    XCTAssertEqual(groups.map { $0.previous?.id }, ["2,3/lead/motif/previous", "all/lead/motif/previous"])
+    XCTAssertEqual(groups[0].recent.map(\.id), ["2,3/recent/lead/motif/4", "2,3/recent/bass/followFeel/1",
+                                                "2,3/recent/lead/followFeel/0", "2,3/recent/bass/riff/4",
+                                                "2,3/recent/lead/motif/3"])
+    XCTAssertEqual(groups[1].recent.first?.id, "all/recent/lead/motif/4")
+    XCTAssertEqual(groups.map { $0.again?.id }, ["2,3/lead/motif/again", "all/lead/motif/again"], "unchanged")
+  }
+
+  func testTheMenuChangesWithTheRecentList() throws {
+    let base = try menu(try fixture(), trackId: 1)
+    XCTAssertNotEqual(try menu(try fixture(recent([("bass", "riff", 1, 64)], on: 1)), trackId: 1), base)
+    XCTAssertEqual(try menu(try fixture(recent([("lead", "motif", 1, 64)], on: 1)), trackId: 1), base,
+                   "a lead take changes nothing on a Bass menu")
+    XCTAssertEqual(try menu(try fixture(recent([("bass", "riff", 1, 64)], on: 2)), trackId: 1), base,
+                   "another track's list changes nothing")
   }
 
   // MARK: - Scope
