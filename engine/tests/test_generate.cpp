@@ -1584,6 +1584,21 @@ TEST_CASE("Octaves takes count from the chord, and take 2 places highs by positi
         CHECK(takeOf(prunedBarStart(), BassPattern::Octaves, 2, {2}) ==
               Pins{{3839, 432, 36, 100}, {4320, 864, 48, 80}, {5280, 432, 48, 80}});
     }
+    SUBCASE("take 1 over [3839, 5760) counts the kept hits, after the pruning") {
+        // Candidates 3839, 3840, 4320, 4800, 5280; 3840 is pruned (3839 would last 0). Kept indices 0, 1, 2, 3, so H
+        // at 4800 (k = 2); counting before the pruning would put H at 4320.
+        CHECK(pitchesOf(takeOf(prunedBarStart(), BassPattern::Octaves, 1, {2})) == Ints{36, 36, 48, 36});
+    }
+    SUBCASE("take 2 over [446, 960): a gap of 34 ticks still keeps its hit") {
+        // C after 446 ticks of G. Candidates 446 and the offbeat 480. 446 lasts 34 * 9 / 10 = 30, exactly
+        // kMinBassHitTicks, so it stays; 480 lasts 480 * 9 / 10 = 432, high (not s, not a bar line), off the pulse (80).
+        const Document doc = docOf({evTicks(1, kG, 446), evTicks(2, kC, 514)});
+        CHECK(takeOf(doc, BassPattern::Octaves, 2, {2}) == Pins{{446, 30, 36, 100}, {480, 432, 48, 80}});
+    }
+    SUBCASE("take 7 over [0, 240) in 2/2: the cap only shortens a longer gap") {
+        // 2/2: subdivision 960, so the cap is 480. The one pulse hit's gap is 240, below the cap: 240 * 9 / 10 = 216.
+        CHECK(takeOf(docOf({evTicks(1, kC, 240)}, {2, 2}), BassPattern::Octaves, 7) == Pins{{0, 216, 36, 100}});
+    }
 }
 
 TEST_CASE("Octaves: takes pairwise different over 4/4 C then G, repeatable, take count is take 0") {
@@ -1652,12 +1667,17 @@ TEST_CASE("Arpeggio takes over other cycles") {
     // C/E: B = 28, P = 28 31 36 40; take 3 plays indices 0 2 1 2: 28 36 31 36.
     CHECK(pitchesOf(takeOf(chordOnly(kC, 1), BassPattern::Arpeggio, 3)) ==
           Ints{28, 36, 31, 36, 28, 36, 31, 36});
+    // Cmaj9/D (the ninth in the bass): B = 38, P = 38 40 43 47 48 (C above D is 48), n = 5. Down: i = 0, 4, 3, 2, 1,
+    // then 0, 4, 3 again: the whole five-pitch cycle, not four of it.
+    CHECK(pitchesOf(takeOf(chordOnly(chordOf(0, "maj9"), 4), BassPattern::Arpeggio, 1)) ==
+          Ints{38, 48, 47, 43, 40, 38, 48, 47});
 }
 
 TEST_CASE("Arpeggio takes in 3/4, 6/8 and 7/8, restarting at every bar") {
     SUBCASE("take 4 in 3/4 and 6/8, one bar") {
         // Bar 2880, subdivision 480, six per bar: slot * 6 / 8 * 480 gives 0 (slot 0), 480 (2), 960 (3), 1920 (6) and
-        // 2400 (7). Gaps 480, 480, 960, 480, 480 gate to 432, 432, 864, 432, 432. Pitches P[0 ... 4] of 36 40 43 48.
+        // 2400 (7). Gaps 480, 480, 960, 480, 480 gate to 432, 432, 864, 432, 432. Pitches P[0], P[1], P[2], P[3], P[0]
+        // of 36 40 43 48.
         // In 3/4 the pulse is 960: 0 is 100, 960 and 1920 are 90, 480 and 2400 are 80. In 6/8 the pulse is 1440, so
         // only the chord start is on one.
         CHECK(takeOf(docOf({ev(1, kC, 3.0)}, {3, 4}), BassPattern::Arpeggio, 4) ==
@@ -1695,6 +1715,22 @@ TEST_CASE("Arpeggio takes in 3/4, 6/8 and 7/8, restarting at every bar") {
         CHECK(takeOf(prunedBarStart(), BassPattern::Arpeggio, 1, {2}) ==
               Pins{{3839, 432, 36, 100}, {4320, 432, 36, 80}, {4800, 432, 48, 90}, {5280, 432, 43, 80}});
         CHECK(pitchesOf(takeOf(prunedBarStart(), BassPattern::Arpeggio, 2, {2})) == Ints{36, 36, 40, 43});
+    }
+    SUBCASE("take 5 over [3839, 5760): the mixed rhythm restarts in a bar whose start was pruned") {
+        // Mixed starts 3839, 3840, 4800 (3840 + 960), 5280 (3840 + 1440); 3840 is pruned. 3839 lasts 961 * 9 / 10 = 864,
+        // 4800 and 5280 last 432. 4800 is the second bar's first kept hit, index 0: B (36, a pulse, 90); 5280 index 1,
+        // down i = 4 - 1 = 3: 48 (80). Restarting only on a hit at a bar line would play 48 at 4800.
+        CHECK(takeOf(prunedBarStart(), BassPattern::Arpeggio, 5, {2}) ==
+              Pins{{3839, 864, 36, 100}, {4800, 432, 36, 90}, {5280, 432, 48, 80}});
+    }
+    SUBCASE("take 4 over [3300, 5000): both partial bars keep their slots") {
+        // C after 3300 ticks of G. Mixed starts: 3300, slot 7 of the first bar 3360, then 3840 and 4800 (slot 3, 5280,
+        // is past 5000). Gaps 60, 480, 960, 200 gate to 54, 432, 864, 180. Indices 0, 1 in the first bar, 0, 1 in the
+        // second: 36 40 36 40. 3300 the chord start (100), 3360 off the pulse (80), 3840 a bar start (100), 4800 a
+        // pulse (90).
+        const Document doc = docOf({evTicks(1, kG, 3300), evTicks(2, kC, 1700)});
+        CHECK(takeOf(doc, BassPattern::Arpeggio, 4, {2}) ==
+              Pins{{3300, 54, 36, 100}, {3360, 432, 40, 80}, {3840, 864, 36, 100}, {4800, 180, 40, 90}});
     }
 }
 
