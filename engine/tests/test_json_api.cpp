@@ -5180,7 +5180,7 @@ TEST_CASE("generateBass: sevenths reaches the generator") {
     CHECK(pitchesWith(nullptr) == std::vector<int>{36, 40, 43, 48, 36, 40, 43, 48});
 }
 
-TEST_CASE("generateBass: \"variation\" is Riff's take; the field's errors; any other pattern accepts one") {
+TEST_CASE("generateBass: \"variation\" is the pattern's take; the field's errors") {
     DocumentStore store = chordsAndNotes();
     const std::string variationRange = "\"variation\" must be an integer in 0..2147483647";
     for (const json& v : {json(-1), json(1.5), json(true), json(nullptr), json("x"), json(2147483648ll)}) {

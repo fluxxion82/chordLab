@@ -1226,6 +1226,14 @@ TEST_CASE("Roots takes over a two-bar C, an off-grid C and a three-bar C startin
         CHECK(takeOf(doc, BassPattern::Roots, 3, {2}) ==
               Pins{{720, 864, 36, 100}, {3840, 864, 36, 100}, {7680, 864, 36, 100}, {11520, 648, 36, 100}});
     }
+    SUBCASE("two bars of 1/4 C, [0, 1920): r2's pushed tick must stay inside its own bar") {
+        // 1/4 (960, 960, 480): the starts are 0 and the bar start 960. Over the bar b = 0, t = 0 + 960 + 480 = 1440
+        // is not before b + bar = 960, so it is not added even though it lies inside the chord; over b = 960,
+        // t = 2400 is past the end. Gaps 960, 960 give 864, 864; both are bar starts (100).
+        const Meter quarter{1, 4};
+        const Document doc = docOf({evTicks(1, kC, 2 * barTicks(quarter))}, quarter);
+        CHECK(takeOf(doc, BassPattern::Roots, 2) == Pins{{0, 864, 36, 100}, {960, 864, 36, 100}});
+    }
 }
 
 TEST_CASE("Root pulse takes over 4/4 C then G") {
@@ -1288,6 +1296,20 @@ TEST_CASE("Root pulse takes 1 and 2 in other meters") {
         // gaps 1920, 960, 960 give 1728, 864, 864; 2880 % 1920 = 960 (80).
         CHECK(takeOf(oneBarOfC({2, 2}), BassPattern::RootPulse, 2) ==
               Pins{{0, 1728, 36, 100}, {1920, 864, 36, 90}, {2880, 864, 36, 80}});
+    }
+    SUBCASE("take 1 keeps a chord's own start on an odd pulse") {
+        // G [0, 960) then C [960, 3840), scope C. C's start 960 has pulse index 1 but is kept as the chord's start
+        // (100); 1920 has index 2 and stays (90); 2880 has index 3 and goes. Gaps 960, 1920 give 864, 1728.
+        const Document doc = docOf({evTicks(1, kG, 960), evTicks(2, kC, 2880)});
+        CHECK(takeOf(doc, BassPattern::RootPulse, 1, {2}) == Pins{{960, 864, 36, 100}, {1920, 1728, 36, 90}});
+    }
+    SUBCASE("take 3 over an off-grid C, [720, 3840), after 720 ticks of G") {
+        // Rests drop 960 and 2880 (indices 1 and 3) and keep the chord's start 720 and 1920; the bar line 3840 adds the
+        // pickup 3360 (720 < 3360 and 3840 <= 3840). Gaps 1200, 1440, 480 give 1080, 1296, 432; 720 the chord's start
+        // (100), 1920 a pulse (90), 3360 % 960 = 480 (80).
+        const Document doc = docOf({evTicks(1, kG, 720), evTicks(2, kC, 3120)});
+        CHECK(takeOf(doc, BassPattern::RootPulse, 3, {2}) ==
+              Pins{{720, 1080, 36, 100}, {1920, 1296, 36, 90}, {3360, 432, 36, 80}});
     }
     SUBCASE("the last chord of a progression keeps its pickup") {
         // One bar of 4/4 C, the only chord: its own end, 3840, is a bar line it reaches, so 3360 is added.
@@ -1445,11 +1467,10 @@ TEST_CASE("every bass pattern and take keeps the track domain") {
         }
     }
     // Calls: 6 meters * 2 progressions * 2 first chords * 2 switch values = 48 documents-with-switch, each making
-    // callsPerDocument calls: every take of each pattern but Riff, whose 3 (with the counts of bass takes Task 1,
-    // Roots 8 + Root pulse 8 + six patterns of 1 + Riff 3 = 25, so 48 * 25 = 1200).
+    // callsPerDocument calls: every take of each pattern but Riff, and 3 of Riff's.
     CHECK(combinations == 6 * 2 * 2 * 2 * callsPerDocument);
     // Chords: the two progressions have 2 and 4 chords, and each call visits all of its document's chords:
-    // 6 meters * (2 + 4) * 2 first chords * 2 switch values * callsPerDocument calls (1800 with Task 1's 25).
+    // 6 meters * (2 + 4) * 2 first chords * 2 switch values * callsPerDocument calls.
     CHECK(chordsChecked == 6 * (2 + 4) * 2 * 2 * callsPerDocument);
 }
 
