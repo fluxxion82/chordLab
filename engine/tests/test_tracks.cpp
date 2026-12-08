@@ -5,9 +5,13 @@
 #include "chordlab/document.h"
 #include "chordlab/feel.h"
 #include "chordlab/generate.h"
+#include "chordlab/json_api.h"
 #include "chordlab/meter.h"
+#include "chordlab/palette.h"
 #include "chordlab/tracks.h"
 #include "chordlab/transpose.h"
+
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <climits>
@@ -3664,7 +3668,91 @@ std::size_t slot(LeadPattern p) {
     return static_cast<std::size_t>(p);
 }
 
+/// A half-rate arpeggio that strikes the whole chord at each hit.
+Feel denseArpeggio(ArpRange range) {
+    Feel feel;
+    feel.rhythm = Rhythm::Arpeggio;
+    feel.pattern = ArpPattern::Chord;
+    feel.rate = ArpRate::Half;
+    feel.range = range;
+    return feel;
+}
+
 }  // namespace
+
+TEST_CASE("generateBass: Follow feel fallback keeps its requested take in the store and snapshot") {
+    // A 4/4 Cmaj7 bar at half rate has 3840 / 240 = 16 Chord hits, 4 notes per hit, and two events per note:
+    // 33 * 16 * 4 * 2 exceeds 4096 even when the generated scope is one chord.
+    DocumentStore store;
+    for (int id = 1; id <= 33; ++id) {
+        REQUIRE(store.appendChord(chord(0, "maj7"), 4.0) == id);
+    }
+    store.setFeel(denseArpeggio(ArpRange::Two));
+    REQUIRE(compile(store.doc()).feelLimited);
+    REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+
+    std::vector<int> heldIds;
+    SUBCASE("every chord") {
+        for (int id = 1; id <= 33; ++id) {
+            heldIds.push_back(id);
+        }
+        REQUIRE(store.generateBass(1, BassPattern::FollowFeel, {}, GenerateOptions{7}));
+    }
+    SUBCASE("only chord 17") {
+        heldIds = {17};
+        REQUIRE(store.generateBass(1, BassPattern::FollowFeel, heldIds, GenerateOptions{7}));
+    }
+    // Roots take 0 writes one note per scoped chord, at offset 0 and pitch 36, for all 4 * 960 ticks at 100.
+    // Its generator supplies fresh consecutive note ids. The record and snapshot keep 7 % 4 = 3.
+    std::vector<TrackNote> held;
+    for (int id : heldIds) {
+        held.push_back(TrackNote{static_cast<int>(held.size()) + 1, 36, id, 0, kBar, 100});
+    }
+    CHECK(notesOf(store) == held);
+    CHECK(trackAt(store, 0).generated ==
+          expectedRecord(store, GenerateFamily::Bass, static_cast<int>(BassPattern::FollowFeel), 3, heldIds));
+    CHECK(trackAt(store, 0).takes.bass[slot(BassPattern::FollowFeel)] == 3);
+    const Document& doc = store.doc();
+    const auto snapshot = nlohmann::json::parse(snapshotJson(doc, buildPalette(doc.browsedKey, doc.projectKey)));
+    CHECK(snapshot.at("tracks").at(0).at("generated") ==
+          nlohmann::json({{"family", "bass"}, {"pattern", "followFeel"}, {"take", 3}, {"takeCount", 4}}));
+}
+
+TEST_CASE("generateBass: doubled Follow feel is refused whole over the track limits") {
+    DocumentStore store;
+    std::size_t expectedSingleNotes = 0;
+    std::string expectedRefusal;
+    SUBCASE("onsets per beat") {
+        // One 7/8 bar has 3360 / 120 = 28 half-rate Chord hits, with 960 / 120 = 8 in one quarter-note beat.
+        // Each hit plays the bass class. Take 2 asks for 8 * 2 = 16 onsets in that beat, above the cap of 15.
+        store.setMeter({7, 8});
+        REQUIRE(store.appendChord(kC, 3.5) == 1);
+        expectedSingleNotes = 28;
+        expectedRefusal = kOnsetMessage;
+    }
+    SUBCASE("notes per track") {
+        // 33 bars of 4/4 give 33 * (3840 / 240) = 528 hits, so 1056 doubled notes exceed 1024.
+        // Eight onsets per beat and 528 * 3 * 2 = 3168 chord events stay within their respective budgets.
+        for (int id = 1; id <= 33; ++id) {
+            REQUIRE(store.appendChord(kC, 4.0) == id);
+        }
+        expectedSingleNotes = 528;
+        expectedRefusal = "At most " + std::to_string(kMaxNotesPerTrack) + " notes per track";
+    }
+    store.setFeel(denseArpeggio(ArpRange::One));
+    REQUIRE_FALSE(compile(store.doc()).feelLimited);
+    REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+    REQUIRE(store.generateBass(1, BassPattern::Roots, {1}));
+    const DocumentStore reference = store;
+    std::string refusal;
+    CHECK_FALSE(store.generateBass(1, BassPattern::FollowFeel, {}, GenerateOptions{2}, &refusal));
+    CHECK(refusal == expectedRefusal);
+    checkRefused(store, reference);
+
+    REQUIRE(store.generateBass(1, BassPattern::FollowFeel, {}, GenerateOptions{0}, &refusal));
+    CHECK(refusal.empty());
+    CHECK(notesOf(store).size() == expectedSingleNotes);
+}
 
 TEST_CASE("generate records: one step writes the record and the take with the notes") {
     // Stepwise has one take, so variation 5 reduces to take 0; every chord is the scope {1, 2, 3}, ascending.

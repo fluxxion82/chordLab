@@ -106,19 +106,29 @@ struct ChordNotes {
 };
 
 /// The next walking pitch after `from` in direction `direction` (+1 up, -1 down): the nearest pitch strictly beyond
-/// `from` that way in kBassLowest..kWalkingHighest whose pitch class is a chord tone. With none that way the line
+/// `from` that way in kBassLowest..kWalkingHighest whose pitch class is set in `tones`. With none that way the line
 /// reverses (`direction` flips and stays flipped) and takes the nearest the other way; with none at all (never with a
 /// chord of two or more pitch classes over this range) it repeats `from`.
-int walkStep(int from, int& direction, const std::vector<bool>& tone) {
+int walkStep(int from, int& direction, unsigned tones) {
     for (int attempt = 0; attempt < 2; ++attempt) {
         for (int p = from + direction; p >= kBassLowest && p <= kWalkingHighest; p += direction) {
-            if (tone[static_cast<std::size_t>(mod12(p))]) {
+            if ((tones & (1u << mod12(p))) != 0) {
                 return p;
             }
         }
         direction = -direction;
     }
     return from;  // both ways empty: two flips left the direction as it was
+}
+
+/// Walking's approach to the next sounding bass (generate takes design K11): semitone below (above at the floor),
+/// semitone above, or the perfect fifth of `next`, placed below when it fits and above otherwise.
+int walkingApproach(int next, int approach) noexcept {
+    switch (approach) {
+        case 0: return next == kBassLowest ? kApproachFromAbove : next - 1;
+        case 1: return next + 1;
+        default: return next - 5 >= kBassLowest ? next - 5 : next + 7;
+    }
 }
 
 /// `above(B, pc)` (generators design G3, G4): the pitch of class `pc` in `bass`..`bass + 11`.
@@ -464,7 +474,11 @@ std::vector<BassHit> bassGridHits(Meter meter, int s, int e, int step, bool full
     return finalizeHits(meter, gridStarts(s, e, step), e, fullGap ? HitGate::FullGap : HitGate::Gated);
 }
 
-ColourTone colourTone(const Chord& chord, const Key& projectKey) {
+namespace {
+
+/// `colourTone` with the chord's guide shared by the caller (Walking's scale steps, generate takes design K11).
+/// Only the search for a colour outside the chord needs the guide, so build it there when absent.
+ColourTone colourTone(const Chord& chord, const Key& projectKey, std::optional<Guide>& chordGuide) {
     assert(chord.type != nullptr);
     assert(chord.root >= 0 && chord.root < 12);
     const ChordType& type = *chord.type;
@@ -487,7 +501,7 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey) {
         return {mod12(chord.root + *sixth), true};
     }
     // Step 3: the chord scale's tone on the letter six steps above the root's, 9..11 semitones up and not Avoid.
-    const Guide guide = harmonicGuide(chord, projectKey);
+    const Guide& guide = chordGuide ? *chordGuide : chordGuide.emplace(harmonicGuide(chord, projectKey));
     const char rootLetter = guide.name[static_cast<std::size_t>(chord.root)][0];
     const char seventhLetter = static_cast<char>('A' + (rootLetter - 'A' + 6) % 7);
     std::optional<int> best;  // semitones above the root
@@ -504,6 +518,13 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey) {
     }
     // Step 4: the flat seventh.
     return {mod12(chord.root + (best ? *best : 10)), false};
+}
+
+}  // namespace
+
+ColourTone colourTone(const Chord& chord, const Key& projectKey) {
+    std::optional<Guide> guide;
+    return colourTone(chord, projectKey, guide);
 }
 
 std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern,
@@ -617,6 +638,9 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
                 break;
             }
             case BassPattern::FollowFeel: {
+                // Pulse only q = take % 2, octave o = take / 2 (generate takes design K11).
+                const bool pulseOnly = take % 2 == 1;
+                const bool octave = take / 2 == 1;
                 const std::vector<int>& voicing = voiced[i];
                 const bool arpeggio = doc.feel.rhythm == Rhythm::Arpeggio;
                 const std::vector<int> list =
@@ -631,13 +655,18 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
                     const int start = std::max(h.start, s);
                     const int end = std::min(h.end, e);
                     // Raw hits: a short one is dropped, never stretched over the rest after it.
-                    if (plays && end - start >= kMinBassHitTicks) {
+                    if (plays && end - start >= kMinBassHitTicks && (!pulseOnly || start % pulse == 0)) {
                         notes.add(start, end - start, bass, h.velocity);
+                        if (octave) {
+                            notes.add(start, end - start, bass + 12, h.velocity);
+                        }
                     }
                 }
                 break;
             }
             case BassPattern::Walking: {
+                // Start direction d = take % 2, approach a = (take / 2) % 3, steps t = take / 6 (K11).
+                const int approach = (take / 2) % 3;
                 const std::vector<BassHit> hits = bassGridHits(doc.meter, s, e, pulse, true);
                 // The next chord in the document, in the scope or not; past the last, the first only under Loop
                 // (read now: the line is baked).
@@ -647,28 +676,25 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
                 } else if (doc.progressionLoop) {
                     next = bassOf(0);
                 }
-                std::vector<bool> tone(12, false);
-                for (PitchClass pc : pitchClasses(event.chord)) {
-                    tone[static_cast<std::size_t>(mod12(pc))] = true;
+                std::optional<Guide> guide;
+                unsigned tones = 0;
+                if (take / 6 == 1) {
+                    guide.emplace(harmonicGuide(event.chord, doc.projectKey));
+                    tones = guide->scaleMask;
                 }
-                // Add sevenths (G9): a chord without a colour of its own steps through its colour note too. Off, the
-                // set is the chord's pitch classes exactly, as before the switch existed.
+                for (PitchClass pc : pitchClasses(event.chord)) {
+                    tones |= 1u << pc;
+                }
+                // Add sevenths (G9) adds the colour to the set. A chord's own colour is already in it.
                 if (options.sevenths) {
-                    const ColourTone colour = colourTone(event.chord, doc.projectKey);
-                    if (!colour.own) {
-                        tone[static_cast<std::size_t>(colour.pitchClass)] = true;
-                    }
+                    tones |= 1u << colourTone(event.chord, doc.projectKey, guide).pitchClass;
                 }
                 int pitch = bass;
-                int direction = 1;
+                int direction = take % 2 == 0 ? 1 : -1;
                 for (std::size_t k = 0; k < hits.size(); ++k) {
                     if (k > 0) {
-                        const bool approach = next && hits.size() >= 2 && k + 1 == hits.size();
-                        if (approach) {
-                            pitch = *next == kBassLowest ? kApproachFromAbove : *next - 1;
-                        } else {
-                            pitch = walkStep(pitch, direction, tone);
-                        }
+                        pitch = next && k + 1 == hits.size() ? walkingApproach(*next, approach)
+                                                             : walkStep(pitch, direction, tones);
                     }
                     notes.add(hits[k].start, hits[k].length, pitch, hits[k].velocity);
                 }

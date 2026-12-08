@@ -33,9 +33,8 @@ constexpr int kRiffVariationCount = 64;
 
 /// How many takes bass `pattern` has; `GenerateOptions::variation` is reduced modulo it (generate takes design K8,
 /// K10, K11; the counts follow the bass takes plan's tables): Roots, RootPulse, RootFifth, Octaves, Arpeggio and
-/// RootFifthSeventh have 8, Riff has `kRiffVariationCount` (64), and every other pattern has 1 until its takes are
-/// built. The one table of bass
-/// take counts: the store, the JSON layer and the editor read it. A value outside the enum has 1.
+/// RootFifthSeventh have 8, FollowFeel has 4, Walking has 12, and Riff has `kRiffVariationCount` (64). The one table
+/// of bass take counts: the store, the JSON layer and the editor read it. A value outside the enum has 1.
 constexpr int takeCount(BassPattern pattern) noexcept {
     switch (pattern) {
         case BassPattern::Roots:
@@ -45,11 +44,12 @@ constexpr int takeCount(BassPattern pattern) noexcept {
         case BassPattern::Arpeggio:
         case BassPattern::RootFifthSeventh:
             return 8;
+        case BassPattern::FollowFeel:
+            return 4;
+        case BassPattern::Walking:
+            return 12;
         case BassPattern::Riff:
             return kRiffVariationCount;
-        case BassPattern::FollowFeel:
-        case BassPattern::Walking:
-            return 1;
     }
     return 1;
 }
@@ -212,8 +212,8 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey);
 /// each chord's notes by start. An empty scope means every chord; ids no chord has are skipped and a repeat counts
 /// once (the store refuses an unknown id before it calls this). Each chord is handled on its own, so a non-contiguous
 /// scope works. Pure: it reads the document (chords, voicings, meter, feel, Loop, and for `Arpeggio`,
-/// `RootFifthSeventh`, `Riff` and (with `options.sevenths`) `Walking` the project key, through `colourTone`), never a
-/// track, so the store can apply the result to a track of any role.
+/// `RootFifthSeventh`, `Riff` and `Walking` the project key, through `colourTone` or the chord scale), never a track,
+/// so the store can apply the result to a track of any role.
 ///
 /// Common to every pattern: a chord spans its canonical boundaries [s, e) (`chordBoundaryTicks`, D3); `B`, the
 /// sounding bass, is the lowest note of the voicing `voicings(doc)` gives the chord (auto voice-leading and inversions
@@ -265,18 +265,27 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey);
 ///   and the upper octave count) under an arpeggio, else the voicing. A hit is kept when any of its pitches has `B`'s
 ///   pitch class; it becomes one note at `B` with the hit's raw start, end and velocity (no accents), clipped to the
 ///   span; strum and humanise are ignored. Hits under `kMinBassHitTicks` are dropped and rests are never bridged (the
-///   exception to the short-hit rule); no qualifying hit means no note. When the whole document's feel is over budget
-///   (`compile(doc).feelLimited`) every chord gets `Roots` instead (the chords then play as block chords too).
-/// - `Walking`: `bassGridHits` on the pulse with `fullGap`; pulse accents. The first hit is `B`; the line starts
-///   going up and each following hit takes the nearest pitch strictly above the previous one (below, going down) in
-///   `kBassLowest`..`kWalkingHighest` whose pitch class is a chord tone (`pitchClasses`); with none that way it
-///   reverses and keeps the new direction. With `options.sevenths` on and a chord without a seventh or sixth of its own
-///   (generators design G9), the pitch class of its colour note (`colourTone(chord, doc.projectKey)`) counts as a
-///   chord tone too; nothing else changes. With at least two hits and a next chord, the last hit is instead a
-///   chromatic approach to the next chord's placed bass `N`: `N - 1`, or 29 when `N` is `kBassLowest` (28). The next
+///   exception to the short-hit rule); no qualifying hit means no note. 4 takes (generate takes design K11):
+///   pulse only `q = v % 2`, octave `o = v / 2`. With q 1, keep only hits whose clipped start is a multiple of
+///   `pulse`. With o 1, each kept note at `B` is followed by one at `B + 12` with the same start, length and velocity.
+///   The store counts both voices toward every track limit (notes, onsets per beat, polyphony) and refuses the whole
+///   write if any is exceeded. When the whole document's feel is over budget (`compile(doc).feelLimited`), every take
+///   plays `Roots` take 0 in scope (the chords play as block chords). The store records the requested
+///   `FollowFeel` take.
+/// - `Walking`: `bassGridHits` on the pulse with `fullGap`; pulse accents. The first hit is `B`; in take 0 the line
+///   starts going up and each following hit takes the nearest pitch strictly above the previous one (below, going
+///   down) in `kBassLowest`..`kWalkingHighest` whose pitch class is a chord tone (`pitchClasses`); with none that way
+///   it reverses and keeps the new direction. With `options.sevenths` on and a chord without a seventh or sixth of
+///   its own (generators design G9), the pitch class of its colour note (`colourTone(chord, doc.projectKey)`) counts
+///   as a chord tone too. With at least two hits and a next chord, the last hit is instead an approach to the next
+///   chord's placed bass `N`: take 0 plays `N - 1`, or 29 when `N` is `kBassLowest` (28). The next
 ///   chord is the document's next chord, in the scope or not; after the last chord, the first chord when the
 ///   document's Loop (`progressionLoop`) is on, else none (the walk continues to the end). A one-hit chord plays `B`;
-///   repeated pitches stay separate notes.
+///   repeated pitches stay separate notes. 12 takes (generate takes design K11): start direction `d = v % 2` (0 up,
+///   1 down), approach `a = (v / 2) % 3`, steps `t = v / 6`. a0 approaches as take 0, a1 plays `N + 1`, and a2
+///   plays the perfect fifth of the next sounding bass: `N - 5` when that is at least `kBassLowest`, else `N + 7`.
+///   t0 steps through the chord tones and added colour as above. t1 adds the chord scale
+///   (`harmonicGuide(chord, doc.projectKey).scaleMask`, read once per chord) to the same set.
 /// - `Arpeggio` (generators design G3): `bassGridHits` on the subdivision, gated; Octaves' hits and accents. The cycle
 ///   `P`: the pitch classes of the root, the third (`guideToneClasses(chord).first`: the structural third, else the 4
 ///   of a sus4, else the 2 of a sus2, else the root), the `structuralFifth` when the type has one, and the colour note
@@ -313,10 +322,10 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey);
 ///   bass; Cmaj7/B: tones 35 43 47, the colour being the bass.) No hash, id or random number: the same take over the
 ///   same chords writes the same notes.
 /// Root-fifth's and Octaves' alternations stay counted from each chord's first hit, not restarted at bar lines.
-/// `options.sevenths` is read by `Arpeggio`, `Walking` and `Riff`; `options.variation` by every pattern with more than
-/// one take (the store refuses a negative one and reduces every non-negative one modulo `takeCount(pattern)`, generate
-/// takes design K8; a negative value is reduced mathematically here). The result is baked: a later chord, feel or Loop
-/// change does not regenerate it. The document must satisfy the store's invariants (as for `compile`).
+/// `Arpeggio`, `Walking` and `Riff` read `options.sevenths`. Every pattern reads `options.variation`. The store
+/// refuses a negative variation and reduces every non-negative one modulo `takeCount(pattern)` (generate takes
+/// design K8). Direct calls reduce negative variations mathematically as well. A later chord, feel or Loop change
+/// does not regenerate the result. The document must satisfy the store's invariants (as for `compile`).
 std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern,
                                         const std::vector<int>& scopeEventIds, GenerateOptions options = {});
 

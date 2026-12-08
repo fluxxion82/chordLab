@@ -1771,6 +1771,152 @@ TEST_CASE("Arpeggio: takes pairwise different over 4/4 C then G, repeatable, tak
     CHECK(takeOf(doc, BassPattern::Arpeggio, 8) == takes[0]);
 }
 
+TEST_CASE("Walking takes: start direction and approaches over 4/4 C then G") {
+    const Document doc = docOf({ev(1, kC, 4.0), ev(2, kG, 4.0)});
+    // Four full pulse gaps of 960 per bar, velocity 100 at its start and 90 elsewhere. Take 1 starts down from
+    // C (36): G (31), E (28), then N - 1 = 31 - 1 = 30. G starts down at 31 but its D below is 26, so it
+    // reverses and walks B (35), D (38), G (43) with Loop off.
+    CHECK(takeOf(doc, BassPattern::Walking, 1) ==
+          Pins{{0, 960, 36, 100}, {960, 960, 31, 90}, {1920, 960, 28, 90}, {2880, 960, 30, 90},
+               {3840, 960, 31, 100}, {4800, 960, 35, 90}, {5760, 960, 38, 90}, {6720, 960, 43, 90}});
+    // Takes 2 and 3 approach from above (31 + 1) after the first three pitches of the ascending or descending triad.
+    CHECK(pitchesOf(takeOf(doc, BassPattern::Walking, 2, {1})) == Ints{36, 40, 43, 32});
+    CHECK(pitchesOf(takeOf(doc, BassPattern::Walking, 3, {1})) == Ints{36, 31, 28, 32});
+    // Take 4 approaches from the fifth above G (31 + 7), since 31 - 5 = 26 is below the register.
+    CHECK(pitchesOf(takeOf(doc, BassPattern::Walking, 4, {1})) == Ints{36, 40, 43, 38});
+    // With A next, the fifth below fits exactly (33 - 5 = 28). Take 5 starts down (36, 31, 28).
+    const Document aNext = docOf({ev(1, kC, 4.0), ev(2, chordOf(9, "maj"), 4.0)});
+    CHECK(pitchesOf(takeOf(aNext, BassPattern::Walking, 5, {1})) == Ints{36, 31, 28, 28});
+    // C/E puts E at 28, so its sounding bass's fifth is 28 + 7 = 35, even with the next chord out of scope.
+    const Document inversion = docOf({ev(1, kC, 4.0), ev(2, kC, 4.0, 100, 1)});
+    CHECK(pitchesOf(takeOf(inversion, BassPattern::Walking, 4, {1})) == Ints{36, 40, 43, 35});
+    // Take 2 (a1) plays N + 1 = 28 + 1 = 29 before C/E: N == 28 is a special case for a0 only.
+    CHECK(pitchesOf(takeOf(inversion, BassPattern::Walking, 2, {1})) == Ints{36, 40, 43, 29});
+    // With Ab next (32), the fifth below would be 32 - 5 = 27 < 28, so take 4 plays the fifth above, 32 + 7 = 39.
+    const Document abNext = docOf({ev(1, kC, 4.0), ev(2, chordOf(8, "maj"), 4.0)});
+    CHECK(pitchesOf(takeOf(abNext, BassPattern::Walking, 4, {1})) == Ints{36, 40, 43, 39});
+    // With F next (29), take 0's approach is N - 1 = 28: only N == 28 itself plays 29.
+    const Document fNext = docOf({ev(1, kC, 4.0), ev(2, chordOf(5, "maj"), 4.0)});
+    CHECK(pitchesOf(takeOf(fNext, BassPattern::Walking, 0, {1})) == Ints{36, 40, 43, 28});
+    // Take 6 adds the C-major scale. C walks C D E (36, 38, 40) then G - 1 = 30. G walks G A B C (31, 33, 35, 36).
+    CHECK(pitchesOf(takeOf(doc, BassPattern::Walking, 6)) == Ints{36, 38, 40, 30, 31, 33, 35, 36});
+
+    // One kept hit is always the bass, even before a fifth approach to G. It fills the 240-tick chord.
+    const Document oneHit = docOf({ev(1, kC, 0.25), ev(2, kG, 4.0)});
+    CHECK(takeOf(oneHit, BassPattern::Walking, 4, {1}) == Pins{{0, 240, 36, 100}});
+}
+
+TEST_CASE("Walking take 7: three bars of 7/8 turn at both ends of the register") {
+    // The C-major scale from C (36) down to E (28), back up to E (52), then down to D (50). With Loop off
+    // the final hit is still a step. Three bars give 3 * 7 hits that fill their 480-tick gaps, with velocity
+    // 100 at multiples of 3360 and 90 on the other pulses.
+    const Document doc = docOf({ev(1, kC, 3 * 3.5)}, {7, 8});
+    CHECK(takeOf(doc, BassPattern::Walking, 7) ==
+          Pins{{0, 480, 36, 100}, {480, 480, 35, 90}, {960, 480, 33, 90}, {1440, 480, 31, 90},
+               {1920, 480, 29, 90}, {2400, 480, 28, 90}, {2880, 480, 29, 90},
+               {3360, 480, 31, 100}, {3840, 480, 33, 90}, {4320, 480, 35, 90}, {4800, 480, 36, 90},
+               {5280, 480, 38, 90}, {5760, 480, 40, 90}, {6240, 480, 41, 90},
+               {6720, 480, 43, 100}, {7200, 480, 45, 90}, {7680, 480, 47, 90}, {8160, 480, 48, 90},
+               {8640, 480, 50, 90}, {9120, 480, 52, 90}, {9600, 480, 50, 90}});
+}
+
+TEST_CASE("Walking scale steps use the chord scale and keep Add sevenths") {
+    // E7 in C major replaces G with G# (32), giving the ascending pitches E F G# A (28, 29, 32, 33).
+    const Document e7 = docOf({ev(1, chordOf(4, "7"), 4.0)});
+    CHECK(pitchesOf(takeOf(e7, BassPattern::Walking, 6)) == Ints{28, 29, 32, 33});
+
+    // Eight pulses of C major from 36 walk C D E F G A B C. The added B (47) is already in the scale.
+    const Document c = docOf({ev(1, kC, 8.0)});
+    CHECK(pitchesOf(takeOf(c, BassPattern::Walking, 6)) == Ints{36, 38, 40, 41, 43, 45, 47, 48});
+    CHECK(generated(c, BassPattern::Walking, {}, GenerateOptions{6, true}) == takeOf(c, BassPattern::Walking, 6));
+
+    // Eaug in C Phrygian: E replaces Eb, G# and B# already sound as Ab and C. Db is Avoid above C, so the
+    // colour falls back to E + 10 = D. The scale walks E F G Ab Bb C Db E, and adding D (38) between Db (37)
+    // and E (40) changes the eighth pulse.
+    Document aug = docOf({ev(1, chordOf(4, "aug"), 8.0)});
+    aug.projectKey = {{'C', 0}, Mode::Phrygian};
+    CHECK(pitchesOf(takeOf(aug, BassPattern::Walking, 6)) == Ints{28, 29, 31, 32, 34, 36, 37, 40});
+    CHECK(pitchesOf(generated(aug, BassPattern::Walking, {}, GenerateOptions{6, true})) ==
+          Ints{28, 29, 31, 32, 34, 36, 37, 38});
+}
+
+TEST_CASE("Walking takes: Loop approaches the first chord and variation reduces modulo 12") {
+    // The second chord is scoped alone, but Loop targets the first bass C (36). G walks 31, 35, 38, then
+    // 36 - 1, 36 + 1 or 36 - 5 for approaches 0, 1 or 2.
+    const Document loop = docOf({ev(1, kC, 4.0), ev(2, kG, 4.0)}, {4, 4}, {}, true);
+    CHECK(pitchesOf(takeOf(loop, BassPattern::Walking, 0, {2})) == Ints{31, 35, 38, 35});
+    CHECK(pitchesOf(takeOf(loop, BassPattern::Walking, 2, {2})) == Ints{31, 35, 38, 37});
+    CHECK(pitchesOf(takeOf(loop, BassPattern::Walking, 4, {2})) == Ints{31, 35, 38, 31});
+
+    // For 32-bit int: -1 % 12 = -1 and INT_MIN % 12 = -8, normalized by adding 12.
+    // 64 = 5 * 12 + 4 and INT_MAX = 178956970 * 12 + 7.
+    CHECK(takeOf(loop, BassPattern::Walking, -1) == takeOf(loop, BassPattern::Walking, 11));
+    CHECK(takeOf(loop, BassPattern::Walking, INT_MIN) == takeOf(loop, BassPattern::Walking, 4));
+    CHECK(takeOf(loop, BassPattern::Walking, 64) == takeOf(loop, BassPattern::Walking, 4));
+    CHECK(takeOf(loop, BassPattern::Walking, INT_MAX) == takeOf(loop, BassPattern::Walking, 7));
+}
+
+TEST_CASE("Follow feel takes: pulse filtering and octave pairs preserve raw hits") {
+    const Document doc = docOf({ev(1, kC, 2.0)}, {4, 4}, arp(ArpPattern::Up, ArpRate::Half));
+    // Up on C E G plays C (36) on every third 240-tick hit, at 0, 720 and 1440. Each gates to 216.
+    // Take 1 keeps only multiples of pulse 960. Take 2 puts 36 + 12 = 48 after each low note, and take 3 does both.
+    CHECK(takeOf(doc, BassPattern::FollowFeel, 1) == Pins{{0, 216, 36, 100}});
+    CHECK(takeOf(doc, BassPattern::FollowFeel, 2) ==
+          Pins{{0, 216, 36, 100}, {0, 216, 48, 100}, {720, 216, 36, 80}, {720, 216, 48, 80},
+               {1440, 216, 36, 80}, {1440, 216, 48, 80}});
+    CHECK(takeOf(doc, BassPattern::FollowFeel, 3) == Pins{{0, 216, 36, 100}, {0, 216, 48, 100}});
+    // In 7/8 C spans [240, 960). Pulse 480 is absolute: take 3 drops the chord start (240), keeps 480,
+    // then doubles it. The next raw boundary is 960, giving length 480 * 9 / 10 = 432 at pulse velocity 90.
+    const Document offGrid = docOf({evTicks(1, kG, 240), evTicks(2, kC, 720)}, {7, 8}, Feel{Rhythm::Pulse});
+    CHECK(takeOf(offGrid, BassPattern::FollowFeel, 3, {2}) == Pins{{480, 432, 36, 90}, {480, 432, 48, 90}});
+
+    // Take 2 considers both starts before the length check. The first gap gates to 33 * 9 / 10 = 29, below the
+    // 30-tick minimum. The next lasts (1200 - 960) * 9 / 10 = 216 and is doubled at 36 and 48.
+    const Document shortHit = docOf({evTicks(1, kG, 927), evTicks(2, kC, 273)}, {4, 4}, Feel{Rhythm::Pulse});
+    CHECK(takeOf(shortHit, BassPattern::FollowFeel, 2, {2}) == Pins{{960, 216, 36, 90}, {960, 216, 48, 90}});
+    // A gap of 34 gates to exactly 30, keeping both voices at the off-grid start 926 with chord velocity 100.
+    const Document minimum = docOf({evTicks(1, kG, 926), evTicks(2, kC, 274)}, {4, 4}, Feel{Rhythm::Pulse});
+    CHECK(takeOf(minimum, BassPattern::FollowFeel, 2, {2}) ==
+          Pins{{926, 30, 36, 100}, {926, 30, 48, 100}, {960, 216, 36, 90}, {960, 216, 48, 90}});
+}
+
+TEST_CASE("Follow feel takes: an over-budget feel writes held roots for every take") {
+    // 33 bars of Cmaj7 at half rate, Chord, two octaves: 33 * 16 hits * 4 notes * 2 events exceeds 4096.
+    // Every take writes the one held root per bar, length 4 * 960 = 3840, C at 36, velocity 100.
+    std::vector<ChordEvent> bars;
+    Pins expected;
+    for (int i = 0; i < 33; ++i) {
+        bars.push_back(ev(i + 1, chordOf(0, "maj7"), 4.0));
+        expected.push_back(Pin{i * 3840, 3840, 36, 100});
+    }
+    const Document doc = docOf(bars, {4, 4}, arp(ArpPattern::Chord, ArpRate::Half, ArpRange::Two));
+    REQUIRE(compile(doc).feelLimited);
+    for (int take = 0; take < 4; ++take) {
+        CAPTURE(take);
+        CHECK(takeOf(doc, BassPattern::FollowFeel, take) == expected);
+    }
+}
+
+TEST_CASE("Walking and Follow feel: takes pairwise different over 4/4 C then G and repeatable") {
+    const Document doc = docOf({ev(1, kC, 4.0), ev(2, kG, 4.0)}, {4, 4}, arp(ArpPattern::Up, ArpRate::Half));
+    for (const auto pattern : {BassPattern::Walking, BassPattern::FollowFeel}) {
+        CAPTURE(bassPatternName(pattern));
+        // Walking: 2 start directions * 3 approaches * 2 step sets. Follow feel: 2 hit sets * 2 octave choices.
+        const int count = pattern == BassPattern::Walking ? 12 : 4;
+        std::vector<Pins> takes;
+        for (int take = 0; take < count; ++take) {
+            CAPTURE(take);
+            const Pins pins = takeOf(doc, pattern, take);
+            CHECK(takeOf(doc, pattern, take) == pins);
+            for (std::size_t earlier = 0; earlier < takes.size(); ++earlier) {
+                CAPTURE(earlier);
+                CHECK_FALSE(pins == takes[earlier]);
+            }
+            takes.push_back(pins);
+        }
+    }
+}
+
 TEST_CASE("every bass pattern and take keeps the track domain") {
     // Every bass pattern and every take (Riff's 0, 9 and 63; bass takes plan, Task 1): whatever the meter, progression,
     // first chord length, sevenths and take, every note lies inside its chord, lasts at least kMinBassHitTicks and
@@ -1989,7 +2135,7 @@ TEST_CASE("takeCount: each bass pattern's count of the table, 64 for the lead ri
     CHECK(takeCount(LeadPattern::PentatonicRiff) == kMotifVariationCount);
     // The bass takes plan's counts (generate takes design K11, K13), in enum order: Roots, RootPulse, RootFifth,
     // Octaves, FollowFeel, Walking, Arpeggio, RootFifthSeventh, Riff. Each task of the plan sets its patterns here.
-    constexpr std::array<int, kBassPatternCount> kExpectedBassTakes{8, 8, 8, 8, 1, 1, 8, 8, 64};
+    constexpr std::array<int, kBassPatternCount> kExpectedBassTakes{8, 8, 8, 8, 4, 12, 8, 8, 64};
     for (int i = 0; i < kBassPatternCount; ++i) {
         const auto p = static_cast<BassPattern>(i);
         CAPTURE(bassPatternName(p));
