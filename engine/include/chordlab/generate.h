@@ -32,9 +32,26 @@ constexpr int kBassPatternCount = 9;
 constexpr int kRiffVariationCount = 64;
 
 /// How many takes bass `pattern` has; `GenerateOptions::variation` is reduced modulo it (generate takes design K8,
-/// K10): `kRiffVariationCount` for Riff, 1 for every other pattern.
+/// K10, K11; the counts follow the bass takes plan's tables): Roots, RootPulse, RootFifth, Octaves, Arpeggio and
+/// RootFifthSeventh have 8, FollowFeel has 4, Walking has 12, and Riff has `kRiffVariationCount` (64). The one table
+/// of bass take counts: the store, the JSON layer and the editor read it. A value outside the enum has 1.
 constexpr int takeCount(BassPattern pattern) noexcept {
-    return pattern == BassPattern::Riff ? kRiffVariationCount : 1;
+    switch (pattern) {
+        case BassPattern::Roots:
+        case BassPattern::RootPulse:
+        case BassPattern::RootFifth:
+        case BassPattern::Octaves:
+        case BassPattern::Arpeggio:
+        case BassPattern::RootFifthSeventh:
+            return 8;
+        case BassPattern::FollowFeel:
+            return 4;
+        case BassPattern::Walking:
+            return 12;
+        case BassPattern::Riff:
+            return kRiffVariationCount;
+    }
+    return 1;
 }
 
 /// Whether bass `pattern` has takes (reads `GenerateOptions::variation`): more than one.
@@ -195,8 +212,8 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey);
 /// each chord's notes by start. An empty scope means every chord; ids no chord has are skipped and a repeat counts
 /// once (the store refuses an unknown id before it calls this). Each chord is handled on its own, so a non-contiguous
 /// scope works. Pure: it reads the document (chords, voicings, meter, feel, Loop, and for `Arpeggio`,
-/// `RootFifthSeventh`, `Riff` and (with `options.sevenths`) `Walking` the project key, through `colourTone`), never a
-/// track, so the store can apply the result to a track of any role.
+/// `RootFifthSeventh`, `Riff` and `Walking` the project key, through `colourTone` or the chord scale), never a track,
+/// so the store can apply the result to a track of any role.
 ///
 /// Common to every pattern: a chord spans its canonical boundaries [s, e) (`chordBoundaryTicks`, D3); `B`, the
 /// sounding bass, is the lowest note of the voicing `voicings(doc)` gives the chord (auto voice-leading and inversions
@@ -205,31 +222,71 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey);
 /// a hit whose bar number (`start / barTicks(meter)`) differs from the previous hit's, else the previous hit's index
 /// plus one. It is counted over the hits the pattern keeps (`bassGridHits`, or `finalizeHits` for Riff), so a pruned
 /// bar-start candidate cannot skip the restart.
-/// - `Roots`: one note (s, e - s), `B`, velocity 100.
-/// - `RootPulse`: `bassGridHits` on the pulse (`pulseTicks`), every hit `B`.
-/// - `RootFifth`: the same hits; even hits (0, 2, ...) `B`, odd hits the chord's `structuralFifth` placed at
-///   `B + mod12(root + fifth - bassPitchClass)`, so under an inversion it is the bass and the fifth above it (0, the
-///   fifth itself in the bass, repeats `B`, and so does a type without a fifth). The alternation restarts at each
-///   chord.
-/// - `Octaves`: `bassGridHits` on the subdivision (`subdivisionTicks`); even hits `B`, odd hits `B + 12`, restarting
-///   at each chord.
+/// **Takes** (generate takes design K10, K11): the take `v` is `options.variation` reduced modulo
+/// `takeCount(pattern)`, mathematically (a negative value included), from the pattern requested (before Follow feel's
+/// fallback, which plays take 0 of `Roots`). Take 0 of every pattern is the pattern as described first below. In
+/// the takes' rules, `bar`, `pulse` and `sub` are the meter's `barTicks`, `pulseTicks` and `subdivisionTicks`; the
+/// *bar starts in the chord* are the multiples of `bar` strictly inside (s, e); the *bars of the chord* are the
+/// multiples `b` of `bar` from `(s / bar) * bar` while `b < e`. A grid-based take's candidate starts are collected,
+/// sorted ascending and deduplicated, then given to `finalizeHits` (gated unless the rule says otherwise, with the
+/// rule's gap cap), so accents are `gridAccent` and the short-hit rule applies; Roots held (r0) and every Follow feel
+/// take keep their own lengths and velocities, as their rules say. No hash, id or random number chooses a take.
+/// - `Roots`: one note (s, e - s), `B`, velocity 100. 8 takes: rhythm `r = v % 4`, octave `o = v / 4`; every note
+///   plays `P`, `B` with o 0 and `B + 12` with o 1. r0 held: the one note (s, e - s, P, 100), not `finalizeHits`.
+///   r1 restruck every half bar: `s`, the bar starts in the chord, and for each bar `b` of the chord the tick
+///   `m = b + ((bar / pulse) / 2) * pulse` when `m > b` and `s < m < e` (none in a meter of one pulse per bar); no
+///   cap. r2 pushed: `s`, the bar starts in the chord, and for each bar `b` the tick `t = b + pulse + sub` (the "and"
+///   of 2) when `t < b + bar` and `s < t < e`; no cap. r3 short hit with rest: `s` and the bar starts in the chord,
+///   each gap capped at `pulse`. (4/4 C over [0, 3840): take 1 (0, 1728, 36, 100), (1920, 1728, 36, 90); take 2
+///   (0, 1296, 36, 100), (1440, 2160, 36, 80); take 3 (0, 864, 36, 100).)
+/// - `RootPulse`: `bassGridHits` on the pulse (`pulseTicks`), every hit `B`. 8 takes: rests `a = v % 2`, pickups
+///   `p = (v / 2) % 2`, short `h = v / 4`. The starts are `gridStarts(s, e, pulse)`; with a 1, every one but `s`
+///   whose pulse index in its bar, `(t % bar) / pulse`, is odd is dropped (4/4: beats 2 and 4); then, with p 1, for
+///   every multiple `b` of `bar` with `s < b - sub` and `b <= e`, the pickup `b - sub` is added (one subdivision
+///   before each bar line the chord reaches, its own end included). Gated, each gap capped at `sub` with h 1, else
+///   uncapped. Every hit `B`.
+/// - `RootFifth`: take 0 alternates `B` and `upper` on gated pulses, where `upper = above(B, root + fifth)` for the
+///   chord's `structuralFifth` and `upper = B` without one. 8 takes (generate takes design K11): figure `f = v % 2`,
+///   rhythm `r = (v / 2) % 2`, fifth below `l = v / 4`. With l 0 the pair `(R, F)` is `(B, upper)`. With l 1 it is
+///   `(B, B)` when `upper == B`, `(B, upper - 12)` when `upper - 12 >= kBassLowest`, else `(B + 12, upper)`.
+///   `O = R + 12` when `R + 12 <= kWalkingHighest`, else `R - 12`. f0 cycles `[R, F]`, f1 `[R, F, O, F]`, counted
+///   from the chord's first kept hit across bar lines. r0 uses `bassGridHits` on the pulse, gated; r1 uses
+///   `slotStarts(meter, s, e, {0, 3, 4, 7})` with `finalizeHits`, gated and uncapped.
+/// - `Octaves`: take 0 is `bassGridHits` on the subdivision (`subdivisionTicks`); even hits `B`, odd hits `B + 12`,
+///   counted from the chord's first kept hit. 8 takes (generate takes design K11): rhythm `y = v % 4`, short
+///   `h = v / 4`; `L = B`, `H = B + 12`. y0 straight (take 0). y1 low-low-high: the same hits, `H` when the
+///   chord-counted index `k % 3 == 2`, else `L`. y2 offbeat: candidates `s`, the bar starts in the chord and every
+///   multiple of the subdivision strictly inside the span that is not a multiple of the pulse, sorted and
+///   deduplicated; a kept hit at `s` or at a multiple of the bar plays `L`, every other `H` (by position, not by
+///   index). y3 on the pulses:
+///   `gridStarts(s, e, pulse)`, even `L`, odd `H`. Every hit is gated by `finalizeHits`; with h 1 each gap is capped
+///   at half the subdivision (4/4: 240, so at most 216 ticks long), else uncapped.
 /// - `FollowFeel`: the hits `rhythmHits` gives the chord with the document's feel and meter, its span, its voicing's
 ///   size, its velocity and its id; a hit's indices read the arpeggio list (`arpeggioNotes`, so Root First's order
 ///   and the upper octave count) under an arpeggio, else the voicing. A hit is kept when any of its pitches has `B`'s
 ///   pitch class; it becomes one note at `B` with the hit's raw start, end and velocity (no accents), clipped to the
 ///   span; strum and humanise are ignored. Hits under `kMinBassHitTicks` are dropped and rests are never bridged (the
-///   exception to the short-hit rule); no qualifying hit means no note. When the whole document's feel is over budget
-///   (`compile(doc).feelLimited`) every chord gets `Roots` instead (the chords then play as block chords too).
-/// - `Walking`: `bassGridHits` on the pulse with `fullGap`; pulse accents. The first hit is `B`; the line starts
-///   going up and each following hit takes the nearest pitch strictly above the previous one (below, going down) in
-///   `kBassLowest`..`kWalkingHighest` whose pitch class is a chord tone (`pitchClasses`); with none that way it
-///   reverses and keeps the new direction. With `options.sevenths` on and a chord without a seventh or sixth of its own
-///   (generators design G9), the pitch class of its colour note (`colourTone(chord, doc.projectKey)`) counts as a
-///   chord tone too; nothing else changes. With at least two hits and a next chord, the last hit is instead a
-///   chromatic approach to the next chord's placed bass `N`: `N - 1`, or 29 when `N` is `kBassLowest` (28). The next
+///   exception to the short-hit rule); no qualifying hit means no note. 4 takes (generate takes design K11):
+///   pulse only `q = v % 2`, octave `o = v / 2`. With q 1, keep only hits whose clipped start is a multiple of
+///   `pulse`. With o 1, each kept note at `B` is followed by one at `B + 12` with the same start, length and velocity.
+///   The store counts both voices toward every track limit (notes, onsets per beat, polyphony) and refuses the whole
+///   write if any is exceeded. When the whole document's feel is over budget (`compile(doc).feelLimited`), every take
+///   plays `Roots` take 0 in scope (the chords play as block chords). The store records the requested
+///   `FollowFeel` take.
+/// - `Walking`: `bassGridHits` on the pulse with `fullGap`; pulse accents. The first hit is `B`; in take 0 the line
+///   starts going up and each following hit takes the nearest pitch strictly above the previous one (below, going
+///   down) in `kBassLowest`..`kWalkingHighest` whose pitch class is a chord tone (`pitchClasses`); with none that way
+///   it reverses and keeps the new direction. With `options.sevenths` on and a chord without a seventh or sixth of
+///   its own (generators design G9), the pitch class of its colour note (`colourTone(chord, doc.projectKey)`) counts
+///   as a chord tone too. With at least two hits and a next chord, the last hit is instead an approach to the next
+///   chord's placed bass `N`: take 0 plays `N - 1`, or 29 when `N` is `kBassLowest` (28). The next
 ///   chord is the document's next chord, in the scope or not; after the last chord, the first chord when the
 ///   document's Loop (`progressionLoop`) is on, else none (the walk continues to the end). A one-hit chord plays `B`;
-///   repeated pitches stay separate notes.
+///   repeated pitches stay separate notes. 12 takes (generate takes design K11): start direction `d = v % 2` (0 up,
+///   1 down), approach `a = (v / 2) % 3`, steps `t = v / 6`. a0 approaches as take 0, a1 plays `N + 1`, and a2
+///   plays the perfect fifth of the next sounding bass: `N - 5` when that is at least `kBassLowest`, else `N + 7`.
+///   t0 steps through the chord tones and added colour as above. t1 adds the chord scale
+///   (`harmonicGuide(chord, doc.projectKey).scaleMask`, read once per chord) to the same set.
 /// - `Arpeggio` (generators design G3): `bassGridHits` on the subdivision, gated; Octaves' hits and accents. The cycle
 ///   `P`: the pitch classes of the root, the third (`guideToneClasses(chord).first`: the structural third, else the 4
 ///   of a sus4, else the 2 of a sus2, else the root), the `structuralFifth` when the type has one, and the colour note
@@ -237,12 +294,23 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey);
 ///   each placed at `above(B, pc)`, with `B` itself, duplicates removed, sorted ascending; when that leaves fewer than
 ///   four pitches `B + 12` is appended. A hit with bar-restart index `k` plays `P[k % |P|]`. So a triad plays B, third,
 ///   fifth, octave; a seventh chord B, third, fifth, seventh; a power chord B, fifth, octave; under an inversion the
-///   root is one of the upper notes (C/E: 28 31 36 40).
-/// - `RootFifthSeventh` (G4): `bassGridHits` on the pulse, gated; Root pulse's hits and accents. The cycle is four
-///   entries, not deduplicated: `B`; `above(B, root + fifth)`, or `B` when the type has no `structuralFifth`;
-///   `above(B, colour)` with the colour note of `colourTone(chord, doc.projectKey)`, always, whatever
-///   `options.sevenths` says; `B + 12`. A hit with bar-restart index `k` plays entry `k % 4`. (C/G: 31 31 35 43, the
-///   fifth in the bass repeating it; Cmaj7/B: 35 43 35 47.)
+///   root is one of the upper notes (C/E: 28 31 36 40). 8 takes (generate takes design K11): order `o = v % 4`,
+///   rhythm `m = v / 4`; `n = |P|`; the hit with bar-restart index `k` plays `P[i]`: o0 up `i = k % n` (take 0); o1
+///   down `j = k % n`, `i = j == 0 ? 0 : n - j` (B, then from the top down, so every bar starts on the bass); o2 up and
+///   down `i = motifReflectIndex(n, 0, k)`; o3 broken `i = {0, 2, 1, 2}[k % 4]` (it never reads `P[3]`, so Add sevenths
+///   does not change it over a root-position triad, where the colour note sorts last; over C/E it does: 28 35 31
+///   35). m0 is the subdivision's `bassGridHits`; m1 mixed is `finalizeHits`, gated and uncapped, of `s` and the
+///   ticks of slots 0, 2, 3, 6 and 7 of the eight a bar is divided into (as `motifSlotTick`; 4/4: 0, 960, 1440, 2880,
+///   3360 in each bar).
+/// - `RootFifthSeventh` (G4): `bassGridHits` on the pulse, gated; Root pulse's hits and accents. Take 0 cycles four
+///   entries in order, keeping duplicates: `B`; `above(B, root + fifth)`, or `B` without a `structuralFifth`;
+///   `above(B, colour)` with the colour note of `colourTone(chord, doc.projectKey)` for either value of
+///   `options.sevenths`; `B + 12`.
+///   8 takes (generate takes design K11): order `o = v % 4`, seventh below `l = v / 4`. With l 1, lower the placed
+///   colour pitch by 12 when the result is at least `kBassLowest`; otherwise keep it. The orders of the entry
+///   indices are o0 `{0, 1, 2, 3}`, o1 `{0, 3, 2, 1}`, o2 `{0, 1, 3, 2}`, o3 `{0, 2, 1, 3}`. A hit with
+///   bar-restart index `k` plays the entry at position `k % 4` in its order. (Take 0: C/G 31 31 35 43, the fifth in
+///   the bass repeating it; Cmaj7/B 35 43 35 47.)
 /// - `Riff` (G5): take `v = variation mod 64` (mathematical), rhythm `riffRhythm(v % 8)`, shape `riffShape(v / 8)`. The
 ///   candidate starts are `s` plus every bar's `motifSlotTick` of the rhythm's slots strictly inside the span (bars
 ///   from `(s / bar) * bar`), sorted and deduplicated, as Motif's; the hits are `finalizeHits` of them, gated, with no
@@ -255,10 +323,10 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey);
 ///   bass; Cmaj7/B: tones 35 43 47, the colour being the bass.) No hash, id or random number: the same take over the
 ///   same chords writes the same notes.
 /// Root-fifth's and Octaves' alternations stay counted from each chord's first hit, not restarted at bar lines.
-/// `options.sevenths` is read by `Arpeggio`, `Walking` and `Riff`; `options.variation` by `Riff` only (the store
-/// refuses a negative one and reduces every non-negative one modulo `takeCount(pattern)`, generate takes design K8; a
-/// negative value is reduced mathematically here). The result is baked: a later chord, feel or Loop change does not regenerate it. The document must satisfy
-/// the store's invariants (as for `compile`).
+/// `Arpeggio`, `Walking` and `Riff` read `options.sevenths`. Every pattern reads `options.variation`. The store
+/// refuses a negative variation and reduces every non-negative one modulo `takeCount(pattern)` (generate takes
+/// design K8). Direct calls reduce negative variations mathematically as well. A later chord, feel or Loop change
+/// does not regenerate the result. The document must satisfy the store's invariants (as for `compile`).
 std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern,
                                         const std::vector<int>& scopeEventIds, GenerateOptions options = {});
 

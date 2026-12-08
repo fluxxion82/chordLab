@@ -14,6 +14,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <optional>
+#include <utility>
+#include <vector>
 
 namespace chordlab {
 
@@ -64,6 +67,15 @@ constexpr std::array<std::array<int, 4>, 8> kRiffShapes{{
     {{0, 2, 2, 3}},
 }};
 
+/// Root-fifth-seventh's orders (generate takes design K11), indexed by `take % 4`. Each order indexes the entries
+/// bass, structural fifth, colour note, octave in that order.
+constexpr std::array<std::array<std::size_t, 4>, 4> kRootFifthSeventhOrders{{
+    {{0, 1, 2, 3}},
+    {{0, 3, 2, 1}},
+    {{0, 1, 3, 2}},
+    {{0, 2, 1, 3}},
+}};
+
 /// The longest gated length an Avoid passing note of Stepwise may have (D22).
 constexpr int kLongestPassingNote = 480;
 
@@ -94,19 +106,29 @@ struct ChordNotes {
 };
 
 /// The next walking pitch after `from` in direction `direction` (+1 up, -1 down): the nearest pitch strictly beyond
-/// `from` that way in kBassLowest..kWalkingHighest whose pitch class is a chord tone. With none that way the line
+/// `from` that way in kBassLowest..kWalkingHighest whose pitch class is set in `tones`. With none that way the line
 /// reverses (`direction` flips and stays flipped) and takes the nearest the other way; with none at all (never with a
 /// chord of two or more pitch classes over this range) it repeats `from`.
-int walkStep(int from, int& direction, const std::vector<bool>& tone) {
+int walkStep(int from, int& direction, unsigned tones) {
     for (int attempt = 0; attempt < 2; ++attempt) {
         for (int p = from + direction; p >= kBassLowest && p <= kWalkingHighest; p += direction) {
-            if (tone[static_cast<std::size_t>(mod12(p))]) {
+            if ((tones & (1u << mod12(p))) != 0) {
                 return p;
             }
         }
         direction = -direction;
     }
     return from;  // both ways empty: two flips left the direction as it was
+}
+
+/// Walking's approach to the next sounding bass (generate takes design K11): semitone below (above at the floor),
+/// semitone above, or the perfect fifth of `next`, placed below when it fits and above otherwise.
+int walkingApproach(int next, int approach) noexcept {
+    switch (approach) {
+        case 0: return next == kBassLowest ? kApproachFromAbove : next - 1;
+        case 1: return next + 1;
+        default: return next - 5 >= kBassLowest ? next - 5 : next + 7;
+    }
 }
 
 /// `above(B, pc)` (generators design G3, G4): the pitch of class `pc` in `bass`..`bass + 11`.
@@ -171,6 +193,128 @@ std::vector<int> slotStarts(Meter meter, int s, int e, const std::vector<int>& s
     std::sort(starts.begin(), starts.end());
     starts.erase(std::unique(starts.begin(), starts.end()), starts.end());
     return starts;
+}
+
+/// `variation` reduced modulo `count`, mathematically, into 0..count - 1 (generate takes design K10; bass takes plan,
+/// "Common"): `variation % count`, plus `count` when that is negative, so neither negating `INT_MIN` nor adding `count`
+/// to `INT_MAX` can overflow. `count` must be at least 1.
+int reducedTake(int variation, int count) noexcept {
+    assert(count >= 1);
+    int take = variation % count;
+    if (take < 0) {
+        take += count;
+    }
+    return take;
+}
+
+/// `starts` sorted ascending with repeats dropped: candidate starts as `finalizeHits` takes them (bass takes plan,
+/// "Candidates").
+std::vector<int> sortedDistinct(std::vector<int> starts) {
+    std::sort(starts.begin(), starts.end());
+    starts.erase(std::unique(starts.begin(), starts.end()), starts.end());
+    return starts;
+}
+
+/// The bars of a chord spanning [s, e) (bass takes plan, "Common"): the multiples `b` of `bar` from `(s / bar) * bar`
+/// while `b < e`, so the first may start before `s`.
+std::vector<int> barsOfChord(int s, int e, int bar) {
+    std::vector<int> bars;
+    for (int b = (s / bar) * bar; b < e; b += bar) {
+        bars.push_back(b);
+    }
+    return bars;
+}
+
+/// The bar starts in a chord spanning [s, e) (bass takes plan, "Common"): the multiples of `bar` strictly inside the
+/// span, ascending.
+std::vector<int> barStartsIn(int s, int e, int bar) {
+    return gridPointsInside(s, e, bar);
+}
+
+/// Roots r1's tick in the bar starting at `bar` (generate takes design K11; bass takes plan, Roots): after half the
+/// bar's pulses, rounded down, `bar + ((barTicks / pulse) / 2) * pulse`. Equal to `bar` in a meter of one pulse per
+/// bar (1/4, 1/2), where r1 adds nothing.
+int halfBarTick(Meter meter, int bar) noexcept {
+    const int pulse = pulseTicks(meter);
+    return bar + ((barTicks(meter) / pulse) / 2) * pulse;
+}
+
+/// Roots r2's tick in the bar starting at `bar` (generate takes design K11; bass takes plan, Roots): the "and" of 2,
+/// one pulse and one subdivision past the bar start, in every meter. Past the bar's end in a meter of one pulse per
+/// bar, where r2 adds nothing.
+int pushedTick(Meter meter, int bar) noexcept {
+    return bar + pulseTicks(meter) + subdivisionTicks(meter);
+}
+
+/// Roots' candidate starts for rhythm `rhythm` (1 restruck every half bar, 2 pushed, 3 short hit with rest) over a
+/// chord spanning [s, e) (generate takes design K11; bass takes plan, Roots): `s` and the bar starts in the chord;
+/// with r1, for each bar `b` of the chord, `halfBarTick(meter, b)` when it lies past `b` and strictly inside the span;
+/// with r2, `pushedTick(meter, b)` when it lies before the next bar start and strictly inside the span. Sorted and
+/// deduplicated. Rhythm 0, the held note, takes no starts.
+std::vector<int> rootsStarts(Meter meter, int s, int e, int rhythm) {
+    assert(rhythm >= 1 && rhythm <= 3);
+    const int bar = barTicks(meter);
+    std::vector<int> starts{s};
+    for (int t : barStartsIn(s, e, bar)) {
+        starts.push_back(t);
+    }
+    for (int b : barsOfChord(s, e, bar)) {
+        if (rhythm == 1) {
+            const int m = halfBarTick(meter, b);
+            if (m > b && m > s && m < e) {
+                starts.push_back(m);
+            }
+        } else if (rhythm == 2) {
+            const int t = pushedTick(meter, b);
+            if (t < b + bar && t > s && t < e) {
+                starts.push_back(t);
+            }
+        }
+    }
+    return sortedDistinct(std::move(starts));
+}
+
+/// Root pulse's candidate starts over a chord spanning [s, e) (generate takes design K11; bass takes plan, Root
+/// pulse): `gridStarts(s, e, pulse)`; with `rests`, every one but `s` whose pulse index in its bar,
+/// `(t % bar) / pulse`, is odd is dropped (4/4: beats 2 and 4; 6/8: the second dotted quarter); then, with `pickups`,
+/// for every multiple `b` of `bar` with `s < b - sub` and `b <= e`, the pickup `b - sub` is added (one subdivision
+/// before each bar line the chord reaches, its own end included; never dropped by `rests`). Sorted and deduplicated.
+std::vector<int> rootPulseStarts(Meter meter, int s, int e, bool rests, bool pickups) {
+    const int bar = barTicks(meter);
+    const int pulse = pulseTicks(meter);
+    const int sub = subdivisionTicks(meter);
+    std::vector<int> starts;
+    for (int t : gridStarts(s, e, pulse)) {
+        if (rests && t != s && ((t % bar) / pulse) % 2 == 1) {
+            continue;
+        }
+        starts.push_back(t);
+    }
+    if (pickups) {
+        // Every b <= s has b - sub < s, so the bar lines past s are all there is to look at.
+        for (int b = (s / bar + 1) * bar; b <= e; b += bar) {
+            if (s < b - sub) {
+                starts.push_back(b - sub);
+            }
+        }
+    }
+    return sortedDistinct(std::move(starts));
+}
+
+/// Octaves' offbeat candidate starts (generate takes design K11; bass takes plan, Octaves y2) over a chord spanning
+/// [s, e): `s`, the bar starts in the chord, and every multiple of `subdivision` strictly inside the span that is not a
+/// multiple of `pulse`. Sorted and deduplicated.
+std::vector<int> octavesOffbeatStarts(int s, int e, int bar, int pulse, int subdivision) {
+    std::vector<int> starts{s};
+    for (int t : barStartsIn(s, e, bar)) {
+        starts.push_back(t);
+    }
+    for (int t : gridPointsInside(s, e, subdivision)) {
+        if (t % pulse != 0) {
+            starts.push_back(t);
+        }
+    }
+    return sortedDistinct(std::move(starts));
 }
 
 /// Riff's tones over a chord whose sounding bass is `bass` (generators design G5), in this order, a duplicate of an
@@ -330,7 +474,11 @@ std::vector<BassHit> bassGridHits(Meter meter, int s, int e, int step, bool full
     return finalizeHits(meter, gridStarts(s, e, step), e, fullGap ? HitGate::FullGap : HitGate::Gated);
 }
 
-ColourTone colourTone(const Chord& chord, const Key& projectKey) {
+namespace {
+
+/// `colourTone` with the chord's guide shared by the caller (Walking's scale steps, generate takes design K11).
+/// Only the search for a colour outside the chord needs the guide, so build it there when absent.
+ColourTone colourTone(const Chord& chord, const Key& projectKey, std::optional<Guide>& chordGuide) {
     assert(chord.type != nullptr);
     assert(chord.root >= 0 && chord.root < 12);
     const ChordType& type = *chord.type;
@@ -353,7 +501,7 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey) {
         return {mod12(chord.root + *sixth), true};
     }
     // Step 3: the chord scale's tone on the letter six steps above the root's, 9..11 semitones up and not Avoid.
-    const Guide guide = harmonicGuide(chord, projectKey);
+    const Guide& guide = chordGuide ? *chordGuide : chordGuide.emplace(harmonicGuide(chord, projectKey));
     const char rootLetter = guide.name[static_cast<std::size_t>(chord.root)][0];
     const char seventhLetter = static_cast<char>('A' + (rootLetter - 'A' + 6) % 7);
     std::optional<int> best;  // semitones above the root
@@ -370,6 +518,13 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey) {
     }
     // Step 4: the flat seventh.
     return {mod12(chord.root + (best ? *best : 10)), false};
+}
+
+}  // namespace
+
+ColourTone colourTone(const Chord& chord, const Key& projectKey) {
+    std::optional<Guide> guide;
+    return colourTone(chord, projectKey, guide);
 }
 
 std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern,
@@ -389,14 +544,17 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
     }
     const std::vector<std::vector<int>> voiced = voicings(doc);
     const auto bassOf = [&](std::size_t i) { return placeBass(voiced[i].front()); };
-    // Follow feel reads the whole document's budget verdict: over it, the chords play block and the bass plays Roots.
+    // The take of the pattern requested (generate takes design K10, K11), reduced before any fallback.
+    int take = reducedTake(options.variation, takeCount(pattern));
+    // Follow feel reads the whole document's budget verdict: over it, the chords play block and the bass plays Roots,
+    // take 0, whatever take was asked for.
     if (pattern == BassPattern::FollowFeel && feelPerforms(doc.feel) && compile(doc).feelLimited) {
         pattern = BassPattern::Roots;
+        take = 0;
     }
     const int pulse = pulseTicks(doc.meter);
     const int subdivision = subdivisionTicks(doc.meter);
     const int bar = barTicks(doc.meter);
-    const int take = ((options.variation % kRiffVariationCount) + kRiffVariationCount) % kRiffVariationCount;
 
     for (std::size_t i = 0; i < count; ++i) {
         if (!inScope[i]) {
@@ -408,32 +566,81 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
         const int bass = bassOf(i);
         const ChordNotes notes{event.id, s, out};
         switch (pattern) {
-            case BassPattern::Roots:
-                notes.add(s, e - s, bass, kAccentStrong);
+            case BassPattern::Roots: {
+                // Rhythm r = take % 4, octave o = take / 4 (K11). Take 0 is the one held note of before takes.
+                const int rhythm = take % 4;
+                const int pitch = take / 4 == 0 ? bass : bass + 12;
+                if (rhythm == 0) {
+                    notes.add(s, e - s, pitch, kAccentStrong);
+                    break;
+                }
+                const std::optional<int> cap = rhythm == 3 ? std::optional<int>(pulse) : std::nullopt;
+                for (const BassHit& h :
+                     finalizeHits(doc.meter, rootsStarts(doc.meter, s, e, rhythm), e, HitGate::Gated, cap)) {
+                    notes.add(h.start, h.length, pitch, h.velocity);
+                }
                 break;
-            case BassPattern::RootPulse:
-                for (const BassHit& h : bassGridHits(doc.meter, s, e, pulse, false)) {
+            }
+            case BassPattern::RootPulse: {
+                // Rests a = take % 2, pickups p = (take / 2) % 2, short h = take / 4 (K11). Take 0 gives
+                // `bassGridHits(meter, s, e, pulse, false)`: the same starts, gated, no cap.
+                const bool rests = take % 2 == 1;
+                const bool pickups = (take / 2) % 2 == 1;
+                const std::optional<int> cap = take / 4 == 1 ? std::optional<int>(subdivision) : std::nullopt;
+                for (const BassHit& h : finalizeHits(doc.meter, rootPulseStarts(doc.meter, s, e, rests, pickups), e,
+                                                     HitGate::Gated, cap)) {
                     notes.add(h.start, h.length, bass, h.velocity);
                 }
                 break;
+            }
             case BassPattern::RootFifth: {
+                // Figure f = take % 2, rhythm r = (take / 2) % 2, fifth below l = take / 4 (K11).
                 const std::optional<int> fifth = structuralFifth(*event.chord.type);
-                // The fifth above the sounding bass; 0 (the fifth is the bass) and no fifth repeat it.
-                const int upper = fifth ? bass + mod12(event.chord.root + *fifth - bass) : bass;
-                const std::vector<BassHit> hits = bassGridHits(doc.meter, s, e, pulse, false);
+                const int upper = fifth ? above(bass, event.chord.root + *fifth) : bass;
+                int root = bass;
+                int fifthPitch = upper;
+                if (take / 4 == 1 && upper != bass) {
+                    if (upper - 12 >= kBassLowest) {
+                        fifthPitch = upper - 12;
+                    } else {
+                        root = bass + 12;
+                    }
+                }
+                const int octave = root + 12 <= kWalkingHighest ? root + 12 : root - 12;
+                const std::array<int, 4> figure{root, fifthPitch, octave, fifthPitch};
+                const std::size_t figureSize = take % 2 == 0 ? 2 : figure.size();
+                const bool dotted = (take / 2) % 2 == 1;
+                const std::vector<BassHit> hits =
+                    dotted ? finalizeHits(doc.meter, slotStarts(doc.meter, s, e, {0, 3, 4, 7}), e, HitGate::Gated)
+                           : bassGridHits(doc.meter, s, e, pulse, false);
                 for (std::size_t k = 0; k < hits.size(); ++k) {
-                    notes.add(hits[k].start, hits[k].length, k % 2 == 0 ? bass : upper, hits[k].velocity);
+                    notes.add(hits[k].start, hits[k].length, figure[k % figureSize], hits[k].velocity);
                 }
                 break;
             }
             case BassPattern::Octaves: {
-                const std::vector<BassHit> hits = bassGridHits(doc.meter, s, e, subdivision, false);
+                // Rhythm y = take % 4, short h = take / 4 (K11). y0 straight, y1 low-low-high, y3 on the pulses; y2
+                // offbeat, where a hit at the chord's start or on a bar line is low, every other high, by position.
+                const int rhythm = take % 4;
+                const std::optional<int> cap = take / 4 == 1 ? std::optional<int>(subdivision / 2) : std::nullopt;
+                const std::vector<int> starts = rhythm == 2 ? octavesOffbeatStarts(s, e, bar, pulse, subdivision)
+                                                            : gridStarts(s, e, rhythm == 3 ? pulse : subdivision);
+                const std::vector<BassHit> hits = finalizeHits(doc.meter, starts, e, HitGate::Gated, cap);
                 for (std::size_t k = 0; k < hits.size(); ++k) {
-                    notes.add(hits[k].start, hits[k].length, k % 2 == 0 ? bass : bass + 12, hits[k].velocity);
+                    bool high = k % 2 == 1;
+                    if (rhythm == 1) {
+                        high = k % 3 == 2;
+                    } else if (rhythm == 2) {
+                        high = hits[k].start != s && hits[k].start % bar != 0;
+                    }
+                    notes.add(hits[k].start, hits[k].length, high ? bass + 12 : bass, hits[k].velocity);
                 }
                 break;
             }
             case BassPattern::FollowFeel: {
+                // Pulse only q = take % 2, octave o = take / 2 (generate takes design K11).
+                const bool pulseOnly = take % 2 == 1;
+                const bool octave = take / 2 == 1;
                 const std::vector<int>& voicing = voiced[i];
                 const bool arpeggio = doc.feel.rhythm == Rhythm::Arpeggio;
                 const std::vector<int> list =
@@ -448,13 +655,18 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
                     const int start = std::max(h.start, s);
                     const int end = std::min(h.end, e);
                     // Raw hits: a short one is dropped, never stretched over the rest after it.
-                    if (plays && end - start >= kMinBassHitTicks) {
+                    if (plays && end - start >= kMinBassHitTicks && (!pulseOnly || start % pulse == 0)) {
                         notes.add(start, end - start, bass, h.velocity);
+                        if (octave) {
+                            notes.add(start, end - start, bass + 12, h.velocity);
+                        }
                     }
                 }
                 break;
             }
             case BassPattern::Walking: {
+                // Start direction d = take % 2, approach a = (take / 2) % 3, steps t = take / 6 (K11).
+                const int approach = (take / 2) % 3;
                 const std::vector<BassHit> hits = bassGridHits(doc.meter, s, e, pulse, true);
                 // The next chord in the document, in the scope or not; past the last, the first only under Loop
                 // (read now: the line is baked).
@@ -464,53 +676,70 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
                 } else if (doc.progressionLoop) {
                     next = bassOf(0);
                 }
-                std::vector<bool> tone(12, false);
-                for (PitchClass pc : pitchClasses(event.chord)) {
-                    tone[static_cast<std::size_t>(mod12(pc))] = true;
+                std::optional<Guide> guide;
+                unsigned tones = 0;
+                if (take / 6 == 1) {
+                    guide.emplace(harmonicGuide(event.chord, doc.projectKey));
+                    tones = guide->scaleMask;
                 }
-                // Add sevenths (G9): a chord without a colour of its own steps through its colour note too. Off, the
-                // set is the chord's pitch classes exactly, as before the switch existed.
+                for (PitchClass pc : pitchClasses(event.chord)) {
+                    tones |= 1u << pc;
+                }
+                // Add sevenths (G9) adds the colour to the set. A chord's own colour is already in it.
                 if (options.sevenths) {
-                    const ColourTone colour = colourTone(event.chord, doc.projectKey);
-                    if (!colour.own) {
-                        tone[static_cast<std::size_t>(colour.pitchClass)] = true;
-                    }
+                    tones |= 1u << colourTone(event.chord, doc.projectKey, guide).pitchClass;
                 }
                 int pitch = bass;
-                int direction = 1;
+                int direction = take % 2 == 0 ? 1 : -1;
                 for (std::size_t k = 0; k < hits.size(); ++k) {
                     if (k > 0) {
-                        const bool approach = next && hits.size() >= 2 && k + 1 == hits.size();
-                        if (approach) {
-                            pitch = *next == kBassLowest ? kApproachFromAbove : *next - 1;
-                        } else {
-                            pitch = walkStep(pitch, direction, tone);
-                        }
+                        pitch = next && k + 1 == hits.size() ? walkingApproach(*next, approach)
+                                                             : walkStep(pitch, direction, tones);
                     }
                     notes.add(hits[k].start, hits[k].length, pitch, hits[k].velocity);
                 }
                 break;
             }
             case BassPattern::Arpeggio: {
+                // Order o = take % 4, rhythm m = take / 4 (K11). The index k is the hit's bar-restart index.
                 const std::vector<int> cycle = arpeggioCycle(event.chord, bass, doc.projectKey, options);
-                const std::vector<BassHit> hits = bassGridHits(doc.meter, s, e, subdivision, false);
+                const int n = static_cast<int>(cycle.size());
+                const int order = take % 4;
+                const std::vector<BassHit> hits =
+                    take / 4 == 1 ? finalizeHits(doc.meter, slotStarts(doc.meter, s, e, {0, 2, 3, 6, 7}), e,
+                                                 HitGate::Gated)
+                                  : bassGridHits(doc.meter, s, e, subdivision, false);
                 const std::vector<std::size_t> index = barRestartIndices(hits, bar);
+                constexpr std::array<int, 4> kBroken{0, 2, 1, 2};
                 for (std::size_t k = 0; k < hits.size(); ++k) {
-                    notes.add(hits[k].start, hits[k].length, cycle[index[k] % cycle.size()], hits[k].velocity);
+                    const int j = static_cast<int>(index[k] % static_cast<std::size_t>(n));
+                    int i = j;  // up
+                    if (order == 1) {
+                        i = j == 0 ? 0 : n - j;  // down: B, then from the top
+                    } else if (order == 2) {
+                        i = motifReflectIndex(n, 0, static_cast<int>(index[k]));  // up and down
+                    } else if (order == 3) {
+                        i = kBroken[index[k] % kBroken.size()];  // broken
+                    }
+                    notes.add(hits[k].start, hits[k].length, cycle[static_cast<std::size_t>(i)], hits[k].velocity);
                 }
                 break;
             }
             case BassPattern::RootFifthSeventh: {
-                // Four fixed entries, never deduplicated: no fifth, or the fifth in the bass, repeats B; the colour
-                // note always plays, whatever `sevenths` says (G4).
+                // Order o = take % 4, seventh below l = take / 4 (K11). The entries keep duplicates and include the
+                // colour note with either setting of `sevenths` (G4).
                 const std::optional<int> fifth = structuralFifth(*event.chord.type);
-                const std::array<int, 4> cycle{bass, fifth ? above(bass, event.chord.root + *fifth) : bass,
-                                               above(bass, colourTone(event.chord, doc.projectKey).pitchClass),
-                                               bass + 12};
+                int colour = above(bass, colourTone(event.chord, doc.projectKey).pitchClass);
+                if (take / 4 == 1 && colour - 12 >= kBassLowest) {
+                    colour -= 12;
+                }
+                const std::array<int, 4> entries{bass, fifth ? above(bass, event.chord.root + *fifth) : bass,
+                                                 colour, bass + 12};
+                const auto& order = kRootFifthSeventhOrders[static_cast<std::size_t>(take % 4)];
                 const std::vector<BassHit> hits = bassGridHits(doc.meter, s, e, pulse, false);
                 const std::vector<std::size_t> index = barRestartIndices(hits, bar);
                 for (std::size_t k = 0; k < hits.size(); ++k) {
-                    notes.add(hits[k].start, hits[k].length, cycle[index[k] % cycle.size()], hits[k].velocity);
+                    notes.add(hits[k].start, hits[k].length, entries[order[index[k] % order.size()]], hits[k].velocity);
                 }
                 break;
             }

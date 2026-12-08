@@ -511,8 +511,8 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 ///     entry: "scope[2] must be an integer"; longer is an error before the store is touched); absent or empty means
 ///     every chord, a repeat counts once. `variation` is read exactly as `generateLead`'s: absent (0) or a JSON integer
 ///     in 0..2147483647, anything else `"variation" must be an integer in 0..2147483647`; every pattern accepts it and
-///     reduces it modulo the pattern's take count (`takeCount`, generate takes design K8): Riff's is 64 (73 plays as
-///     9), every other pattern's 1 (any variation plays as 0). `sevenths` is absent (false) or a JSON boolean
+///     reduces it modulo the pattern's take count (`takeCount` in generate.h, generate takes design K8: with 64 takes,
+///     73 plays as 9; with one, any variation plays as 0). `sevenths` is absent (false) or a JSON boolean
 ///     (anything else is `"sevenths" must be true or false`), accepted with every pattern and ignored where the
 ///     pattern does not read it (generators design G9). No `baseRevision` (not a drag; one sent is ignored, as any
 ///     unused field). The generated notes are not selected. Store refusals, as `"generateBass" refused: <reason>`:
@@ -533,9 +533,9 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 ///     `variation` is absent (0) or a JSON integer in 0..2147483647, read at 64 bits before narrowing: a negative,
 ///     boolean, null, string, fractional representation (`1.0` and `-0.0` included) or larger value is `"variation"
 ///     must be an integer in 0..2147483647`; `-0`, written without a fraction or exponent, is the JSON integer 0 and
-///     accepted as 0. Every pattern accepts it and reduces it modulo the pattern's take count (`takeCount`, generate
-///     takes design K8): Motif's and Pentatonic riff's is 64 (73 plays as 9), every other pattern's 1 (any variation
-///     plays as 0). `sevenths` as for
+///     accepted as 0. Every pattern accepts it and reduces it modulo the pattern's take count (`takeCount` in
+///     generate.h, generate takes design K8: with 64 takes, 73 plays as 9; with one, any variation plays as 0).
+///     `sevenths` as for
 ///     `generateBass`: absent or a boolean, else `"sevenths" must be true or false`, accepted with every pattern and
 ///     ignored where the pattern does not read it (generators design G9). No `baseRevision` (ignored, as for
 ///     `generateBass`). The generated notes are not selected. Store refusals, as `"generateLead" refused: <reason>`,

@@ -725,14 +725,14 @@ public:
     /// selected: the note selection only drops the ids that went, as after any commit. `options` (generate.h):
     /// `variation` is checked before anything else, the track included: a negative value is refused ("variation must
     /// not be negative") with no history, no id consumed, no revision. Any other value is accepted for every pattern
-    /// and reduced modulo `takeCount(pattern)` (generate takes design K8: 64 for Riff, 1 for every other pattern, which
-    /// so always writes its take 0); the generator gets the reduced take. In the same step as the notes, and only when
-    /// the notes change (a no-op records nothing), the track's `generated` becomes {Bass, `pattern`, the reduced take,
-    /// the scope as resolved in ascending id order (every chord's id when empty), the `noteFingerprint` of the notes
-    /// then anchored to those chords} and its `takes.bass[pattern]` the reduced take (K6): `generated` is undoable
-    /// content, `takes` live state that undo and redo keep. A refusal changes neither. `sevenths` is read by Arpeggio,
-    /// Walking and Riff, accepted with every pattern and ignored where the pattern does not read it (generators design
-    /// G9), never refused.
+    /// and reduced modulo `takeCount(pattern)` (generate takes design K8; the counts are `takeCount`'s, generate.h, and
+    /// a pattern with one take so always writes its take 0); the generator gets the reduced take. In the same step as
+    /// the notes, and only when the notes change (a no-op records nothing), the track's `generated` becomes {Bass,
+    /// `pattern`, the reduced take, the scope as resolved in ascending id order (every chord's id when empty), the
+    /// `noteFingerprint` of the notes then anchored to those chords} and its `takes.bass[pattern]` the reduced take
+    /// (K6): `generated` is undoable content, `takes` live state that undo and redo keep. A refusal changes neither.
+    /// `sevenths` is read by Arpeggio, Walking and Riff, accepted with every pattern and ignored where the pattern does
+    /// not read it (generators design G9), never refused.
     bool generateBass(int trackId, BassPattern pattern, const std::vector<int>& scopeEventIds,
                       GenerateOptions options = {}, std::string* refusal = nullptr);
 
@@ -746,7 +746,7 @@ public:
     /// (generate.h); the capacity limits apply to the replacement actually written.
     /// `options.variation` as for `generateBass`: a negative value is refused first ("variation must not be
     /// negative"), any other accepted for every pattern and reduced modulo `takeCount(pattern)` (generate takes design
-    /// K8: 64 for Motif and Pentatonic riff, 1 for every other pattern). The record and the take are written as
+    /// K8; the counts are `takeCount`'s, generate.h). The record and the take are written as
     /// `generateBass` writes them, with family Lead and `takes.lead[pattern]` (K6). `options.sevenths` is read by the
     /// four arpeggios, Motif and Guide tones, accepted with every pattern and ignored where the pattern does not read
     /// it (generators design G9); it is never refused.

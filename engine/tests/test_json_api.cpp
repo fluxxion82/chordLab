@@ -2979,11 +2979,14 @@ namespace {
 ///   flags that default to true set false, the relation mode with the longest name, the longest new-chord length;
 /// - on every track the largest valid generated record and takes (generate takes design K6, K9), set directly rather
 ///   than through a generate (no pattern writes these notes): family "bass" (as long as "lead"), pattern
-///   "rootFifthSeventh" (16 characters, the longest bass or lead wire name; with its one take, take 0 prints one
-///   digit, and 16 + 1 beats any take pattern's name plus a two-digit take: "pentatonicRiff" + "63" is 16), every
+///   "rootFifthSeventh" (16 characters, the longest bass or lead wire name; its record's take is 0, one digit, and
+///   16 + 1 beats any take pattern's name plus a two-digit take: "pentatonicRiff" + "63" is 16), every
 ///   chord's ten-digit id (`kMaxChords` of them, all below nextId), the `noteFingerprint` of the notes over them (so
-///   the record is even current; any fingerprint prints 16 hex digits); and take 63, the last, for each of the three
-///   patterns with takes (Riff, Motif, Pentatonic riff): a one-take pattern can hold only 0, which is not written.
+///   the record is even current; any fingerprint prints 16 hex digits); and, in `track.takes`, the last take
+///   `takeCount(p) - 1` for every bass and lead pattern with more than one take, found in a loop over the patterns
+///   (all nine bass patterns: take 7 for Roots, Root pulse, Root-fifth, Octaves, Arpeggio and Root-fifth-seventh, 3
+///   for Follow feel, 11 for Walking, 63 for Riff; and lead Motif and Pentatonic riff at 63): a one-take pattern can
+///   hold only 0, which is not written.
 constexpr double kWidestLengthBeats = 0.30000000000000004;
 
 DocumentStore worstCaseStore() {
@@ -3039,10 +3042,18 @@ DocumentStore worstCaseStore() {
     for (Track& track : doc.tracks) {
         track.generated = GeneratedRecord{GenerateFamily::Bass, static_cast<int>(BassPattern::RootFifthSeventh), 0,
                                           allChords, noteFingerprint(track.notes, allChords)};
-        track.takes.bass[static_cast<std::size_t>(BassPattern::Riff)] = takeCount(BassPattern::Riff) - 1;
-        track.takes.lead[static_cast<std::size_t>(LeadPattern::Motif)] = takeCount(LeadPattern::Motif) - 1;
-        track.takes.lead[static_cast<std::size_t>(LeadPattern::PentatonicRiff)] =
-            takeCount(LeadPattern::PentatonicRiff) - 1;
+        for (int p = 0; p < kBassPatternCount; ++p) {
+            const auto pattern = static_cast<BassPattern>(p);
+            if (hasTakes(pattern)) {
+                track.takes.bass[static_cast<std::size_t>(p)] = takeCount(pattern) - 1;
+            }
+        }
+        for (int p = 0; p < kLeadPatternCount; ++p) {
+            const auto pattern = static_cast<LeadPattern>(p);
+            if (hasTakes(pattern)) {
+                track.takes.lead[static_cast<std::size_t>(p)] = takeCount(pattern) - 1;
+            }
+        }
     }
     std::string error;
     REQUIRE_MESSAGE(validateTracks(doc, INT_MAX, INT_MAX, error), error);
@@ -3056,8 +3067,13 @@ DocumentStore worstCaseStore() {
 /// not load. 563624 before the generated record and takes, plus 2991 bytes on each of the four tracks (11964):
 /// `,"generated":{"chords":[...],"family":"bass","notes":"<16 hex>","pattern":"rootFifthSeventh","take":0}` is
 /// 13 + 1 + 9 + 2817 (256 ten-digit ids, 255 commas, the brackets) + 16 + 27 + 29 + 9 + 1 = 2922, and
-/// `,"takes":{"bass":{"riff":63},"lead":{"motif":63,"pentatonicRiff":63}}` 9 + 60 = 69.
-constexpr std::size_t kWorstCaseStateBytes = 575588;
+/// `,"takes":{"bass":{"riff":63},"lead":{"motif":63,"pentatonicRiff":63}}` 9 + 60 = 69. Every bass pattern with takes
+/// adds its entry (generate takes design K11, the bass takes plan): 575588 with Riff alone, plus 112 on each track
+/// (448): `"<name>":<take>,` is the name, two quotes, a colon, the digits and a comma, for roots 5, rootPulse 9,
+/// rootFifth 9, octaves 7, followFeel 10, walking 7, arpeggio 8 and rootFifthSeventh 16 (71 characters of names), plus
+/// 8 x 4 for the quotes, the colon and one digit, one more digit for Walking's 11, and 8 commas: 71 + 32 + 1 + 8 = 112.
+/// 576036 in all.
+constexpr std::size_t kWorstCaseStateBytes = 576036;
 
 }  // namespace
 
@@ -5180,7 +5196,7 @@ TEST_CASE("generateBass: sevenths reaches the generator") {
     CHECK(pitchesWith(nullptr) == std::vector<int>{36, 40, 43, 48, 36, 40, 43, 48});
 }
 
-TEST_CASE("generateBass: \"variation\" is Riff's take; the field's errors; any other pattern accepts one") {
+TEST_CASE("generateBass: \"variation\" is the pattern's take; the field's errors") {
     DocumentStore store = chordsAndNotes();
     const std::string variationRange = "\"variation\" must be an integer in 0..2147483647";
     for (const json& v : {json(-1), json(1.5), json(true), json(nullptr), json("x"), json(2147483648ll)}) {
@@ -5190,9 +5206,12 @@ TEST_CASE("generateBass: \"variation\" is Riff's take; the field's errors; any o
         checkError(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "roots"}, {"variation", v}},
                    variationRange);
     }
-    // Generate takes design K8: accepted for a pattern with one take and reduced modulo it, so 3 for Roots and 64 for
-    // Walking write the same notes as variation 0 (on copies, so `store` is as before for the Riff checks below).
-    for (const std::pair<const char*, int>& sent : {std::pair<const char*, int>{"roots", 3}, {"walking", 64}}) {
+    // Generate takes design K8: accepted for every pattern and reduced modulo its take count, so Roots' and Walking's
+    // own counts (takeCount, generate.h) are their take 0 and write the same notes as variation 0 (on copies, so
+    // `store` is as before for the Riff checks below).
+    for (const std::pair<const char*, int>& sent :
+         {std::pair<const char*, int>{"roots", takeCount(BassPattern::Roots)},
+          {"walking", takeCount(BassPattern::Walking)}}) {
         const char* const pattern = sent.first;
         const int variation = sent.second;
         CAPTURE(pattern);
@@ -5202,6 +5221,14 @@ TEST_CASE("generateBass: \"variation\" is Riff's take; the field's errors; any o
         CHECK(changes(given,
                       {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", pattern}, {"variation", variation}}));
         CHECK(notesOfTrack(given) == notesOfTrack(zero));
+    }
+    {
+        // Roots has takes (bass takes plan, Task 1): variation 1 restrikes every half bar, other notes than take 0's.
+        DocumentStore zero = store;
+        DocumentStore one = store;
+        CHECK(changes(zero, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "roots"}, {"variation", 0}}));
+        CHECK(changes(one, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "roots"}, {"variation", 1}}));
+        CHECK_FALSE(notesOfTrack(one) == notesOfTrack(zero));
     }
     // Take 8 is rhythm 0 ({0, 2, 4, 6}: the four pulses of each 4-beat chord) and shape 1 ({0, 1, 0, 1}): the bass and
     // the fifth. C: 36 and above(36, 7) = 43; F: 29 and above(29, 0) = 29 + 7 = 36; G7: 31 and above(31, 2) = 38.
@@ -6944,8 +6971,9 @@ InstanceState worstCaseInstance() {
 
 /// `stateJson` of `worstCaseStore()` with `worstCaseInstance()` at the default editor size, measured; pinned beside
 /// `kWorstCaseStateBytes` so that a change to the block's shape shows up here against `kMaxJsonBytes`. 681219 before
-/// the generated record and takes, plus the same 11964 bytes as `kWorstCaseStateBytes` (the block is unchanged).
-constexpr std::size_t kWorstCaseStateWithInstanceBytes = 693183;
+/// the generated record and takes, plus the same 12412 bytes as `kWorstCaseStateBytes` (the block is unchanged):
+/// 576036 - 563624 = 12412.
+constexpr std::size_t kWorstCaseStateWithInstanceBytes = 693631;
 
 }  // namespace
 
@@ -7650,8 +7678,10 @@ TEST_CASE("state: takes are read entry by entry; a bad entry is skipped and the 
     takesAre("a family that is not an object", [&](json& s) { takes(s)["bass"] = 6; }, leadOnly);
     takesAre("an unknown family", [&](json& s) { takes(s)["drums"] = {{"riff", 9}}; }, riffAndMotif);
     // One bad entry of each kind among good ones: an unknown pattern, a lead pattern under bass, a non-integer, a take
-    // out of range (64 for Motif), a non-zero take for a one-take pattern (only 0 is in range: skipped), a negative.
+    // out of range (64 for Motif), a non-zero take for a one-take pattern (Stepwise: only 0 is in range, skipped), a
+    // negative. Roots 1 is good (Roots has 8 takes, bass takes plan Task 1) and kept.
     TrackTakes good;
+    good.bass[static_cast<std::size_t>(BassPattern::Roots)] = 1;
     good.bass[static_cast<std::size_t>(BassPattern::Riff)] = 6;
     good.lead[static_cast<std::size_t>(LeadPattern::PentatonicRiff)] = 63;
     takesAre("bad entries among good ones",
@@ -7660,6 +7690,8 @@ TEST_CASE("state: takes are read entry by entry; a bad entry is skipped and the 
                              {"lead", {{"motif", 64}, {"pentatonicRiff", 63}, {"stepwise", 1}, {"arpeggio", -1}}}};
              },
              good);
+    // Roots 8 is out of range (0..7 for its 8 takes): skipped, the rest kept.
+    takesAre("roots 8", [&](json& s) { takes(s)["bass"]["roots"] = 8; }, riffAndMotif);
     // An entry that is a float with an integral value, a boolean or far out of range: skipped, the rest kept.
     takesAre("an entry 6.0", [&](json& s) { takes(s)["bass"]["walking"] = 6.0; }, riffAndMotif);
     takesAre("an entry true", [&](json& s) { takes(s)["bass"]["walking"] = true; }, riffAndMotif);
@@ -7689,9 +7721,9 @@ TEST_CASE("snapshot: \"generated\" with its take count only while current; \"tak
     CHECK_FALSE(track(0).contains("generated"));  // never generated
     CHECK_FALSE(track(0).contains("takes"));
 
-    // Roots: take 0 of 1, so a record and no takes.
+    // Roots: take 0 of 8, so a record and no takes.
     applyOk(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "roots"}});
-    CHECK(track(0).at("generated") == json({{"family", "bass"}, {"pattern", "roots"}, {"take", 0}, {"takeCount", 1}}));
+    CHECK(track(0).at("generated") == json({{"family", "bass"}, {"pattern", "roots"}, {"take", 0}, {"takeCount", 8}}));
     CHECK_FALSE(track(0).contains("takes"));
     // Riff take 70 is 6 of 64; the takes now hold it.
     applyOk(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "riff"}, {"variation", 70}});
@@ -7716,7 +7748,7 @@ TEST_CASE("snapshot: \"generated\" with its take count only while current; \"tak
     CHECK(track(1).at("takes") == json({{"lead", {{"motif", 3}}}}));
 }
 
-TEST_CASE("generateBass: a variation for a one-take pattern applies, reduced to take 0") {
+TEST_CASE("generateBass: a variation that is a multiple of the take count applies, reduced to take 0") {
     DocumentStore store = chordsAndBass();
     std::string error = "stale";
     bool changed = false;
@@ -7725,7 +7757,8 @@ TEST_CASE("generateBass: a variation for a one-take pattern applies, reduced to 
     CHECK(error.empty());
     CHECK(changed);
     const json track = shellSnapshot(store).at("tracks").at(0);
-    CHECK(track.at("generated") == json({{"family", "bass"}, {"pattern", "roots"}, {"take", 0}, {"takeCount", 1}}));
+    // 64 = 8 * 8 is Roots' take 0 of 8.
+    CHECK(track.at("generated") == json({{"family", "bass"}, {"pattern", "roots"}, {"take", 0}, {"takeCount", 8}}));
     CHECK_FALSE(track.contains("takes"));  // take 0 is never written
     CHECK(track.at("notes").at("pitch") == json({36, 29, 31}));  // Roots as with no variation: C, F, G7 bass roots
 }
