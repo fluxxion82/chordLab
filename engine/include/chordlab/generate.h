@@ -32,22 +32,23 @@ constexpr int kBassPatternCount = 9;
 constexpr int kRiffVariationCount = 64;
 
 /// How many takes bass `pattern` has; `GenerateOptions::variation` is reduced modulo it (generate takes design K8,
-/// K10, K11; the counts follow the bass takes plan's tables): Roots, RootPulse, RootFifth and RootFifthSeventh have 8,
-/// Riff has `kRiffVariationCount` (64), and every other pattern has 1 until its takes are built. The one table of bass
+/// K10, K11; the counts follow the bass takes plan's tables): Roots, RootPulse, RootFifth, Octaves, Arpeggio and
+/// RootFifthSeventh have 8, Riff has `kRiffVariationCount` (64), and every other pattern has 1 until its takes are
+/// built. The one table of bass
 /// take counts: the store, the JSON layer and the editor read it. A value outside the enum has 1.
 constexpr int takeCount(BassPattern pattern) noexcept {
     switch (pattern) {
         case BassPattern::Roots:
         case BassPattern::RootPulse:
         case BassPattern::RootFifth:
+        case BassPattern::Octaves:
+        case BassPattern::Arpeggio:
         case BassPattern::RootFifthSeventh:
             return 8;
         case BassPattern::Riff:
             return kRiffVariationCount;
-        case BassPattern::Octaves:
         case BassPattern::FollowFeel:
         case BassPattern::Walking:
-        case BassPattern::Arpeggio:
             return 1;
     }
     return 1;
@@ -250,8 +251,14 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey);
 ///   `O = R + 12` when `R + 12 <= kWalkingHighest`, else `R - 12`. f0 cycles `[R, F]`, f1 `[R, F, O, F]`, counted
 ///   from the chord's first kept hit across bar lines. r0 uses `bassGridHits` on the pulse, gated; r1 uses
 ///   `slotStarts(meter, s, e, {0, 3, 4, 7})` with `finalizeHits`, gated and uncapped.
-/// - `Octaves`: `bassGridHits` on the subdivision (`subdivisionTicks`); even hits `B`, odd hits `B + 12`, restarting
-///   at each chord.
+/// - `Octaves`: take 0 is `bassGridHits` on the subdivision (`subdivisionTicks`); even hits `B`, odd hits `B + 12`,
+///   counted from the chord's first kept hit. 8 takes (generate takes design K11): rhythm `y = v % 4`, short
+///   `h = v / 4`; `L = B`, `H = B + 12`. y0 straight (take 0). y1 low-low-high: the same hits, `H` when the chord-counted
+///   index `k % 3 == 2`, else `L`. y2 offbeat: candidates `s`, the bar starts in the chord and every multiple of the
+///   subdivision strictly inside the span that is not a multiple of the pulse, sorted and deduplicated; a kept hit
+///   at `s` or at a multiple of the bar plays `L`, every other `H` (by position, not by index). y3 on the pulses:
+///   `gridStarts(s, e, pulse)`, even `L`, odd `H`. Every hit is gated by `finalizeHits`; with h 1 each gap is capped
+///   at half the subdivision (4/4: 240, so 216 ticks long), else uncapped.
 /// - `FollowFeel`: the hits `rhythmHits` gives the chord with the document's feel and meter, its span, its voicing's
 ///   size, its velocity and its id; a hit's indices read the arpeggio list (`arpeggioNotes`, so Root First's order
 ///   and the upper octave count) under an arpeggio, else the voicing. A hit is kept when any of its pitches has `B`'s
@@ -276,7 +283,13 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey);
 ///   each placed at `above(B, pc)`, with `B` itself, duplicates removed, sorted ascending; when that leaves fewer than
 ///   four pitches `B + 12` is appended. A hit with bar-restart index `k` plays `P[k % |P|]`. So a triad plays B, third,
 ///   fifth, octave; a seventh chord B, third, fifth, seventh; a power chord B, fifth, octave; under an inversion the
-///   root is one of the upper notes (C/E: 28 31 36 40).
+///   root is one of the upper notes (C/E: 28 31 36 40). 8 takes (generate takes design K11): order `o = v % 4`,
+///   rhythm `m = v / 4`; `n = |P|`; the hit with bar-restart index `k` plays `P[i]`: o0 up `i = k % n` (take 0); o1
+///   down `j = k % n`, `i = j == 0 ? 0 : n - j` (B, then from the top down, so every bar starts on the bass); o2 up and
+///   down `i = motifReflectIndex(n, 0, k)`; o3 broken `i = {0, 2, 1, 2}[k % 4]` (it never reads `P[3]`, so Add sevenths
+///   does not change it over a triad). m0 is the subdivision's `bassGridHits`; m1 mixed is `finalizeHits`, gated and
+///   uncapped, of `s` and the ticks of slots 0, 2, 3, 6 and 7 of the eight a bar is divided into (as `motifSlotTick`;
+///   4/4: 0, 960, 1440, 2880, 3360 in each bar).
 /// - `RootFifthSeventh` (G4): `bassGridHits` on the pulse, gated; Root pulse's hits and accents. Take 0 cycles four
 ///   entries in order, keeping duplicates: `B`; `above(B, root + fifth)`, or `B` without a `structuralFifth`;
 ///   `above(B, colour)` with the colour note of `colourTone(chord, doc.projectKey)` for either value of

@@ -1486,6 +1486,255 @@ TEST_CASE("Root-fifth and Root-fifth-seventh takes are distinct and repeatable o
     }
 }
 
+TEST_CASE("Octaves takes over 4/4 C") {
+    const Document c = oneBarOfC({4, 4});
+    // Eight hits on the 480-tick subdivision, gated to 480 * 9 / 10 = 432; chord start 100, pulses (960 multiples)
+    // 90, other subdivisions 80. L = 36, H = 36 + 12 = 48.
+    const Ints velocities{100, 80, 90, 80, 90, 80, 90, 80};
+    // Take 1 (y1): H when the chord-counted index k % 3 == 2, that is k = 2 and 5.
+    const Pins low = takeOf(c, BassPattern::Octaves, 1);
+    CHECK(pitchesOf(low) == Ints{36, 36, 48, 36, 36, 48, 36, 36});
+    CHECK(startsOf(low) == Ints{0, 480, 960, 1440, 1920, 2400, 2880, 3360});
+    CHECK(lengthsOf(low) == repeated(8, 432));
+    CHECK(velocitiesOf(low) == velocities);
+    // Take 2 (y2): s, then the subdivisions that are not pulses: 480, 1440, 2400, 3360. Gaps 480, 960, 960, 960, 480
+    // gate to 432, 864, 864, 864, 432; only the chord start is L; the offbeats are 80.
+    CHECK(takeOf(c, BassPattern::Octaves, 2) ==
+          Pins{{0, 432, 36, 100}, {480, 864, 48, 80}, {1440, 864, 48, 80}, {2400, 864, 48, 80}, {3360, 432, 48, 80}});
+    // Take 3 (y3): the four pulses, gaps 960 gate to 864; alternating L, H.
+    CHECK(takeOf(c, BassPattern::Octaves, 3) ==
+          Pins{{0, 864, 36, 100}, {960, 864, 48, 90}, {1920, 864, 36, 90}, {2880, 864, 48, 90}});
+    // Takes 4-7 are takes 0-3 with every gap capped at 480 / 2 = 240, so every length is 240 * 9 / 10 = 216.
+    const Pins four = takeOf(c, BassPattern::Octaves, 4);
+    CHECK(pitchesOf(four) == Ints{36, 48, 36, 48, 36, 48, 36, 48});
+    CHECK(lengthsOf(four) == repeated(8, 216));
+    CHECK(velocitiesOf(four) == velocities);
+    const Pins five = takeOf(c, BassPattern::Octaves, 5);
+    CHECK(pitchesOf(five) == Ints{36, 36, 48, 36, 36, 48, 36, 36});
+    CHECK(lengthsOf(five) == repeated(8, 216));
+    CHECK(takeOf(c, BassPattern::Octaves, 6) ==
+          Pins{{0, 216, 36, 100}, {480, 216, 48, 80}, {1440, 216, 48, 80}, {2400, 216, 48, 80}, {3360, 216, 48, 80}});
+    CHECK(takeOf(c, BassPattern::Octaves, 7) ==
+          Pins{{0, 216, 36, 100}, {960, 216, 48, 90}, {1920, 216, 36, 90}, {2880, 216, 48, 90}});
+}
+
+TEST_CASE("Octaves takes in 6/8 and 7/8") {
+    // 6/8: bar 2880, pulse 1440, subdivision 480. Take 2's offbeats are the multiples of 480 that are not multiples of
+    // 1440: 480, 960, 1920, 2400; gaps 480, 480, 960, 480, 480 gate to 432, 432, 864, 432, 432. Only the chord start
+    // is on a pulse here (1440 is dropped), so every other velocity is 80.
+    CHECK(takeOf(oneBarOfC({6, 8}), BassPattern::Octaves, 2) ==
+          Pins{{0, 432, 36, 100}, {480, 432, 48, 80}, {960, 864, 48, 80}, {1920, 432, 48, 80}, {2400, 432, 48, 80}});
+    // 7/8: bar 3360, pulse 480, subdivision 240. Take 2's offbeats are the odd multiples of 240 (240 ... 3120); gaps
+    // 240, 480 x 6, 240 gate to 216, 432 x 6, 216.
+    const Pins seven = takeOf(oneBarOfC({7, 8}), BassPattern::Octaves, 2);
+    CHECK(startsOf(seven) == Ints{0, 240, 720, 1200, 1680, 2160, 2640, 3120});
+    CHECK(lengthsOf(seven) == Ints{216, 432, 432, 432, 432, 432, 432, 216});
+    CHECK(pitchesOf(seven) == Ints{36, 48, 48, 48, 48, 48, 48, 48});
+    CHECK(velocitiesOf(seven) == Ints{100, 80, 80, 80, 80, 80, 80, 80});
+    // Take 7 (y3 short): the seven pulses of 480, each gap capped at 240 / 2 = 120 and gated to 120 * 9 / 10 = 108.
+    const Pins sevenShort = takeOf(oneBarOfC({7, 8}), BassPattern::Octaves, 7);
+    CHECK(startsOf(sevenShort) == Ints{0, 480, 960, 1440, 1920, 2400, 2880});
+    CHECK(lengthsOf(sevenShort) == repeated(7, 108));
+    CHECK(pitchesOf(sevenShort) == Ints{36, 48, 36, 48, 36, 48, 36});
+    CHECK(velocitiesOf(sevenShort) == Ints{100, 90, 90, 90, 90, 90, 90});
+}
+
+TEST_CASE("Octaves takes count from the chord, and take 2 places highs by position") {
+    SUBCASE("take 1 over an off-grid chord counts from its first hit") {
+        // C [720, 3840) after 720 ticks of G: hits 720, 960, 1440, 1920, 2400, 2880, 3360. Index k = 0 ... 6, H at
+        // k = 2 and 5 (1440 and 2880). Gaps 240, 480, ... gate to 216, 432, ...; 720 is the chord start (100), pulses
+        // 960, 1920, 2880 are 90, the others 80. A count from the grid (tick / 480) would put H elsewhere.
+        const Document doc = docOf({evTicks(1, kG, 720), evTicks(2, kC, 3120)});
+        CHECK(takeOf(doc, BassPattern::Octaves, 1, {2}) ==
+              Pins{{720, 216, 36, 100}, {960, 432, 36, 90}, {1440, 432, 48, 80}, {1920, 432, 36, 90},
+                   {2400, 432, 36, 80}, {2880, 432, 48, 90}, {3360, 432, 36, 80}});
+    }
+    SUBCASE("take 1 over two bars does not restart at the bar line") {
+        // 16 hits of C over [0, 7680): H at k % 3 == 2: 2, 5, 8, 11, 14. A restart at 3840 (k = 8) would make it low.
+        const Document doc = docOf({ev(1, kC, 8.0)});
+        CHECK(pitchesOf(takeOf(doc, BassPattern::Octaves, 1)) ==
+              Ints{36, 36, 48, 36, 36, 48, 36, 36, 48, 36, 36, 48, 36, 36, 48, 36});
+    }
+    SUBCASE("take 3 over two bars of 7/8 does not restart at the bar line") {
+        // 14 pulses of 480 over [0, 6720); the bar line 3360 is hit 7, odd, so H (a restart would make it L).
+        const Pins pins = takeOf(docOf({ev(1, kC, 7.0)}, {7, 8}), BassPattern::Octaves, 3);
+        REQUIRE(pins.size() == 14);
+        CHECK(pins[7].start == 3360);
+        CHECK(pitchesOf(pins) == Ints{36, 48, 36, 48, 36, 48, 36, 48, 36, 48, 36, 48, 36, 48});
+    }
+    SUBCASE("take 2 over [720, 3840): the off-grid chord start plays low") {
+        // Starts 720 and the non-pulse subdivisions 1440, 2400, 3360 (3840 is the end, not inside). Gaps 720, 960,
+        // 960, 480 gate to 648, 864, 864, 432. 720 is not a multiple of the bar: it is L only because it is the
+        // chord's start.
+        const Document doc = docOf({evTicks(1, kG, 720), evTicks(2, kC, 3120)});
+        CHECK(takeOf(doc, BassPattern::Octaves, 2, {2}) ==
+              Pins{{720, 648, 36, 100}, {1440, 864, 48, 80}, {2400, 864, 48, 80}, {3360, 432, 48, 80}});
+    }
+    SUBCASE("take 2 over two bars: the second bar line is a hit and plays low") {
+        // Bar lines are multiples of the pulse, so only the bar-start candidate gives 3840. Offbeats 480, 1440, 2400,
+        // 3360 and 4320, 5280, 6240, 7200; gaps 480, 960 x 3, 480 and again.
+        const Pins pins = takeOf(docOf({ev(1, kC, 8.0)}), BassPattern::Octaves, 2);
+        CHECK(startsOf(pins) == Ints{0, 480, 1440, 2400, 3360, 3840, 4320, 5280, 6240, 7200});
+        CHECK(lengthsOf(pins) == Ints{432, 864, 864, 864, 432, 432, 864, 864, 864, 432});
+        CHECK(pitchesOf(pins) == Ints{36, 48, 48, 48, 48, 36, 48, 48, 48, 48});
+    }
+    SUBCASE("take 2 over [3839, 5760): a pruned bar start leaves 4320 high") {
+        // Candidates 3839, 3840, 4320, 5280 (4800 is a pulse). 3839 would last 0, so 3840 goes; 3839 lasts
+        // 481 * 9 / 10 = 432, 4320 lasts 960 * 9 / 10 = 864, 5280 lasts 480 * 9 / 10 = 432. 4320 % 3840 != 0: high.
+        CHECK(takeOf(prunedBarStart(), BassPattern::Octaves, 2, {2}) ==
+              Pins{{3839, 432, 36, 100}, {4320, 864, 48, 80}, {5280, 432, 48, 80}});
+    }
+}
+
+TEST_CASE("Octaves: takes pairwise different over 4/4 C then G, repeatable, take count is take 0") {
+    const Document doc = docOf({ev(1, kC, 4.0), ev(2, kG, 4.0)});
+    CHECK(takeCount(BassPattern::Octaves) == 8);
+    std::vector<Pins> takes;
+    for (int take = 0; take < 8; ++take) {
+        CAPTURE(take);
+        const Pins pins = takeOf(doc, BassPattern::Octaves, take);
+        CHECK(takeOf(doc, BassPattern::Octaves, take) == pins);
+        takes.push_back(pins);
+    }
+    for (std::size_t i = 0; i < takes.size(); ++i) {
+        for (std::size_t j = i + 1; j < takes.size(); ++j) {
+            CAPTURE(i);
+            CAPTURE(j);
+            CHECK_FALSE(takes[i] == takes[j]);
+        }
+    }
+    CHECK(takeOf(doc, BassPattern::Octaves, 8) == takes[0]);
+}
+
+TEST_CASE("Arpeggio takes over 4/4 C: orders and the mixed rhythm") {
+    const Document c = oneBarOfC({4, 4});
+    // P = [36, 36 + 4, 36 + 7, 36 + 12], n = 4; eight hits on the subdivision (k = 0 ... 7).
+    // Take 1, down: j = k % 4, i = 0 for j = 0 else 4 - j: 0 3 2 1 0 3 2 1.
+    CHECK(pitchesOf(takeOf(c, BassPattern::Arpeggio, 1)) == Ints{36, 48, 43, 40, 36, 48, 43, 40});
+    // Take 2, up and down: motifReflectIndex(4, 0, k), period 6: 0 1 2 3 2 1 0 1.
+    CHECK(pitchesOf(takeOf(c, BassPattern::Arpeggio, 2)) == Ints{36, 40, 43, 48, 43, 40, 36, 40});
+    // Take 3, broken: {0, 2, 1, 2}[k % 4].
+    CHECK(pitchesOf(takeOf(c, BassPattern::Arpeggio, 3)) == Ints{36, 43, 40, 43, 36, 43, 40, 43});
+    // The first three keep take 0's rhythm.
+    for (int take = 1; take <= 3; ++take) {
+        CAPTURE(take);
+        CHECK(startsOf(takeOf(c, BassPattern::Arpeggio, take)) == Ints{0, 480, 960, 1440, 1920, 2400, 2880, 3360});
+        CHECK(lengthsOf(takeOf(c, BassPattern::Arpeggio, take)) == repeated(8, 432));
+    }
+    // Take 4 (m1, up): slots 0, 2, 3, 6, 7 of eight give starts 0, 960, 1440, 2880, 3360; gaps 960, 480, 1440, 480,
+    // 480 gate to 864, 432, 1296, 432, 432; 960 and 2880 are pulses (90), 1440 and 3360 are 80.
+    CHECK(takeOf(c, BassPattern::Arpeggio, 4) ==
+          Pins{{0, 864, 36, 100}, {960, 432, 40, 90}, {1440, 1296, 43, 80}, {2880, 432, 48, 90}, {3360, 432, 36, 80}});
+    // Takes 5-7 are the other orders on those five hits: down 0 3 2 1 0, up and down 0 1 2 3 2, broken 0 2 1 2 0.
+    CHECK(pitchesOf(takeOf(c, BassPattern::Arpeggio, 5)) == Ints{36, 48, 43, 40, 36});
+    CHECK(pitchesOf(takeOf(c, BassPattern::Arpeggio, 6)) == Ints{36, 40, 43, 48, 43});
+    CHECK(pitchesOf(takeOf(c, BassPattern::Arpeggio, 7)) == Ints{36, 43, 40, 43, 36});
+    for (int take = 5; take <= 7; ++take) {
+        CAPTURE(take);
+        CHECK(startsOf(takeOf(c, BassPattern::Arpeggio, take)) == Ints{0, 960, 1440, 2880, 3360});
+    }
+}
+
+TEST_CASE("Arpeggio takes over other cycles") {
+    const auto chordOnly = [](Chord chord, int inversion) { return docOf({ev(1, chord, 4.0, 100, inversion)}); };
+    // Cmaj7: P = 36 40 43 47, down 0 3 2 1.
+    CHECK(pitchesOf(takeOf(chordOnly(chordOf(0, "maj7"), 0), BassPattern::Arpeggio, 1)) ==
+          Ints{36, 47, 43, 40, 36, 47, 43, 40});
+    // C5: P = 36 43 48, n = 3. Take 2 reflects with period 4: 0 1 2 1 0 1 2 1.
+    CHECK(pitchesOf(takeOf(chordOnly(chordOf(0, "5"), 0), BassPattern::Arpeggio, 2)) ==
+          Ints{36, 43, 48, 43, 36, 43, 48, 43});
+    // Take 1 on three pitches: j = k % 3, i = 0, 2, 1: 36 48 43 36 48 43 36 48.
+    CHECK(pitchesOf(takeOf(chordOnly(chordOf(0, "5"), 0), BassPattern::Arpeggio, 1)) ==
+          Ints{36, 48, 43, 36, 48, 43, 36, 48});
+    // Take 3 on three pitches uses indices 0, 2, 1, 2 only: 36 48 43 48.
+    CHECK(pitchesOf(takeOf(chordOnly(chordOf(0, "5"), 0), BassPattern::Arpeggio, 3)) ==
+          Ints{36, 48, 43, 48, 36, 48, 43, 48});
+    // C/E: B = 28, P = 28 31 36 40; take 3 plays indices 0 2 1 2: 28 36 31 36.
+    CHECK(pitchesOf(takeOf(chordOnly(kC, 1), BassPattern::Arpeggio, 3)) ==
+          Ints{28, 36, 31, 36, 28, 36, 31, 36});
+}
+
+TEST_CASE("Arpeggio takes in 3/4, 6/8 and 7/8, restarting at every bar") {
+    SUBCASE("take 4 in 3/4 and 6/8, one bar") {
+        // Bar 2880, subdivision 480, six per bar: slot * 6 / 8 * 480 gives 0 (slot 0), 480 (2), 960 (3), 1920 (6) and
+        // 2400 (7). Gaps 480, 480, 960, 480, 480 gate to 432, 432, 864, 432, 432. Pitches P[0 ... 4] of 36 40 43 48.
+        // In 3/4 the pulse is 960: 0 is 100, 960 and 1920 are 90, 480 and 2400 are 80. In 6/8 the pulse is 1440, so
+        // only the chord start is on one.
+        CHECK(takeOf(docOf({ev(1, kC, 3.0)}, {3, 4}), BassPattern::Arpeggio, 4) ==
+              Pins{{0, 432, 36, 100}, {480, 432, 40, 80}, {960, 864, 43, 90}, {1920, 432, 48, 90}, {2400, 432, 36, 80}});
+        CHECK(takeOf(docOf({ev(1, kC, 3.0)}, {6, 8}), BassPattern::Arpeggio, 4) ==
+              Pins{{0, 432, 36, 100}, {480, 432, 40, 80}, {960, 864, 43, 80}, {1920, 432, 48, 80}, {2400, 432, 36, 80}});
+    }
+    SUBCASE("take 4 over two bars of 3/4 restarts the order") {
+        // Five hits a bar; the sixth hit (2880) is bar-restart index 0 again, so 36 40 43 48 36 twice. Without the
+        // restart it would play P[5 % 4].
+        const Pins pins = takeOf(docOf({ev(1, kC, 6.0)}, {3, 4}), BassPattern::Arpeggio, 4);
+        CHECK(startsOf(pins) == Ints{0, 480, 960, 1920, 2400, 2880, 3360, 3840, 4800, 5280});
+        CHECK(pitchesOf(pins) == Ints{36, 40, 43, 48, 36, 36, 40, 43, 48, 36});
+    }
+    SUBCASE("takes 1, 2 and 3 over two bars of 7/8 restart the order") {
+        // 14 hits a bar on the 240-tick subdivision, so a count that kept running would start the second bar at
+        // k = 14, which is 2 mod 4, 2 mod 6 (reflect) and 2 mod 4 (broken).
+        const Document doc = docOf({ev(1, kC, 7.0)}, {7, 8});
+        const auto twice = [](Ints bar) {
+            Ints both = bar;
+            both.insert(both.end(), bar.begin(), bar.end());
+            return both;
+        };
+        // Down: k % 4 -> 0 3 2 1 ...; up and down: 0 1 2 3 2 1 ...; broken: 0 2 1 2 ... (P = 36 40 43 48).
+        CHECK(pitchesOf(takeOf(doc, BassPattern::Arpeggio, 1)) ==
+              twice({36, 48, 43, 40, 36, 48, 43, 40, 36, 48, 43, 40, 36, 48}));
+        CHECK(pitchesOf(takeOf(doc, BassPattern::Arpeggio, 2)) ==
+              twice({36, 40, 43, 48, 43, 40, 36, 40, 43, 48, 43, 40, 36, 40}));
+        CHECK(pitchesOf(takeOf(doc, BassPattern::Arpeggio, 3)) ==
+              twice({36, 43, 40, 43, 36, 43, 40, 43, 36, 43, 40, 43, 36, 43}));
+    }
+    SUBCASE("takes 1 and 2 over [3839, 5760): a pruned bar start still restarts the order") {
+        // Kept 3839, 4320, 4800, 5280 (as take 0): bar-restart indices 0, 0, 1, 2 (a chord count would give 0 1 2 3).
+        // Take 1: i = 0, 0, 3, 2 -> 36 36 48 43. Take 2 (reflect): i = 0, 0, 1, 2 -> 36 36 40 43.
+        CHECK(takeOf(prunedBarStart(), BassPattern::Arpeggio, 1, {2}) ==
+              Pins{{3839, 432, 36, 100}, {4320, 432, 36, 80}, {4800, 432, 48, 90}, {5280, 432, 43, 80}});
+        CHECK(pitchesOf(takeOf(prunedBarStart(), BassPattern::Arpeggio, 2, {2})) == Ints{36, 36, 40, 43});
+    }
+}
+
+TEST_CASE("Arpeggio takes with Add sevenths over C") {
+    const Document c = oneBarOfC({4, 4});
+    // Over C the switch adds the colour B (47) in place of the octave (48): P = 36 40 43 47.
+    const auto withSevenths = [&](int take) {
+        return pitchesOf(generated(c, BassPattern::Arpeggio, {}, GenerateOptions{take, true}));
+    };
+    CHECK(withSevenths(0) == Ints{36, 40, 43, 47, 36, 40, 43, 47});
+    CHECK(withSevenths(1) == Ints{36, 47, 43, 40, 36, 47, 43, 40});
+    CHECK(withSevenths(2) == Ints{36, 40, 43, 47, 43, 40, 36, 40});
+    // The broken order never reads P[3], so the switch changes nothing in takes 3 and 7.
+    CHECK(withSevenths(3) == pitchesOf(takeOf(c, BassPattern::Arpeggio, 3)));
+    CHECK(withSevenths(3) == Ints{36, 43, 40, 43, 36, 43, 40, 43});
+    CHECK(generated(c, BassPattern::Arpeggio, {}, GenerateOptions{7, true}) == takeOf(c, BassPattern::Arpeggio, 7));
+    // The mixed rhythm reads it too: take 5 (down) 0 3 2 1 0 -> 36 47 43 40 36.
+    CHECK(pitchesOf(generated(c, BassPattern::Arpeggio, {}, GenerateOptions{5, true})) == Ints{36, 47, 43, 40, 36});
+}
+
+TEST_CASE("Arpeggio: takes pairwise different over 4/4 C then G, repeatable, take count is take 0") {
+    const Document doc = docOf({ev(1, kC, 4.0), ev(2, kG, 4.0)});
+    CHECK(takeCount(BassPattern::Arpeggio) == 8);
+    std::vector<Pins> takes;
+    for (int take = 0; take < 8; ++take) {
+        CAPTURE(take);
+        const Pins pins = takeOf(doc, BassPattern::Arpeggio, take);
+        CHECK(takeOf(doc, BassPattern::Arpeggio, take) == pins);
+        takes.push_back(pins);
+    }
+    for (std::size_t i = 0; i < takes.size(); ++i) {
+        for (std::size_t j = i + 1; j < takes.size(); ++j) {
+            CAPTURE(i);
+            CAPTURE(j);
+            CHECK_FALSE(takes[i] == takes[j]);
+        }
+    }
+    CHECK(takeOf(doc, BassPattern::Arpeggio, 8) == takes[0]);
+}
+
 TEST_CASE("every bass pattern and take keeps the track domain") {
     // Every bass pattern and every take (Riff's 0, 9 and 63; bass takes plan, Task 1): whatever the meter, progression,
     // first chord length, sevenths and take, every note lies inside its chord, lasts at least kMinBassHitTicks and
@@ -1704,7 +1953,7 @@ TEST_CASE("takeCount: each bass pattern's count of the table, 64 for the lead ri
     CHECK(takeCount(LeadPattern::PentatonicRiff) == kMotifVariationCount);
     // The bass takes plan's counts (generate takes design K11, K13), in enum order: Roots, RootPulse, RootFifth,
     // Octaves, FollowFeel, Walking, Arpeggio, RootFifthSeventh, Riff. Each task of the plan sets its patterns here.
-    constexpr std::array<int, kBassPatternCount> kExpectedBassTakes{8, 8, 8, 1, 1, 1, 1, 8, 64};
+    constexpr std::array<int, kBassPatternCount> kExpectedBassTakes{8, 8, 8, 8, 1, 1, 8, 8, 64};
     for (int i = 0; i < kBassPatternCount; ++i) {
         const auto p = static_cast<BassPattern>(i);
         CAPTURE(bassPatternName(p));

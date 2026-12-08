@@ -291,6 +291,22 @@ std::vector<int> rootPulseStarts(Meter meter, int s, int e, bool rests, bool pic
     return sortedDistinct(std::move(starts));
 }
 
+/// Octaves' offbeat candidate starts (generate takes design K11; bass takes plan, Octaves y2) over a chord spanning
+/// [s, e): `s`, the bar starts in the chord, and every multiple of `subdivision` strictly inside the span that is not a
+/// multiple of `pulse`. Sorted and deduplicated.
+std::vector<int> octavesOffbeatStarts(int s, int e, int bar, int pulse, int subdivision) {
+    std::vector<int> starts{s};
+    for (int t : barStartsIn(s, e, bar)) {
+        starts.push_back(t);
+    }
+    for (int t : gridPointsInside(s, e, subdivision)) {
+        if (t % pulse != 0) {
+            starts.push_back(t);
+        }
+    }
+    return sortedDistinct(std::move(starts));
+}
+
 /// Riff's tones over a chord whose sounding bass is `bass` (generators design G5), in this order, a duplicate of an
 /// earlier one dropped: `bass`; the structural fifth above it when the type has one; `bass + 12`; the colour note
 /// above it when used. Not sorted: the order is what the shapes index.
@@ -582,9 +598,21 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
                 break;
             }
             case BassPattern::Octaves: {
-                const std::vector<BassHit> hits = bassGridHits(doc.meter, s, e, subdivision, false);
+                // Rhythm y = take % 4, short h = take / 4 (K11). y0 straight, y1 low-low-high, y3 on the pulses; y2
+                // offbeat, where a hit at the chord's start or on a bar line is low, every other high, by position.
+                const int rhythm = take % 4;
+                const std::optional<int> cap = take / 4 == 1 ? std::optional<int>(subdivision / 2) : std::nullopt;
+                const std::vector<int> starts = rhythm == 2 ? octavesOffbeatStarts(s, e, bar, pulse, subdivision)
+                                                            : gridStarts(s, e, rhythm == 3 ? pulse : subdivision);
+                const std::vector<BassHit> hits = finalizeHits(doc.meter, starts, e, HitGate::Gated, cap);
                 for (std::size_t k = 0; k < hits.size(); ++k) {
-                    notes.add(hits[k].start, hits[k].length, k % 2 == 0 ? bass : bass + 12, hits[k].velocity);
+                    bool high = k % 2 == 1;
+                    if (rhythm == 1) {
+                        high = k % 3 == 2;
+                    } else if (rhythm == 2) {
+                        high = hits[k].start != s && hits[k].start % bar != 0;
+                    }
+                    notes.add(hits[k].start, hits[k].length, high ? bass + 12 : bass, hits[k].velocity);
                 }
                 break;
             }
@@ -647,11 +675,27 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
                 break;
             }
             case BassPattern::Arpeggio: {
+                // Order o = take % 4, rhythm m = take / 4 (K11). The index k is the hit's bar-restart index.
                 const std::vector<int> cycle = arpeggioCycle(event.chord, bass, doc.projectKey, options);
-                const std::vector<BassHit> hits = bassGridHits(doc.meter, s, e, subdivision, false);
+                const int n = static_cast<int>(cycle.size());
+                const int order = take % 4;
+                const std::vector<BassHit> hits =
+                    take / 4 == 1 ? finalizeHits(doc.meter, slotStarts(doc.meter, s, e, {0, 2, 3, 6, 7}), e,
+                                                 HitGate::Gated)
+                                  : bassGridHits(doc.meter, s, e, subdivision, false);
                 const std::vector<std::size_t> index = barRestartIndices(hits, bar);
+                constexpr std::array<int, 4> kBroken{0, 2, 1, 2};
                 for (std::size_t k = 0; k < hits.size(); ++k) {
-                    notes.add(hits[k].start, hits[k].length, cycle[index[k] % cycle.size()], hits[k].velocity);
+                    const int j = static_cast<int>(index[k] % static_cast<std::size_t>(n));
+                    int i = j;  // up
+                    if (order == 1) {
+                        i = j == 0 ? 0 : n - j;  // down: B, then from the top
+                    } else if (order == 2) {
+                        i = motifReflectIndex(n, 0, static_cast<int>(index[k]));  // up and down
+                    } else if (order == 3) {
+                        i = kBroken[index[k] % kBroken.size()];  // broken
+                    }
+                    notes.add(hits[k].start, hits[k].length, cycle[static_cast<std::size_t>(i)], hits[k].velocity);
                 }
                 break;
             }
