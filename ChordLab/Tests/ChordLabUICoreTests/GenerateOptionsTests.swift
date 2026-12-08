@@ -759,6 +759,30 @@ final class GenerateOptionsTests: XCTestCase {
     }
   }
 
+  func testAPatternEntryAndARecentItemSendingTheSameTakeStayApart() throws {
+    // Riff take 5 recorded, the engine refused take 4: the ticked Riff entry sends take 5 over the same chords, as does
+    // the Recent item for Riff take 5. Every field but the kind is equal, so only the kind keeps their clicks apart.
+    let refused: [GeneratePattern: Int] = [.bass(.riff): 4]
+    let current = all(record("bass", "riff", take: 5, of: 64, on: 1), taken(["bass": ["riff": 5]], on: 1))
+    let drawnAt = try fixture(all(current, recent([("bass", "riff", 5, 64)], on: 1)))
+    let group = try menu(drawnAt, trackId: 1, refused: refused).groups[0]
+    let ticked = try entry(.bass(.riff), in: group.sections.flatMap(\.entries))
+    let item = try XCTUnwrap(group.recent.first)
+    XCTAssertEqual(ticked.take, 5)
+    XCTAssertEqual(item.take, 5)
+    XCTAssertEqual(try json(ticked.command), try json(item.command), "the same command")
+    XCTAssertEqual([ticked.kind, item.kind], [.pattern, .recent])
+    XCTAssertNotNil(command(ticked, in: drawnAt, refused: refused))
+    XCTAssertNotNil(command(item, in: drawnAt, refused: refused))
+    // The Recent row left the list: the pattern entry still sends take 5, the old Recent item is not offered.
+    let listEmptied = try fixture(current)
+    XCTAssertNotNil(command(ticked, in: listEmptied, refused: refused))
+    XCTAssertNil(command(item, in: listEmptied, refused: refused), "the list no longer holds it")
+    // The refusal was cleared: the Recent item still sends take 5, the pattern entry now sends take 6.
+    XCTAssertNotNil(command(item, in: drawnAt))
+    XCTAssertNil(command(ticked, in: drawnAt), "the pattern entry no longer sends take 5")
+  }
+
   func testARecentItemMovedToAnotherRowStillSends() throws {
     let drawnAt = try fixture(recent([("bass", "riff", 3, 64), ("bass", "roots", 0, 8)], on: 1))
     let drawn = try menu(drawnAt, trackId: 1).groups[0].recent

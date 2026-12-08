@@ -76,6 +76,21 @@ final class ClipboardChordNotesTests: XCTestCase {
     }
   }
 
+  func testTheBytesAChordCopyPublishesNameNoGenerateHistory() throws {
+    var history = tracks
+    history[0].generated = TrackGeneratedJSON(family: "bass", pattern: "riff", take: 5, takeCount: 64)
+    history[0].takes = ["bass": ["riff": 5]]
+    history[0].recent = [TrackGeneratedJSON(family: "bass", pattern: "riff", take: 5, takeCount: 64)]
+    let board = FakeChordBoard()
+    XCTAssertTrue(ClipboardChords.copy([1, 2, 3], from: events, tracks: history, token: "A", to: board))
+    let written = try XCTUnwrap(board.items.first?.data)
+    let text = String(decoding: written, as: UTF8.self)
+    for key in ["generated", "takes", "recent"] {
+      XCTAssertFalse(text.contains(key), "the published bytes name no \(key): \(text)")
+    }
+    XCTAssertNotNil(ClipboardChords.decodeContents(written), "and they are still the payload")
+  }
+
   // MARK: - Payload
 
   func testThePayloadRoundTripsWithNotesAndTheToken() throws {

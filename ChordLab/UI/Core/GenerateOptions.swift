@@ -407,8 +407,8 @@ struct GenerateEntry: Equatable, Identifiable {
 /// the Add sevenths switch, whether it is enabled, the families it offers and whether it nests them, its groups (a
 /// header, then a section per family, each a list of entries and submenus, then "again" and "Back to" for the ticked
 /// pattern, then the recent takes), the tick (generate takes design K2), the Walking note, its accessibility value
-/// and its tooltip. `Equatable` over plain
-/// values: the toolbar compares it to decide whether to re-render, so everything the tick needs lives in it.
+/// and its tooltip. `Equatable` over plain values: the toolbar compares it to decide whether to re-render, so
+/// everything the tick needs lives in it.
 struct GenerateMenu: Equatable {
   /// One item of a section (generators design G10, generate takes design K1): an entry, which the roll draws as a
   /// `Toggle` showing its `menuTitle`, on while the entry is ticked (plan clarification 6; a group's "again" is not an
@@ -465,9 +465,9 @@ struct GenerateMenu: Equatable {
     let title: String
     /// One per family the track offers, in `GenerateMenu.families`' order.
     let sections: [Section]
-    /// "Write Stepwise take 3 again" over the group's own chords (generate takes design K5): the group's last item,
-    /// after its sections (outside any family submenu); present when the track has a current record whose family the
-    /// track's role offers, nil otherwise.
+    /// "Write Stepwise take 3 again" over the group's own chords (generate takes design K5): drawn after the
+    /// sections (outside any family submenu), followed by `previous` ("Back to") and the Recent takes submenu when
+    /// present; present when the track has a current record whose family the track's role offers, nil otherwise.
     let again: GenerateEntry?
     /// "Back to Riff take 11" over the group's own chords (generate takes design K14): the take before the record's,
     /// drawn after `again`, outside any family submenu; present when `again` is and the record's pattern has more
@@ -727,9 +727,9 @@ enum GenerateOptions {
   /// stays one choice away without deselecting first), each with a section per family the role offers (`items`) and
   /// then `again`, `previous` and `recent` over its own chords; the tick, the takes and the recent takes from the
   /// track's `generated`, `takes` and `recent` in `snapshot` (`GenerateTrackTakes`; the tick in both groups, generate
-  /// takes design K4), `refused` the editor's refused takes
-  /// of the track (`RollViewState.refusedTakes`); the Walking note when bass patterns are offered (at the end of a
-  /// flat menu, as the last item of each Bass line submenu of a nested one); the tooltip naming the kind of line.
+  /// takes design K4), `refused` the editor's refused takes of the track (`RollViewState.refusedTakes`); the Walking
+  /// note when bass patterns are offered (at the end of a flat menu, as the last item of each Bass line submenu of a
+  /// nested one); the tooltip naming the kind of line.
   /// Every entry carries the track, the switch and `lineage`, the document it is offered for
   /// (`ChordLabState.clipboardToken`; the default is for tests that load no second document).
   static func menu(_ snapshot: Snapshot, trackId: Int, role: TrackRole, refused: [GeneratePattern: Int],
