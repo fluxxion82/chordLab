@@ -166,8 +166,8 @@ inline bool operator!=(const Section& a, const Section& b) noexcept {
 /// composes: the flag changes which notes `compile` produces, so toggling it is an edit of the progression,
 /// not a view of it). `browsedKey`, `progressionLoop`, `followHost`, `relationMode`, `transposeWithKey`,
 /// `keyHintSeen`, `midiThru`, `newChordBeats`, `chordsMuted` and `chordsSolo` are live session state, and so are
-/// each track's own `mute`, `solo` and `takes` (kept by track id; a track's `generated` is undoable content, generate
-/// takes design K6): changing them never creates history, and undo/redo
+/// each track's own `mute`, `solo`, `takes` and `recent` (kept by track id; a track's `generated` is undoable content,
+/// generate takes design K6, K15): changing them never creates history, and undo/redo
 /// leave their current values alone while restoring the rest, with one exception: a `browsedKey` equal to
 /// `projectKey` (home) follows the project key wherever it changes, through `setProjectKey`, `undo` and `redo`,
 /// so the palette never stays on a key the project just left.
@@ -285,10 +285,10 @@ enum class ProgressionRefusal { None, Empty, NonFiniteLength, DocumentFull, Even
 /// (an id whose event goes is dropped; a dropped anchor moves to the nearest selected block that is left, the
 /// next one in strip order, else the one before), never restored by undo and never persisted (`stateJson`
 /// leaves it out). The lane flags (tracks design D8: `chordsMuted`, `chordsSolo` and each track's `mute` and
-/// `solo`, kept by track id) are live state too, and so is the note selection (D5, `noteSelection`), kept as the
-/// chord selection is, and so is the fit target (fit design F8, `fitTarget`): the track and the chord a fit list is
-/// open on, kept across edits, undo and redo while both exist, cleared when a commit, undo or redo removes either,
-/// never persisted.
+/// `solo`, kept by track id; a track's `takes` and `recent` too) are live state too, and so is the note selection
+/// (D5, `noteSelection`), kept as the chord selection is, and so is the fit target (fit design F8, `fitTarget`):
+/// the track and the chord a fit list is open on, kept across edits, undo and redo while both exist, cleared when a
+/// commit, undo or redo removes either, never persisted.
 /// The history holds at most `kMaxUndoDepth` snapshots; beyond that the oldest is dropped.
 /// Event ids are handed out from a counter that starts at `firstId` (1 by default), only ever increases
 /// and is not part of the undoable state, so an id is never reused even after undo or redo. Section ids,
@@ -730,7 +730,8 @@ public:
     /// the notes, and only when the notes change (a no-op records nothing), the track's `generated` becomes {Bass,
     /// `pattern`, the reduced take, the scope as resolved in ascending id order (every chord's id when empty), the
     /// `noteFingerprint` of the notes then anchored to those chords} and its `takes.bass[pattern]` the reduced take
-    /// (K6): `generated` is undoable content, `takes` live state that undo and redo keep. A refusal changes neither.
+    /// (K6), and its `recent` list gets {Bass, `pattern`, the reduced take} in front (K15): `generated` is undoable
+    /// content, `takes` and `recent` live state that undo and redo keep. A refusal or a no-op changes none of them.
     /// `sevenths` is read by Arpeggio, Walking and Riff, accepted with every pattern and ignored where the pattern does
     /// not read it (generators design G9), never refused.
     bool generateBass(int trackId, BassPattern pattern, const std::vector<int>& scopeEventIds,
@@ -747,9 +748,9 @@ public:
     /// `options.variation` as for `generateBass`: a negative value is refused first ("variation must not be
     /// negative"), any other accepted for every pattern and reduced modulo `takeCount(pattern)` (generate takes design
     /// K8; the counts are `takeCount`'s, generate.h). The record and the take are written as
-    /// `generateBass` writes them, with family Lead and `takes.lead[pattern]` (K6). `options.sevenths` is read by the
-    /// four arpeggios, Motif and Guide tones, accepted with every pattern and ignored where the pattern does not read
-    /// it (generators design G9); it is never refused.
+    /// `generateBass` writes them, with family Lead and `takes.lead[pattern]` (K6), and so is the recent entry (K15).
+    /// `options.sevenths` is read by the four arpeggios, Motif and Guide tones, accepted with every pattern and
+    /// ignored where the pattern does not read it (generators design G9); it is never refused.
     bool generateLead(int trackId, LeadPattern pattern, const std::vector<int>& scopeEventIds,
                       GenerateOptions options = {}, std::string* refusal = nullptr);
 
@@ -902,8 +903,9 @@ private:
     /// track's current ones (nothing owned, nothing generated) it is a no-op (false, no reason) that records nothing
     /// (generate takes design K6, clarification 8); otherwise the same candidate also sets the track's `generated`
     /// to `mark` over the resolved scope (ascending) with the `noteFingerprint` of the new notes, and its
-    /// `takes` entry for `mark`'s pattern to `mark.take`, so notes, record and take are one step. A refusal changes
-    /// nothing, the takes included.
+    /// `takes` entry for `mark`'s pattern to `mark.take` and puts `mark` in front of its `recent` list (an equal entry
+    /// moves to the front, a new one evicts the oldest past `kMaxRecentTakes`, generate takes design K15), so notes,
+    /// record, take and list are one step. A refusal changes nothing, the takes and the list included.
     bool generateIntoTrack(int trackId, const std::vector<int>& scopeEventIds, const NoteGenerator& generate,
                            const GenerateMark& mark, std::string* refusal);
 

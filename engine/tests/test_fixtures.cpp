@@ -279,6 +279,32 @@ TEST_CASE("golden fixtures: state-generated.json matches the committed file byte
     checkGolden("state-generated.json", stateGenerated());
 }
 
+TEST_CASE("golden fixtures: the generated fixture's recent lists, newest first, outlive a record that is not current") {
+    const json state = json::parse(stateGenerated());
+    const json snapshot = json::parse(snapshotGenerated());
+    const auto entry = [](const char* family, const char* pattern, int take) {
+        return json({{"family", family}, {"pattern", pattern}, {"take", take}});
+    };
+    const auto counted = [](json e, int takeCount) {
+        e["takeCount"] = takeCount;
+        return e;
+    };
+    const json bass = json::array({entry("bass", "riff", 5), entry("bass", "roots", 0)});
+    const json lead = json::array({entry("lead", "stepwise", 0), entry("lead", "motif", 3)});
+    const json other = json::array({entry("lead", "arpeggio", 0)});
+    CHECK(state.at("tracks").at(0).at("recent") == bass);
+    CHECK(state.at("tracks").at(1).at("recent") == lead);
+    CHECK(state.at("tracks").at(2).at("recent") == other);
+    CHECK(snapshot.at("tracks").at(0).at("recent") ==
+          json::array({counted(entry("bass", "riff", 5), 64), counted(entry("bass", "roots", 0), 8)}));
+    CHECK(snapshot.at("tracks").at(1).at("recent") ==
+          json::array({counted(entry("lead", "stepwise", 0), 1), counted(entry("lead", "motif", 3), 64)}));
+    // Track 3's record is not current (an edited note), so its snapshot has no "generated" yet keeps the entry.
+    CHECK_FALSE(snapshot.at("tracks").at(2).contains("generated"));
+    CHECK(snapshot.at("tracks").at(2).at("recent") == json::array({counted(entry("lead", "arpeggio", 0), 1)}));
+    CHECK(state.at("tracks").at(2).contains("generated"));
+}
+
 TEST_CASE("golden fixtures: generated snapshots carry the documented top-level keys") {
     for (const std::string& text : {homeEmpty(), homeProgression(), browsingProgression(), snapshotFeel(),
                                     snapshotTracks(), snapshotFit(), snapshotGenerated()}) {

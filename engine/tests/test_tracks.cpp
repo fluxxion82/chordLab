@@ -101,32 +101,48 @@ bool sameRedoTop(const DocumentStore& store, const DocumentStore& reference) {
     return redoneA == redoneB && a.doc() == b.doc();
 }
 
-/// `doc` with every track's `takes` zeroed: the document as undo restores it, apart from the live takes it keeps.
+/// `doc` with every track's `takes` and `recent` list cleared: the document as undo restores it, apart from the live
+/// fields it keeps.
 Document withoutTakes(Document doc) {
     for (Track& t : doc.tracks) {
         t.takes = TrackTakes{};
+        t.recent = TrackRecent{};
     }
     return doc;
 }
 
-/// The takes of track `id` in `doc`, or empty when `doc` holds no such track.
-std::optional<TrackTakes> takesOf(const Document& doc, int id) {
+/// A track's live takes: `takes` and the recent list.
+struct LiveTakes {
+    TrackTakes takes;
+    TrackRecent recent;
+};
+
+bool operator==(const LiveTakes& a, const LiveTakes& b) {
+    return a.takes == b.takes && a.recent == b.recent;
+}
+
+bool operator!=(const LiveTakes& a, const LiveTakes& b) {
+    return !(a == b);
+}
+
+/// The live takes of track `id` in `doc`, or empty when `doc` holds no such track.
+std::optional<LiveTakes> takesOf(const Document& doc, int id) {
     for (const Track& t : doc.tracks) {
         if (t.id == id) {
-            return t.takes;
+            return LiveTakes{t.takes, t.recent};
         }
     }
     return std::nullopt;
 }
 
-/// Whether every track of `restored` (a document undo brought back) holds the live takes undo keeps: the takes of
-/// the same track id in `current` (the document undo started from), or, for a track `current` does not hold (an
-/// undone removeTrack), the takes it was stored with in `stored`.
+/// Whether every track of `restored` (a document undo brought back) holds the live takes undo keeps (`takes` and
+/// `recent`): those of the same track id in `current` (the document undo started from), or, for a track `current`
+/// does not hold (an undone removeTrack), those it was stored with in `stored`.
 bool takesKept(const Document& restored, const Document& current, const Document& stored) {
     for (const Track& t : restored.tracks) {
-        const std::optional<TrackTakes> now = takesOf(current, t.id);
-        const std::optional<TrackTakes> expected = now ? now : takesOf(stored, t.id);
-        if (!expected || t.takes != *expected) {
+        const std::optional<LiveTakes> now = takesOf(current, t.id);
+        const std::optional<LiveTakes> expected = now ? now : takesOf(stored, t.id);
+        if (!expected || LiveTakes{t.takes, t.recent} != *expected) {
             return false;
         }
     }
@@ -148,8 +164,8 @@ void checkOneStep(DocumentStore& store, Mutate mutate, bool takesMayChange = fal
     REQUIRE_FALSE(after == before);
     if (!takesMayChange) {
         for (const Track& t : after.tracks) {
-            if (const std::optional<TrackTakes> was = takesOf(before, t.id)) {
-                CHECK(t.takes == *was);
+            if (const std::optional<LiveTakes> was = takesOf(before, t.id)) {
+                CHECK(LiveTakes{t.takes, t.recent} == *was);
             }
         }
     }
@@ -3955,10 +3971,10 @@ TEST_CASE("generate records: takes are kept by track id through moveTrack, remov
         return store;
     };
     const auto riffTake = [](const DocumentStore& s, int id) {
-        return takesOf(s.doc(), id)->bass[slot(BassPattern::Riff)];
+        return takesOf(s.doc(), id)->takes.bass[slot(BassPattern::Riff)];
     };
     const auto motifTake = [](const DocumentStore& s, int id) {
-        return takesOf(s.doc(), id)->lead[slot(LeadPattern::Motif)];
+        return takesOf(s.doc(), id)->takes.lead[slot(LeadPattern::Motif)];
     };
     {
         // moveTrack, then a new take on track 1 (Riff 20) in the moved order: undoing both brings the old order back,
@@ -4044,4 +4060,170 @@ TEST_CASE("generate records: ordinary edits keep a track's takes (one-step check
     CHECK(riffTake() == 6);
     checkOneStep(store, [](DocumentStore& s) { CHECK(s.setLength(2, 2.0)); });
     CHECK(riffTake() == 6);
+}
+
+// --- the recent list (generate takes design K15) ---------------------------------------------------
+
+namespace {
+
+/// The recent entries of the track with id `id` in `store`, newest first.
+std::vector<RecentTake> recentOf(const DocumentStore& store, int id = 1) {
+    for (const Track& t : store.doc().tracks) {
+        if (t.id == id) {
+            return std::vector<RecentTake>(t.recent.entries.begin(), t.recent.entries.begin() + t.recent.count);
+        }
+    }
+    return {};
+}
+
+RecentTake bassTake(BassPattern p, int take) {
+    return RecentTake{GenerateFamily::Bass, static_cast<int>(p), take};
+}
+
+RecentTake leadTake(LeadPattern p, int take) {
+    return RecentTake{GenerateFamily::Lead, static_cast<int>(p), take};
+}
+
+}  // namespace
+
+TEST_CASE("recent: an applied generateBass and generateLead each add their family, the take reduced") {
+    DocumentStore store = threeChordsAndBass();
+    CHECK(recentOf(store).empty());
+    REQUIRE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{3}));
+    CHECK(trackAt(store, 0).recent.count == 1);
+    CHECK(recentOf(store) == std::vector<RecentTake>{bassTake(BassPattern::Riff, 3)});
+    // Walking has 12 takes: 64 reduces to 4.
+    REQUIRE(store.generateBass(1, BassPattern::Walking, {}, GenerateOptions{64}));
+    CHECK(recentOf(store) ==
+          std::vector<RecentTake>{bassTake(BassPattern::Walking, 4), bassTake(BassPattern::Riff, 3)});
+
+    DocumentStore lead = threeChordsAndLead();
+    REQUIRE(lead.generateLead(1, LeadPattern::Motif, {}, GenerateOptions{9}));
+    CHECK(recentOf(lead) == std::vector<RecentTake>{leadTake(LeadPattern::Motif, 9)});
+    // A one-take pattern is take 0 whatever the variation.
+    REQUIRE(lead.generateLead(1, LeadPattern::Stepwise, {}, GenerateOptions{5}));
+    CHECK(recentOf(lead) ==
+          std::vector<RecentTake>{leadTake(LeadPattern::Stepwise, 0), leadTake(LeadPattern::Motif, 9)});
+    // The same enum value of the other family is another entry (Bass Roots 0 beside Lead Stepwise 0).
+    DocumentStore other = threeChords();
+    REQUIRE(other.addTrack(TrackRole::Other) == 1);
+    REQUIRE(other.generateBass(1, BassPattern::Roots, {}));
+    REQUIRE(other.generateLead(1, LeadPattern::Motif, {}, GenerateOptions{0}));
+    REQUIRE(other.generateBass(1, BassPattern::Roots, {1}));
+    CHECK(recentOf(other) ==
+          std::vector<RecentTake>{bassTake(BassPattern::Roots, 0), leadTake(LeadPattern::Motif, 0)});
+}
+
+TEST_CASE("recent: a refusal or a no-op adds nothing") {
+    DocumentStore store = threeChordsAndBass();
+    REQUIRE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{6}));
+    const std::vector<RecentTake> expected{bassTake(BassPattern::Riff, 6)};
+    const DocumentStore reference = store;
+    std::string refusal;
+    CHECK_FALSE(store.generateBass(1, BassPattern::Walking, {}, GenerateOptions{-1}, &refusal));  // negative variation
+    CHECK_FALSE(store.generateBass(9, BassPattern::Walking, {}, GenerateOptions{3}, &refusal));   // unknown track
+    CHECK_FALSE(store.generateBass(1, BassPattern::Walking, {42}, GenerateOptions{3}, &refusal));  // unknown chord
+    CHECK_FALSE(store.generateLead(1, LeadPattern::Motif, {}, GenerateOptions{-2}, &refusal));
+    CHECK(recentOf(store) == expected);
+    checkRefused(store, reference);
+
+    // Over a track limit: refused whole.
+    DocumentStore full = fullDocumentAndLead();
+    REQUIRE(full.generateLead(1, LeadPattern::Motif, {1}, GenerateOptions{3}));
+    const DocumentStore fullReference = full;
+    CHECK_FALSE(full.generateLead(1, LeadPattern::Motif, {}, GenerateOptions{5}, &refusal));
+    CHECK(refusal == "At most " + std::to_string(kMaxNotesPerTrack) + " notes per track");
+    CHECK(recentOf(full) == std::vector<RecentTake>{leadTake(LeadPattern::Motif, 3)});
+    checkRefused(full, fullReference);
+
+    // A no-op (Follow feel over a stretch where the feel never plays C: nothing owned, nothing generated).
+    DocumentStore quiet;
+    REQUIRE(quiet.appendChord(kC, 0.5) == 1);
+    REQUIRE(quiet.addTrack(TrackRole::Bass) == 1);
+    Feel down;
+    down.rhythm = Rhythm::Arpeggio;
+    down.pattern = ArpPattern::Down;
+    down.rate = ArpRate::Half;
+    quiet.setFeel(down);
+    const DocumentStore quietReference = quiet;
+    CHECK_FALSE(quiet.generateBass(1, BassPattern::FollowFeel, {}, {}, &refusal));
+    CHECK(refusal.empty());
+    CHECK(recentOf(quiet).empty());
+    checkRefused(quiet, quietReference);
+}
+
+TEST_CASE("recent: the same pattern and take again moves to the front, a new one evicts the oldest past eight") {
+    DocumentStore store = threeChordsAndBass();
+    for (int take = 0; take < 3; ++take) {
+        REQUIRE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{take}));
+    }
+    CHECK(recentOf(store) == std::vector<RecentTake>{bassTake(BassPattern::Riff, 2), bassTake(BassPattern::Riff, 1),
+                                                     bassTake(BassPattern::Riff, 0)});
+    // Take 0 again over the same chords: fresh note ids make it a new step, and it moves to the front.
+    const std::uint64_t revision = store.revision();
+    REQUIRE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{0}));
+    CHECK(store.revision() == revision + 1);
+    CHECK(recentOf(store) == std::vector<RecentTake>{bassTake(BassPattern::Riff, 0), bassTake(BassPattern::Riff, 2),
+                                                     bassTake(BassPattern::Riff, 1)});
+    // Fill the list to eight, then one more: the oldest (take 1) falls off.
+    for (int take = 3; take < 8; ++take) {
+        REQUIRE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{take}));
+    }
+    REQUIRE(trackAt(store, 0).recent.count == kMaxRecentTakes);
+    REQUIRE(recentOf(store).back() == bassTake(BassPattern::Riff, 1));
+    REQUIRE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{8}));
+    const std::vector<RecentTake> now = recentOf(store);
+    CHECK(now.size() == static_cast<std::size_t>(kMaxRecentTakes));
+    CHECK(now.front() == bassTake(BassPattern::Riff, 8));
+    CHECK(now.back() == bassTake(BassPattern::Riff, 2));
+    CHECK(std::find(now.begin(), now.end(), bassTake(BassPattern::Riff, 1)) == now.end());
+}
+
+TEST_CASE("recent: undo and redo leave the list, so it can differ from the record") {
+    DocumentStore store = threeChordsAndBass();
+    REQUIRE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{0}));
+    REQUIRE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{1}));
+    const std::vector<RecentTake> list{bassTake(BassPattern::Riff, 1), bassTake(BassPattern::Riff, 0)};
+    REQUIRE(recentOf(store) == list);
+    REQUIRE(store.undo());
+    CHECK(trackAt(store, 0).generated->take == 0);
+    CHECK(trackAt(store, 0).takes.bass[slot(BassPattern::Riff)] == 1);
+    CHECK(recentOf(store) == list);
+    REQUIRE(store.redo());
+    CHECK(trackAt(store, 0).generated->take == 1);
+    CHECK(recentOf(store) == list);
+    // Undone past the first generate: no record, the list as it was.
+    REQUIRE(store.undo());
+    REQUIRE(store.undo());
+    CHECK_FALSE(trackAt(store, 0).generated.has_value());
+    CHECK(recentOf(store) == list);
+}
+
+TEST_CASE("recent: the list is kept by track id through removeTrack and its undo") {
+    DocumentStore store = threeChordsAndBass();
+    REQUIRE(store.addTrack(TrackRole::Lead) == 2);
+    REQUIRE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{6}));         // A's list: [Riff 6]
+    REQUIRE(store.generateLead(2, LeadPattern::Motif, {}, GenerateOptions{11}));        // B's list: [Motif 11]
+    REQUIRE(store.generateLead(2, LeadPattern::Motif, {}, GenerateOptions{12}));        // B: [Motif 12, 11]
+    const std::vector<RecentTake> a{bassTake(BassPattern::Riff, 6)};
+    const std::vector<RecentTake> bBefore{leadTake(LeadPattern::Motif, 12), leadTake(LeadPattern::Motif, 11)};
+    REQUIRE(recentOf(store, 1) == a);
+    REQUIRE(recentOf(store, 2) == bBefore);
+    REQUIRE(store.undo());  // B's 12 is undone, the list keeps it
+    REQUIRE(recentOf(store, 2) == bBefore);
+    REQUIRE(store.removeTrack(1));
+    CHECK(trackIdsOf(store) == std::vector<int>{2});
+    REQUIRE(store.undo());  // the removal is undone: A comes back with its stored list
+    CHECK(trackIdsOf(store) == std::vector<int>{1, 2});
+    CHECK(recentOf(store, 1) == a);
+    CHECK(recentOf(store, 2) == bBefore);  // B's is as it was before the undo, by id
+    // moveTrack and undo keep the lists by id as well.
+    REQUIRE(store.moveTrack(2, 0));
+    REQUIRE(store.generateBass(1, BassPattern::Walking, {}, GenerateOptions{1}));
+    REQUIRE(store.undo());
+    REQUIRE(store.undo());
+    CHECK(trackIdsOf(store) == std::vector<int>{1, 2});
+    CHECK(recentOf(store, 1) ==
+          (std::vector<RecentTake>{bassTake(BassPattern::Walking, 1), bassTake(BassPattern::Riff, 6)}));
+    CHECK(recentOf(store, 2) == bBefore);
 }
