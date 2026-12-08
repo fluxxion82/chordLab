@@ -2979,11 +2979,14 @@ namespace {
 ///   flags that default to true set false, the relation mode with the longest name, the longest new-chord length;
 /// - on every track the largest valid generated record and takes (generate takes design K6, K9), set directly rather
 ///   than through a generate (no pattern writes these notes): family "bass" (as long as "lead"), pattern
-///   "rootFifthSeventh" (16 characters, the longest bass or lead wire name; with its one take, take 0 prints one
-///   digit, and 16 + 1 beats any take pattern's name plus a two-digit take: "pentatonicRiff" + "63" is 16), every
+///   "rootFifthSeventh" (16 characters, the longest bass or lead wire name; its record's take is 0, one digit, and
+///   16 + 1 beats any take pattern's name plus a two-digit take: "pentatonicRiff" + "63" is 16), every
 ///   chord's ten-digit id (`kMaxChords` of them, all below nextId), the `noteFingerprint` of the notes over them (so
-///   the record is even current; any fingerprint prints 16 hex digits); and take 63, the last, for each of the three
-///   patterns with takes (Riff, Motif, Pentatonic riff): a one-take pattern can hold only 0, which is not written.
+///   the record is even current; any fingerprint prints 16 hex digits); and, in `track.takes`, the last take
+///   `takeCount(p) - 1` for every bass and lead pattern with more than one take, found in a loop over the patterns (nine
+///   bass patterns, eight with takes: take 7 for Roots, Root pulse, Root-fifth, Octaves, Arpeggio and Root-fifth-seventh,
+///   3 for Follow feel, 11 for Walking, 63 for Riff; and Motif and Pentatonic riff at 63): a one-take pattern can hold
+///   only 0, which is not written.
 constexpr double kWidestLengthBeats = 0.30000000000000004;
 
 DocumentStore worstCaseStore() {
@@ -3039,10 +3042,18 @@ DocumentStore worstCaseStore() {
     for (Track& track : doc.tracks) {
         track.generated = GeneratedRecord{GenerateFamily::Bass, static_cast<int>(BassPattern::RootFifthSeventh), 0,
                                           allChords, noteFingerprint(track.notes, allChords)};
-        track.takes.bass[static_cast<std::size_t>(BassPattern::Riff)] = takeCount(BassPattern::Riff) - 1;
-        track.takes.lead[static_cast<std::size_t>(LeadPattern::Motif)] = takeCount(LeadPattern::Motif) - 1;
-        track.takes.lead[static_cast<std::size_t>(LeadPattern::PentatonicRiff)] =
-            takeCount(LeadPattern::PentatonicRiff) - 1;
+        for (int p = 0; p < kBassPatternCount; ++p) {
+            const auto pattern = static_cast<BassPattern>(p);
+            if (hasTakes(pattern)) {
+                track.takes.bass[static_cast<std::size_t>(p)] = takeCount(pattern) - 1;
+            }
+        }
+        for (int p = 0; p < kLeadPatternCount; ++p) {
+            const auto pattern = static_cast<LeadPattern>(p);
+            if (hasTakes(pattern)) {
+                track.takes.lead[static_cast<std::size_t>(p)] = takeCount(pattern) - 1;
+            }
+        }
     }
     std::string error;
     REQUIRE_MESSAGE(validateTracks(doc, INT_MAX, INT_MAX, error), error);
@@ -3056,8 +3067,13 @@ DocumentStore worstCaseStore() {
 /// not load. 563624 before the generated record and takes, plus 2991 bytes on each of the four tracks (11964):
 /// `,"generated":{"chords":[...],"family":"bass","notes":"<16 hex>","pattern":"rootFifthSeventh","take":0}` is
 /// 13 + 1 + 9 + 2817 (256 ten-digit ids, 255 commas, the brackets) + 16 + 27 + 29 + 9 + 1 = 2922, and
-/// `,"takes":{"bass":{"riff":63},"lead":{"motif":63,"pentatonicRiff":63}}` 9 + 60 = 69.
-constexpr std::size_t kWorstCaseStateBytes = 575588;
+/// `,"takes":{"bass":{"riff":63},"lead":{"motif":63,"pentatonicRiff":63}}` 9 + 60 = 69. Every bass pattern with takes
+/// adds its entry (generate takes design K11, the bass takes plan): 575588 with Riff alone, plus 112 on each track
+/// (448): `"<name>":<take>,` is the name, two quotes, a colon, the digits and a comma, for roots 5, rootPulse 9,
+/// rootFifth 9, octaves 7, followFeel 10, walking 7, arpeggio 8 and rootFifthSeventh 16 (71 characters of names), plus
+/// 8 x 4 for the quotes, the colon and one digit, one more digit for Walking's 11, and 8 commas: 71 + 32 + 1 + 8 = 112.
+/// 576036 in all.
+constexpr std::size_t kWorstCaseStateBytes = 576036;
 
 }  // namespace
 
@@ -6955,8 +6971,9 @@ InstanceState worstCaseInstance() {
 
 /// `stateJson` of `worstCaseStore()` with `worstCaseInstance()` at the default editor size, measured; pinned beside
 /// `kWorstCaseStateBytes` so that a change to the block's shape shows up here against `kMaxJsonBytes`. 681219 before
-/// the generated record and takes, plus the same 11964 bytes as `kWorstCaseStateBytes` (the block is unchanged).
-constexpr std::size_t kWorstCaseStateWithInstanceBytes = 693183;
+/// the generated record and takes, plus the same 12412 bytes as `kWorstCaseStateBytes` (the block is unchanged):
+/// 576036 - 563624 = 12412.
+constexpr std::size_t kWorstCaseStateWithInstanceBytes = 693631;
 
 }  // namespace
 
