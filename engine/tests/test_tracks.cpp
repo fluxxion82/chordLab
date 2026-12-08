@@ -2972,6 +2972,12 @@ TEST_CASE("generateBass: a negative variation is checked first; any other is acc
                 CHECK(notesOf(given)[i].pitch == take[i].pitch);
                 CHECK(notesOf(given)[i].velocity == take[i].velocity);
             }
+            // The store records the reduced take, not the variation: Walking's 64 is take 64 % 12 = 4, INT_MAX is
+            // take 7 for an 8-take pattern.
+            const int reduced = variation % takeCount(pattern);
+            REQUIRE(trackAt(given, 0).generated.has_value());
+            CHECK(trackAt(given, 0).generated->take == reduced);
+            CHECK(trackAt(given, 0).takes.bass[static_cast<std::size_t>(p)] == reduced);
         }
     }
     REQUIRE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{1}, &refusal));

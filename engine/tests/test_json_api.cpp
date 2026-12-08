@@ -2983,10 +2983,10 @@ namespace {
 ///   16 + 1 beats any take pattern's name plus a two-digit take: "pentatonicRiff" + "63" is 16), every
 ///   chord's ten-digit id (`kMaxChords` of them, all below nextId), the `noteFingerprint` of the notes over them (so
 ///   the record is even current; any fingerprint prints 16 hex digits); and, in `track.takes`, the last take
-///   `takeCount(p) - 1` for every bass and lead pattern with more than one take, found in a loop over the patterns (nine
-///   bass patterns, eight with takes: take 7 for Roots, Root pulse, Root-fifth, Octaves, Arpeggio and Root-fifth-seventh,
-///   3 for Follow feel, 11 for Walking, 63 for Riff; and Motif and Pentatonic riff at 63): a one-take pattern can hold
-///   only 0, which is not written.
+///   `takeCount(p) - 1` for every bass and lead pattern with more than one take, found in a loop over the patterns
+///   (all nine bass patterns: take 7 for Roots, Root pulse, Root-fifth, Octaves, Arpeggio and Root-fifth-seventh, 3
+///   for Follow feel, 11 for Walking, 63 for Riff; and lead Motif and Pentatonic riff at 63): a one-take pattern can
+///   hold only 0, which is not written.
 constexpr double kWidestLengthBeats = 0.30000000000000004;
 
 DocumentStore worstCaseStore() {

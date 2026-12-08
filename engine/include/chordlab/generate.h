@@ -227,9 +227,10 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey);
 /// fallback, which plays take 0 of `Roots`). Take 0 of every pattern is the pattern as described first below. In
 /// the takes' rules, `bar`, `pulse` and `sub` are the meter's `barTicks`, `pulseTicks` and `subdivisionTicks`; the
 /// *bar starts in the chord* are the multiples of `bar` strictly inside (s, e); the *bars of the chord* are the
-/// multiples `b` of `bar` from `(s / bar) * bar` while `b < e`. A take's candidate starts are collected, sorted
-/// ascending and deduplicated, then given to `finalizeHits` (gated unless the rule says otherwise, with the rule's
-/// gap cap), so accents are `gridAccent` and the short-hit rule applies. No hash, id or random number chooses a take.
+/// multiples `b` of `bar` from `(s / bar) * bar` while `b < e`. A grid-based take's candidate starts are collected,
+/// sorted ascending and deduplicated, then given to `finalizeHits` (gated unless the rule says otherwise, with the
+/// rule's gap cap), so accents are `gridAccent` and the short-hit rule applies; Roots held (r0) and every Follow feel
+/// take keep their own lengths and velocities, as their rules say. No hash, id or random number chooses a take.
 /// - `Roots`: one note (s, e - s), `B`, velocity 100. 8 takes: rhythm `r = v % 4`, octave `o = v / 4`; every note
 ///   plays `P`, `B` with o 0 and `B + 12` with o 1. r0 held: the one note (s, e - s, P, 100), not `finalizeHits`.
 ///   r1 restruck every half bar: `s`, the bar starts in the chord, and for each bar `b` of the chord the tick
