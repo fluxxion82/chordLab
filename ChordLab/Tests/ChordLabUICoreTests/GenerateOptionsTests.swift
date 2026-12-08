@@ -49,12 +49,16 @@ final class GenerateOptionsTests: XCTestCase {
   }
 
   /// Track `trackId`'s `generated` record, as the engine writes it while current: `family` `pattern`, take `take`
-  /// (from 0) of `count`.
+  /// (from 0) of `count`. The engine's counts (`takeCount`): bass Roots, Root pulse, Root-fifth, Octaves, Arpeggio and
+  /// Root-fifth-seventh 8, Follow feel 4, Walking 12, Riff 64; lead Motif and Pentatonic riff 64, every other lead
+  /// pattern 1. A test that gives a pattern another count (a lead Stepwise or Arpeggio down of 16 or 8, say) does so on
+  /// purpose, to exercise how the menu shows the record's own count, and says so where it matters.
   private func record(_ family: String, _ pattern: String, take: Int, of count: Int, on trackId: Int) -> Patch {
     track(trackId) { $0["generated"] = ["family": family, "pattern": pattern, "take": take, "takeCount": count] }
   }
 
-  /// Track `trackId`'s `takes`, as the engine writes them: family, then pattern wire name, then the last take.
+  /// Track `trackId`'s `takes`, as the engine writes them: family, then pattern wire name, then the last take (below
+  /// the pattern's count; see `record` for the counts and for the tests that feed other values on purpose).
   private func taken(_ takes: [String: [String: Int]], on trackId: Int) -> Patch {
     track(trackId) { $0["takes"] = takes }
   }
@@ -274,15 +278,17 @@ final class GenerateOptionsTests: XCTestCase {
   }
 
   func testEachPatternReadsItsOwnTakeFromTheTrack() throws {
-    // An Other track offers both families; Follow feel is two patterns, one per family, each with its own take.
+    // An Other track offers both families; Follow feel is two patterns, one per family, each with its own take. The
+    // lead Follow feel's 2 is not a valid take of a one-take pattern: fed on purpose, the menu sends whatever the
+    // track stores.
     let snapshot = try fixture(all(selecting([]), role("other", of: 2),
                                    taken(["lead": ["motif": 3, "pentatonicRiff": 10, "followFeel": 2],
-                                          "bass": ["riff": 7, "followFeel": 1, "walking": 40]], on: 2)))
+                                          "bass": ["riff": 7, "followFeel": 1, "walking": 10]], on: 2)))
     let group = try menu(snapshot, trackId: 2).groups[0]
     XCTAssertNil(group.again, "takes without a record: no again")
     let expected: [(GeneratePattern, Int)] = [(.lead(.motif), 3), (.lead(.pentatonicRiff), 10), (.lead(.followFeel), 2),
                                               (.lead(.stepwise), 0), (.bass(.riff), 7), (.bass(.followFeel), 1),
-                                              (.bass(.walking), 40), (.bass(.roots), 0)]
+                                              (.bass(.walking), 10), (.bass(.roots), 0)]
     for (pattern, take) in expected {
       let entry = try entry(pattern, in: group.entries)
       XCTAssertEqual(entry.take, take, "\(pattern)")
@@ -978,7 +984,7 @@ final class GenerateOptionsTests: XCTestCase {
   func testASwitchChangeWhileTheMenuIsOpenDropsTheClick() throws {
     // Generators design G11 (made exact while planning): an entry carries the switch it was drawn with.
     for roleName in ["bass", "lead", "other"] {
-      let snapshot = try fixture(both(role(roleName, of: 2), record("bass", "roots", take: 0, of: 1, on: 2)))
+      let snapshot = try fixture(both(role(roleName, of: 2), record("bass", "roots", take: 0, of: 8, on: 2)))
       for drawn in [false, true] {
         let entries = try menu(snapshot, trackId: 2, sevenths: drawn).groups.flatMap(\.entries)
         XCTAssertFalse(entries.isEmpty)

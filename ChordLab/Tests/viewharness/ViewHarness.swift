@@ -2006,11 +2006,16 @@ struct GenerateDocument {
   /// after every applied generate (a commit that changed the notes), never moved by a no-op.
   var revision: UInt64 = 15
 
-  /// The engine's take count of a pattern (`takeCount`, engine/include/chordlab/generate.h and generate_lead.h): 64
-  /// for bass Riff, lead Motif and lead Pentatonic riff, 1 for every other pattern.
+  /// The engine's take count of a pattern (`takeCount`, engine/include/chordlab/generate.h and generate_lead.h): bass
+  /// Roots, Root pulse, Root-fifth, Octaves, Arpeggio and Root-fifth-seventh 8, Follow feel 4, Walking 12, Riff 64;
+  /// lead Motif and Pentatonic riff 64; every other lead pattern 1.
   static func takeCount(family: String, pattern: String) -> Int {
     switch (family, pattern) {
     case ("bass", "riff"), ("lead", "motif"), ("lead", "pentatonicRiff"): return 64
+    case ("bass", "roots"), ("bass", "rootPulse"), ("bass", "rootFifth"), ("bass", "octaves"), ("bass", "arpeggio"),
+         ("bass", "rootFifthSeventh"): return 8
+    case ("bass", "followFeel"): return 4
+    case ("bass", "walking"): return 12
     default: return 1
     }
   }
@@ -2604,11 +2609,18 @@ extension Harness {
     clickGenerate(state, shell, patternEntry(state, 1, .bass(.roots)), sends: 0,
                   "clicks 5: Roots, unticked, sends its stored take (none: 0)")
     let riffNow = patternEntry(state, 1, riff)
-    check(toggledTitles(state, 1) == ["Roots"] && riffNow?.isTicked == false && riffNow?.menuTitle == "Riff"
+    check(toggledTitles(state, 1) == ["Roots · take 1 of 8"] && riffNow?.isTicked == false && riffNow?.menuTitle == "Riff"
             && riffNow?.take == 2,
           "clicks 5: Roots is ticked now; Riff, unticked and titled \"Riff\", offers its stored take 2 "
             + "(\(riffNow?.take ?? -1))")
-    clickGenerate(state, shell, riffNow, sends: 2, "clicks 5: Riff, unticked, sends its stored take 2")
+    // A second Roots click sends 1 (its last take 0 + 1) and the title counts up, of 8.
+    clickGenerate(state, shell, patternEntry(state, 1, .bass(.roots)), sends: 1,
+                  "clicks 5: the ticked Roots sends its last take 0 + 1")
+    check(patternEntry(state, 1, .bass(.roots))?.menuTitle == "Roots · take 2 of 8"
+            && againEntry(state, 1)?.menuTitle == "Write Roots take 2 again",
+          "clicks 5: the title reads \"Roots · take 2 of 8\" and the group ends with \"Write Roots take 2 again\" "
+            + "(\(patternEntry(state, 1, .bass(.roots))?.menuTitle ?? "none"), \(againEntry(state, 1)?.menuTitle ?? "none"))")
+    clickGenerate(state, shell, patternEntry(state, 1, riff), sends: 2, "clicks 5: Riff, unticked, sends its stored take 2")
     check(patternEntry(state, 1, riff)?.menuTitle == "Riff · take 3 of 64",
           "clicks 5: Riff is ticked again, at take 3 of 64")
 
