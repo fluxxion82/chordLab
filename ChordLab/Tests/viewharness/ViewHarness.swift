@@ -676,6 +676,8 @@ struct Scenario {
     // refused takes, Add sevenths, a click of each kind against a stub keeping each track's record and takes, the
     // submenus' marks; no render, one size.
     .custom(name: "generate-state", sizes: [ViewHarness.sizes[0]]) { h, _ in h.checkGenerateState() },
+    // The editing shortcuts while text is edited (TextKeys.swift): both key routes, no render, one size.
+    .custom(name: "text-keys", sizes: [ViewHarness.sizes[0]]) { h, _ in h.checkTextKeys() },
   ]
 }
 

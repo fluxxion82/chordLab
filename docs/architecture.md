@@ -297,7 +297,9 @@ popover over the roll (`FitPopoverView.swift`): it closes on a click outside, an
 popover's window is not the editor's.
 
 **Keyboard.** Keys reach the editor by two routes, a local key-down monitor and the VST3 key callbacks, both feeding one key map and
-repeat filter so a key arriving twice acts once (`EditorKeyRouter.swift`).
+repeat filter so a key arriving twice acts once (`EditorKeyRouter.swift`). While a name or a length is typed, only the editing
+shortcuts (⌘A ⌘X ⌘C ⌘V ⌘Z ⇧⌘Z) are the editor's: the router runs them on the field and consumes them, because a text view leaves
+them to the application's Edit menu, which in a plug-in is the host's (`Core/TextEditKeys.swift`).
 
 **`ChordLab/UI/Core` is the testable pure-logic package.** It holds every decision and every sentence the user reads: geometry,
 text, colours, the snapshot decoder, selection, clipboard payloads, the roll's gesture machine (`RollEditLogic`), key mapping, and
