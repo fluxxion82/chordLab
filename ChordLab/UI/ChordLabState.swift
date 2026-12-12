@@ -51,7 +51,8 @@ class ChordLabState: NSObject, ObservableObject {
   /// the life of the process: `FollowDismissals.shared` unless a harness passes its own. A new document may offer again.
   let followDismissals: FollowDismissals
   /// Whether a text field (a section rename) is being edited: the key routes (`EditorKeyRouter`) stand
-  /// down meanwhile, so typing a name never appends or removes chords.
+  /// down meanwhile, so typing a name never appends or removes chords; only the editing shortcuts are theirs, for the
+  /// field (`TextEditKeys`).
   @Published var editingText = false
   /// What the keyboard edits (tracks design D15 "Keyboard", `KeyTarget`): the chords, or one track's notes; the key
   /// routes ask the map with it (`EditorKeyRouter`) and `perform` dispatches by it (`KeyCommand.route`). Set by the

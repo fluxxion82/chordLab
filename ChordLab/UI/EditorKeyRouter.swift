@@ -4,7 +4,7 @@ import AppKit
 ///
 /// Route A (`install`): a local key-down monitor sees every key the application dispatches, before any
 /// window does. It acts only when the event is for the editor's own window, the editor owns the keyboard
-/// in that window, no text is being edited, and the key maps for the current target. Ownership: true when
+/// in that window, and the key maps for the current target (while text is edited, see below). Ownership: true when
 /// the editor appears, then follows the last mouse-down in that window's content view — inside the
 /// editor's view it is ours, elsewhere in the content view it is the host's (a host that puts its own
 /// controls, or a second editor, in the same window keeps its keys); a mouse-down outside the content view
@@ -21,6 +21,9 @@ import AppKit
 /// on both when a host uses both, and keeps a held key from repeating (arrows too: one step per press). A key
 /// mapped for the current target is consumed either way; everything else goes on to the host. While the instance
 /// follows another ChordLab's lane nothing is mapped (`LinkKeys`), on either route, key-ups included.
+/// While text is edited the only keys that are ours are the editing shortcuts (`TextEditKeys`: ⌘A ⌘X ⌘C ⌘V ⌘Z
+/// ⇧⌘Z): they act on the field and are consumed on both routes, since the host's menu would otherwise run them on
+/// the host's document. That holds for a field in a popover too, whose window is a child of the editor's.
 final class EditorKeyRouter {
   private unowned let view: NSView
   private unowned let state: ChordLabState
@@ -105,10 +108,16 @@ final class EditorKeyRouter {
     window.makeFirstResponder(nil)
   }
 
-  /// Route A. Whether the event was consumed.
+  /// Route A. Whether the event was consumed. A key for a popover of ours with a field being edited (the custom
+  /// length) can only be an editing shortcut: the popover keeps every other key.
   @MainActor func handle(_ event: NSEvent) -> Bool {
-    guard let window = view.window, event.window === window, ownsKeyboard else { return false }
-    return deliver(KeyInput(event: event), source: .appKit(isRepeat: event.isARepeat))
+    guard let window = view.window else { return false }
+    let input = KeyInput(event: event)
+    let source = KeySource.appKit(isRepeat: event.isARepeat)
+    if event.window === window { return ownsKeyboard && deliver(input, source: source) }
+    guard state.editingText, let popover = event.window, popover.isDescendant(of: window),
+          let field = popover.firstResponder as? NSTextView else { return false }
+    return deliverToText(input, field: field, source: source)
   }
 
   /// Route B. Whether the key was consumed.
@@ -138,24 +147,76 @@ final class EditorKeyRouter {
                     option: option, control: control)
   }
 
-  /// A section name, or any other text, is being typed: no key is ours.
+  /// A section name, or any other text, is being typed: no key but the editing shortcuts is ours.
   @MainActor private var editingText: Bool {
     state.editingText || view.window?.firstResponder is NSTextView
+  }
+
+  /// The field editor of the text being edited in this editor: the window's first responder when it is in the
+  /// editor's view, else, with `state.editingText` set, that of one of the window's popovers (the custom length).
+  /// Nil for the host's own text field in the same window, and while a field that has just opened has no focus yet.
+  @MainActor private var fieldEditor: NSTextView? {
+    guard let window = view.window else { return nil }
+    if let editor = window.firstResponder as? NSTextView, editor.isDescendant(of: view) { return editor }
+    guard state.editingText else { return nil }
+    return window.descendantWindows.lazy.compactMap { $0.firstResponder as? NSTextView }.first
+  }
+
+  /// An editing shortcut while text is edited: acts on `field` and is consumed, also when there is nothing to act on
+  /// (no field yet, nothing selected, nothing to undo), so it never reaches the host. Any other key is not ours.
+  @MainActor private func deliverToText(_ input: KeyInput, field: NSTextView?, source: KeySource) -> Bool {
+    guard let action = TextEditKeys.action(for: input, editing: state.editingText || field != nil,
+                                           following: LinkKeys.isFollowing(state.linkState)) else { return false }
+    if filter.shouldAct(input, at: ProcessInfo.processInfo.systemUptime, source: source), let field {
+      Self.perform(action, on: field)
+    }
+    return true
+  }
+
+  /// What the Edit menu's item would do to `field`. Cut and copy need a selection, as the menu's items do. Undo and
+  /// redo use the field editor's own undo manager; one shared with the window may hold the host's actions, so it is
+  /// left alone.
+  @MainActor private static func perform(_ action: TextEditAction, on field: NSTextView) {
+    let undoManager = field.undoManager === field.window?.undoManager ? nil : field.undoManager
+    switch action {
+    case .selectAll: field.selectAll(nil)
+    case .cut: if field.selectedRange().length > 0 { field.cut(nil) }
+    case .copy: if field.selectedRange().length > 0 { field.copy(nil) }
+    case .paste: field.paste(nil)
+    case .undo:
+      field.breakUndoCoalescing()
+      if undoManager?.canUndo == true { undoManager?.undo() }
+    case .redo: if undoManager?.canRedo == true { undoManager?.redo() }
+    }
   }
 
   /// Both routes' key-down, and so (through the answer `keyUp` replays) route B's key-up too. While this ChordLab
   /// follows another one's lane the editor is hidden behind the follower's panel and no command is ours
   /// (`LinkKeys.command(for:target:following:)` gives nil): the key goes to the host, as an unmapped key does, and
   /// its release follows it there, since `keyUp` answers what the key-down answered. A key pressed before the panel
-  /// appeared still releases to the editor, where its press went.
+  /// appeared still releases to the editor, where its press went. While text is edited only the editing shortcuts are
+  /// ours, and they go to the field (`deliverToText`).
   @MainActor private func deliver(_ input: KeyInput, source: KeySource) -> Bool {
-    guard !editingText else { return false }
+    if editingText { return deliverToText(input, field: fieldEditor, source: source) }
     guard let command = LinkKeys.command(for: input, target: state.keyTarget,
                                          following: LinkKeys.isFollowing(state.linkState)) else { return false }
     if filter.shouldAct(input, at: ProcessInfo.processInfo.systemUptime, source: source) {
       state.perform(command)
     }
     return true
+  }
+}
+
+private extension NSWindow {
+  /// The windows attached to this one, and theirs: its popovers among them.
+  var descendantWindows: [NSWindow] {
+    (childWindows ?? []).flatMap { [$0] + $0.descendantWindows }
+  }
+
+  /// Whether this window is attached to `window`, directly or through another.
+  func isDescendant(of window: NSWindow) -> Bool {
+    guard let parent else { return false }
+    return parent === window || parent.isDescendant(of: window)
   }
 }
 
