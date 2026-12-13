@@ -216,6 +216,9 @@ struct Scenario {
                 == [FollowOptions.warning(r.state.linkState)!],
               "the menu's first, disabled entry is the warning")
     }),
+    Scenario.custom(name: "voice-lead", sizes: Harness.voiceLeadSizes) { h, size in
+      h.checkVoiceLead(size: size)
+    },
     Scenario(name: "panel-playing", setup: { h, state, _ in
       state.applySnapshot(json: h.data("snapshot-tracks.json"))
       state.applyLinkState(json: follower(h, status: "playing"))
@@ -1088,9 +1091,10 @@ struct Render {
     check(message["lineage"] as? String == "doc-1", "it carries this ChordLab's own lineage")
   }
 
-  /// The transport bar's three layouts at this width with the Follow menu present: each one's width from the rows'
+  /// The transport bar's three layouts at this width: each one's width from the rows'
   /// measured widths, which one `ViewThatFits` chose, and that it fits.
-  func checkTransportLayouts(_ r: Render) {
+  @discardableResult
+  func checkTransportLayouts(_ r: Render) -> Int? {
     let switchHere = r.size.width < ContentView.keyBarSwitchMinWidth
     let probe = FrameProbe()
     let alone = TransportBarView(showsTransposeSwitch: switchHere)
@@ -1102,27 +1106,28 @@ struct Render {
     guard let playback = probe.frames["transport.playback"]?.width, let voicing = probe.frames["transport.voicing"]?.width,
           let strip = probe.frames["transport.strip"]?.width else {
       check(false, "the transport rows were measured alone")
-      return
+      return nil
     }
     let spacing: CGFloat = 16
+    // Every candidate ends its rows with a zero-minimum Spacer, with one more gap before it.
     let widths = [playback + spacing + voicing + spacing + strip, max(playback, voicing + spacing + strip),
-                  max(playback, max(voicing, strip))]
+                  max(playback, max(voicing, strip))].map { $0 + spacing }
     let available = r.size.width - 2 * ViewHarness.padding
-    print(String(format: "  transport rows: playback %.1f, voicing %.1f, strip (with Follow) %.1f", playback, voicing,
-                 strip))
+    print(String(format: "  transport rows: playback %.1f, voicing %.1f, strip %.1f", playback, voicing, strip))
     for (index, width) in widths.enumerated() {
       print(String(format: "  transport layout %d: %.1f pt wide (%.1f available)", index + 1, width, available))
     }
     guard let p = r.frames["transport.playback"], let v = r.frames["transport.voicing"],
           let s = r.frames["transport.strip"] else {
       check(false, "the transport rows were laid out in the window")
-      return
+      return nil
     }
     let chosen = abs(v.midY - p.midY) < 1 ? 1 : (abs(s.midY - v.midY) < 1 ? 2 : 3)
     let expected = (widths.firstIndex { $0 <= available } ?? 2) + 1
     print("  transport layout chosen: \(chosen)")
     check(chosen == expected, "ViewThatFits chose layout \(chosen), the first that fits (\(expected))")
     check(widths[chosen - 1] <= available, "the chosen layout fits the window")
+    return chosen
   }
 
   /// The follower's panel: every reported part inside the window and the content, the rows apart, the content

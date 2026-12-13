@@ -124,7 +124,9 @@ struct KeyBarView: View {
       .disabled(modes == nil)
       .accessibilityLabel("Project key mode")
       if showsTransposeSwitch {
-        TransposeWithKeyToggle().padding(.leading, 8)
+        TransposeWithKeyToggle()
+          .probeFrame("keyBar.transpose")
+          .padding(.leading, 8)
       }
     }
   }
@@ -213,7 +215,7 @@ struct KeyBarView_Previews: PreviewProvider {
 }
 
 /// The Transpose with key switch: in the key bar after the Key pickers where the window is wide enough,
-/// else in the transport row after Auto voice-lead (ContentView decides; one of the two shows it). It shows
+/// else in the transport row after the Voices menu (ContentView decides; one of the two shows it). It shows
 /// the snapshot's `transposeWithKey` and sends `setTransposeWithKey`; the next snapshot moves it. Drawn by
 /// `AccentSwitchToggleStyle` like the transport row's switches (SwitchToggleStyle.swift).
 struct TransposeWithKeyToggle: View {
@@ -236,9 +238,9 @@ struct TransposeWithKeyToggle: View {
 /// The tooltip for the Transpose with key switch.
 enum TransposeWithKeyHelp {
   static let text = "When on, changing the key's tonic transposes every chord in the sequence by the same "
-    + "interval and keeps each chord's type: C – Am – F – G in C becomes D – Bm – G – A in D. With Auto "
-    + "voice-lead off every chord moves by exactly that interval (one already an octave up or down can land "
-    + "an octave off); with it on, the first chord and chords you voiced yourself move exactly and the "
+    + "interval and keeps each chord's type: C – Am – F – G in C becomes D – Bm – G – A in D. With Voices "
+    + "set to Off every chord moves by exactly that interval (one already an octave up or down can land "
+    + "an octave off); with Smooth or Contrary, the first chord and chords you voiced yourself move exactly and the "
     + "others are re-voiced as usual, so they may change inversion. Changing only the mode relabels the "
     + "chords. To hear the same chords as the relative minor, turn this off first."
 }

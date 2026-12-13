@@ -30,7 +30,7 @@ enum RecordLength {
   }
 
   /// The `insertChords` that records `root`/`type` for `beats` at `index` (velocity and voicing left to the
-  /// engine's defaults, so auto voice-leading applies).
+  /// engine's defaults, so a later chord uses the document's voice leading).
   static func command(root: Int, type: String, beats: Double, index: Int) -> [String: Any] {
     let entry: [String: Any] = ["root": root, "type": type, "lengthBeats": beats]  // typed: a mixed literal needs it
     return ["cmd": "insertChords", "index": index, "chords": [entry]]

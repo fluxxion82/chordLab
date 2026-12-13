@@ -23,6 +23,7 @@ Modes (each at both sizes unless the table says otherwise):
 | `banner-copy` | a copy of ChordLab A holding its progression | the copy's wording |
 | `banner-compact` | the fullest banner: five lanes, More…, and the refusal sentence of a click the stub refused | the sentence shows; the request carried schema, op, A's id, lane key and lineage, and the own lineage |
 | `menu` | a leader whose lanes others play | the Follow menu's warning; the transport bar's three layouts measured with Follow, the one chosen is the first that fits |
+| `voice-lead` (700 x 632, 879 x 800, 880 x 800, 900 x 800) | Off, Smooth and Contrary, each with and without Follow and the widest Length title | native choices, subtitles, single tick and exact commands; menu placement, Transpose switch placement, row counts, minimum palette height and voicing texts. Writes `voice-lead-<off\|smooth\|contrary>[-follow]-<w>x<h>.png` and `voice-lead-choices.png`, drawn from the native items because a real menu cannot open offscreen |
 | `panel-playing`, `panel-muted`, `panel-waiting`, `panel-lane-missing`, `panel-project-changed`, `panel-switch-to` | a follower in each status | the rows each status shows; no key command reaches the hidden editor (playing) |
 | `panel-crowded` | everything at once: the switch as a menu, the refusal sentence, incomplete blocks, an error line, the kept note | every row present |
 | `tab-mark` | a leader whose chords and Lead others play | the arrow on Chords and Lead, apart from the name and inside the tab; none on Bass |

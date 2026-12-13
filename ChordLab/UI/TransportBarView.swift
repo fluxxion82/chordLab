@@ -4,14 +4,13 @@ import SwiftUI
 /// off, it is silent and previews still work), Loop (the progression repeats; off, it plays once and stops
 /// at its end), Thru (the notes on the MIDI input pass to the output; `ChordLabState.thru` over the
 /// snapshot's `midiThru`, sending `setMidiThru`; hidden when the snapshot has no `midiThru`, an older
-/// plug-in), Panic, and Auto voice-lead (`compile` picks each non-manual chord's inversion and octave for the
-/// smoothest motion from the chord before; P2-D5). The toggles show the snapshot's `followHost`
-/// / `progressionLoop` / `autoVoiceLead` and send `setFollowHost` / `setProgressionLoop` /
-/// `setAutoVoiceLead`; the snapshot the plug-in answers with is what flips them, so they never drift from
-/// the document (and stay put if a command is rejected). They are drawn by `AccentSwitchToggleStyle`
-/// (SwitchToggleStyle.swift), not the system switch, whose on state greys out while the plug-in window is
-/// not Live's key window. "+ Section" starts a section (P2-D6) on the
-/// selected block, else the last one (`addSection {index, name: ""}`; the engine names it). "Presets"
+/// plug-in), and Panic. The Follow Live and Loop switches show the snapshot's `followHost` and `progressionLoop`
+/// and send `setFollowHost` and `setProgressionLoop`. `AccentSwitchToggleStyle` keeps their on state visible
+/// while Live's key window is elsewhere. The Voices menu shows the snapshot's Off, Smooth or Contrary mode and sends
+/// `setVoiceLeading` when another mode is chosen. Smooth and Contrary can re-voice chords after the first,
+/// keeping manual voicings (contrary motion design D4). The switches and menu follow the plug-in's snapshots.
+/// "+ Section" starts a section (P2-D6) on the selected block, else the last one (`addSection {index, name: ""}`;
+/// the engine names it). "Presets"
 /// opens `PresetsPopoverView` (plan P7); it is hidden when the snapshot has no `presets` (an older
 /// plug-in build). "Feel" opens `FeelPopoverView` (rhythm, strum, humanise and the meter, plan D1, D2); a
 /// dot beside its title says the progression plays with a feel (`FeelOptions.isDefault` is false). Like
@@ -24,26 +23,22 @@ import SwiftUI
 /// Length, `FollowMenu`) is the picker of another ChordLab's tracks to play here, shown only while there is one.
 ///
 /// Below the width the key bar needs to keep it beside the Key pickers (`ContentView.keyBarSwitchMinWidth`),
-/// the Transpose with key switch (`TransposeWithKeyToggle`) is here instead, right after Auto voice-lead
+/// the Transpose with key switch (`TransposeWithKeyToggle`) is here instead, right after Voices
 /// (`showsTransposeSwitch`).
 ///
-/// Three layouts, the first that fits (`ViewThatFits`): one row (the 900-pt default, measured in Task 8 of the
-/// strip-editing plan); the playback controls (Follow Live, Loop, Thru, Panic) and the editing ones (Auto
-/// voice-lead, Transpose with key, + Section, Record, Presets, Feel, Length) a row each; or the editing ones
-/// split once more, Auto voice-lead, Transpose with key and + Section on one row and Record, Presets, Feel and
-/// Length on the next, so the 700-pt minimum never clips a control. With the Length title at its widest the
-/// editing controls alone need a window about 795 pt wide and all of them with the playback controls about 975,
-/// so the 700-pt minimum gets the third layout and the 900-pt default the second (measured by the render
-/// harness). Each group keeps its ideal width (`fixedSize`): `ViewThatFits` picks a layout only when every row's ideal
-/// width fits, and without it the row's spacer took width from the editing controls and wrapped "Record" at 900 pt
-/// once Follow joined them (seen by the render harness). The third row costs 32 pt; the minimum height (`PLUG_MIN_HEIGHT`, 632 pt since the lane tab row) pays
-/// for it, keeping one full palette row (76 pt or more) in view in every state.
+/// Three layouts, the first that fits (`ViewThatFits`): one row, a row each for playback and editing,
+/// or separate rows for playback, voicing (Voices, Transpose with key when shown here, + Section), and
+/// strip editing (Record, Presets, Feel, Length, Follow). Each group keeps its ideal width (`fixedSize`),
+/// so a candidate fits only when every row fits without wrapping. The harness measured playback at 333 pt,
+/// voicing at 378.5 / 406 / 412 pt (Off / Smooth / Contrary) with Transpose here and 212 / 239.5 / 245.5 pt
+/// without it, and strip editing with the widest Length title at 409 pt or 511.5 pt with Follow.
+/// The third row costs 32 pt. The 632-pt minimum height keeps one full palette row (76 pt or more) in view.
 struct TransportBarView: View {
   @EnvironmentObject var state: ChordLabState
   @State private var showingPresets = false
   @State private var showingFeel = false
   @State private var showingCustomLength = false
-  /// Whether the Transpose with key switch sits here, after Auto voice-lead (ContentView's width rule).
+  /// Whether the Transpose with key switch sits here, after Voices (ContentView's width rule).
   var showsTransposeSwitch = false
 
   private var followHost: Binding<Bool> {
@@ -54,11 +49,6 @@ struct TransportBarView: View {
   private var loop: Binding<Bool> {
     Binding(get: { state.snapshot?.progressionLoop ?? true },
             set: { state.send(command: ["cmd": "setProgressionLoop", "on": $0]) })
-  }
-
-  private var autoVoiceLead: Binding<Bool> {
-    Binding(get: { state.snapshot?.autoVoiceLead ?? false },
-            set: { state.send(command: ["cmd": "setAutoVoiceLead", "on": $0]) })
   }
 
   /// Where "+ Section" starts one: the selected block's index, else the last block's; nil without chords.
@@ -133,15 +123,13 @@ struct TransportBarView: View {
     .fixedSize(horizontal: true, vertical: false)
   }
 
-  /// Auto voice-lead, the Transpose with key switch when it is here, and + Section.
+  /// Voices, the Transpose with key switch when it is here, and + Section.
   private var voicingControls: some View {
     HStack(spacing: 16) {
-      Toggle(isOn: autoVoiceLead) { Text("Auto voice-lead").foregroundStyle(.white) }
-        .toggleStyle(.accentSwitch)
-        .help("Choose each chord's inversion and octave for the smoothest motion from the chord before (manual chords keep theirs)")
-        .accessibilityLabel("Auto voice-lead")
+      voiceLeadMenu
       if showsTransposeSwitch {
         TransposeWithKeyToggle()
+          .probeFrame("transport.transpose")
       }
       Button("+ Section") { addSection() }
         .disabled(sectionIndex == nil)
@@ -150,6 +138,36 @@ struct TransportBarView: View {
     }
     .fixedSize(horizontal: true, vertical: false)
     .probeFrame("transport.voicing")
+  }
+
+  /// The current mode as a system menu button, like Length and Follow.
+  private var voiceLeadMenu: some View {
+    let current = VoiceLeadingOptions.current(in: state.snapshot)
+    return Menu {
+      Self.voiceLeadMenuItems(state)
+    } label: {
+      Text(current.menuTitle)
+    }
+    .fixedSize()
+    .help(VoiceLeadingOptions.help)
+    .accessibilityLabel(VoiceLeadingOptions.menuName)
+    .accessibilityValue(current.accessibilityValue)
+    .probeFrame("transport.voiceLead")
+  }
+
+  /// Native menu toggles with subtitles. The snapshot supplies the single tick.
+  @ViewBuilder static func voiceLeadMenuItems(_ state: ChordLabState) -> some View {
+    let current = VoiceLeadingOptions.current(in: state.snapshot)
+    ForEach(VoiceLeadingOptions.allCases, id: \.self) { choice in
+      Toggle(isOn: Binding(get: { choice == current }, set: { isOn in
+        let current = VoiceLeadingOptions.current(in: state.snapshot)
+        guard isOn, let command = VoiceLeadingOptions.command(choosing: choice, current: current) else { return }
+        state.send(command: command)
+      })) {
+        Text(choice.title)
+        Text(choice.explanation)
+      }
+    }
   }
 
   /// Record, Presets, Feel and Length, each hidden for an older plug-in that lacks what it needs; then Follow, shown

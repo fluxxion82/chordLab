@@ -310,7 +310,7 @@ struct SequenceBarView: View {
     .gesture(moveGesture(event))
     .hoverTip(id: "event-\(event.id)",
               suppressed: moving || resize?.id == event.id || voicingPopoverId == event.id || handleHovered == event.id) {
-      BlockDetailView(event: event, autoVoiceLead: state.snapshot?.autoVoiceLead ?? false)
+      BlockDetailView(event: event, snapshot: state.snapshot)
     }
     .popover(isPresented: voicingPresented(event), arrowEdge: .bottom) {
       VoicingPopoverView(eventId: event.id).environmentObject(state).padding(12)
@@ -577,8 +577,14 @@ struct SequenceBarView: View {
 /// Lines whose field an older plug-in build does not send are omitted.
 struct BlockDetailView: View {
   let event: EventJSON
-  /// The document's `autoVoiceLead`: decides whether the stored inversion and octave are what sounds.
-  var autoVoiceLead = false
+  private let isFirst: Bool
+  private let voiceLeading: VoiceLeadingOptions
+
+  init(event: EventJSON, snapshot: Snapshot?) {
+    self.event = event
+    isFirst = snapshot?.events.first?.id == event.id
+    voiceLeading = VoiceLeadingOptions.current(in: snapshot)
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
@@ -595,10 +601,12 @@ struct BlockDetailView: View {
       }
       Text(HarmonyText.voicingText(event.voicing, names: event.voicingNames)).font(.body.monospacedDigit())
       if let inversion = event.inversion, let octave = event.octave {
-        Text(HarmonyText.voicingStatus(inversion: inversion, octave: octave, manual: event.manualVoicing ?? false,
-                                       autoVoiceLead: autoVoiceLead, bass: event.voicing.first,
-                                       bassName: event.voicingNames?.first))
+        let status = HarmonyText.voicingStatus(inversion: inversion, octave: octave, manual: event.manualVoicing ?? false,
+                                              isFirst: isFirst, voiceLeading: voiceLeading, bass: event.voicing.first,
+                                              bassName: event.voicingNames?.first)
+        Text(status)
           .font(.caption).foregroundStyle(.secondary)
+          .probeFrame("blockDetail.voicing.\(status)")
       }
       if let tension = event.tension {
         TensionBar(tension: tension, function: event.function)
