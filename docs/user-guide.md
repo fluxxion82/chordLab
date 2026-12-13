@@ -136,15 +136,15 @@ back.
 - **Key**: tonic and mode pickers for the project key. 12 tonics; the seven church modes plus
   harmonic minor and melodic minor. Choosing a key also brings the browsed key home.
 - **Transpose with key** (a switch right after the Mode picker, off by default; in a window narrower
-  than 880 points it moves to the transport row, right after Auto voice-lead): when on, changing the
+  than 880 points it moves to the transport row, right after the Voices menu): when on, changing the
   key's tonic transposes every chord in the sequence, not only the selected ones, by the same interval,
   and keeps each chord's type: C – Am – F – G in C becomes D – Bm – G – A in D. Length, velocity,
   inversion, sections and any manual voicing stay. The move goes up or down, whichever direction keeps
   the progression nearer the middle register (C to G moves every chord down a fourth, so C – Am – F – G
-  becomes G – Em – C – D). With Auto voice-lead off, every chord moves by exactly the same interval (a
-  chord already an octave up or down can land an octave off). With it on, the first chord and the chords
-  you voiced yourself move exactly, and the others are re-voiced from them as usual, so they may change
-  inversion. Changing only the mode, or respelling the
+  becomes G – Em – C – D). With **Voices** set to Off, every chord moves by exactly the same interval (a
+  chord already an octave up or down can land an octave off). With Smooth or Contrary, the first chord and
+  the chords you voiced yourself move that way, and the others are re-voiced from them as usual, so they may
+  change inversion. Changing only the mode, or respelling the
   tonic (C♯ to D♭), moves nothing and relabels the chords, as it does with the switch off. To hear the
   same chords as the relative minor, turn the switch off before choosing the key: with it on, tonic A
   followed by mode Minor moves the chords down a minor third to A, then relabels them. A key change that transposes
@@ -173,9 +173,20 @@ back.
   listens but passes nothing on, and turning it off releases any note you are holding. See
   [Listening](#listening).
 - **Panic**: silence every sounding note, the notes passed through included.
-- **Auto voice-lead**: let ChordLab pick each chord's inversion and octave for the smoothest motion
-  from the previous chord. A chord with its own manual voicing keeps it.
-- **Transpose with key**: here, right after Auto voice-lead, only while the window is narrower than 880
+- **Voices** (a menu; its button shows the choice, such as "Voices: Smooth"): how each chord's inversion and
+  octave follow the chord before it. The first chord, and any chord with its own manual voicing, keep theirs
+  whatever you choose.
+  - **Off**: every chord keeps its own inversion and octave.
+  - **Smooth**: each chord moves as little as possible from the one before.
+  - **Contrary**: the chords move against the bass where they can. When the bass goes up, the top note usually
+    goes down or stays, and the other way round; when the bass stays, only the size of the move counts, with
+    a light pull towards the middle register. "The bass" is the chord's root, or the lowest note of a chord you
+    voiced yourself. The chords alone hardly show it, so give them a bass to move against: add a Bass track and
+    choose **Generate → Roots** (see [Generate a line](#generate-a-line)).
+
+  Changing the choice is one undo step. It changes the chords only, never the notes on your tracks: after switching to
+  Contrary, or away from it, generate the bass again.
+- **Transpose with key**: here, right after Voices, only while the window is narrower than 880
   points; wider, it sits in the key bar after the Mode picker. Same switch, same setting: see
   [Key bar](#key-bar).
 - **+ Section**: start a section on the selected chord, else the last one.
@@ -769,9 +780,10 @@ replaces the track's notes that start in those chords (dashed ones too) with the
 note alone. The roll then scrolls to the new notes if they are out of view. There is no confirmation: ⌘Z takes the whole line back in one step. On an empty progression the menu
 is greyed ("Add chords first").
 
-**Bass patterns.** Common to all nine: the bass note is the lowest note of the chord as voiced (so its inversion, and Auto
-voice-lead, count), placed between E1 and D♯2. Notes are placed on the meter's pulse (a quarter in 4/4, a dotted
-quarter in 6/8, an eighth in 7/8) or subdivision (an eighth in 4/4 and 6/8, a sixteenth in 7/8), counted from the
+**Bass patterns.** Common to all nine: the bass note is the lowest note of the chord as voiced (so its inversion, and
+**Voices: Smooth**, count), placed between E1 and D♯2. With **Voices: Contrary** it is the chord's root instead, which
+is what the chords move against; only a chord you voiced yourself still gives its lowest note. Notes are placed on
+the meter's pulse (a quarter in 4/4, a dotted quarter in 6/8, an eighth in 7/8) or subdivision (an eighth in 4/4 and 6/8, a sixteenth in 7/8), counted from the
 bar lines of the whole progression: a chord that starts off that grid gets its first note at its own start. A
 note on the chord's start or a bar line plays at velocity 100, another pulse at 90, a subdivision at 80. Notes
 last nine tenths of the gap to the next one, unless the pattern says otherwise. Each chord starts its pattern
@@ -838,7 +850,7 @@ Because it gives Riff and Motif another note to use, a take with the switch on c
 it off (many takes come out the same).
 
 Very short notes are left out: a pattern never writes a note under 1/32 of a beat. The result is ordinary notes:
-edit them like any other. Nothing regenerates when you later change the chords, the feel or Loop; choose the
+edit them like any other. Nothing regenerates when you later change the chords, Voices, the feel or Loop; choose the
 pattern again to rewrite the line. Generated notes are not selected. The track limits apply: a long progression
 can pass 1024 notes per track with Octaves, either Arpeggio, Stepwise or Motif, and the menu's choice is then refused
 with the limit's message (a refused "next take" still moves on to that take, so the one after can be tried).
@@ -1203,7 +1215,7 @@ Notes that make no chord in the list leave the last chord shown. Lifting a finge
 next chord or press ×; once released it is drawn dimmed. **Add** works whether the chord is still held or
 already released, so you can play a chord, let go and then click **Add**. The chord is appended one bar
 long, selected, in the inversion your lowest note gave it (not the octave or the spacing), and marked
-manual so Auto voice-lead keeps that inversion; ⌘Z removes it.
+manual so Smooth and Contrary keep that inversion; ⌘Z removes it.
 
 **The sustain pedal** (CC64, down from 64): a note released while the pedal is down stays held until the
 pedal comes up, for the chord and for the key.
@@ -1264,7 +1276,7 @@ plug-in window; if they do not move notes in the roll, use the triangle buttons 
 ## What is saved
 
 Saved with the Live set, per instance: the progression (chords, lengths, velocities, voicings), sections,
-the project key, the browsed key, Follow Live, Loop, Thru, Auto voice-lead, the Relations mode, the feel and the
+the project key, the browsed key, Follow Live, Loop, Thru, the Voices choice, the Relations mode, the feel and the
 meter, the new-chord length (the **Length** menu with nothing selected), the tracks (their names, roles, order
 and notes) and every lane's **M** and **S**, the Chords lane's included, and the window size. Not saved: the selection (of chords and of notes), Record (off whenever the window opens) and the undo history, which start empty when the
 set loads, and what ChordLab heard: the Heard group starts hidden and fills again from the next note. Nor are the
