@@ -7,12 +7,12 @@
 namespace chordlab {
 
 /// Moves `events` by `semitones` (signed, -11..11): each chord's root moves, and each event's `octave`
-/// changes by the octave the root crossed (-1, 0 or +1), so every note of every chord sounds exactly
+/// changes by the octave the root crossed (-1, 0 or +1), so each stored voicing moves exactly
 /// `semitones` higher or lower than before (`voicing` in voicing.h places the root at 60 + root, then
 /// everything else relative to it, so a root that wraps past B or below C takes one octave with it).
 /// The octave of every event moves, the ones the user never voiced (`manualVoicing` clear) included: with
-/// Auto voice-lead off their stored values are what sounds, and with it on a stored value is ignored
-/// unless the chord is first. Inversion, type, length, velocity, id and `manualVoicing` are untouched.
+/// Off they sound as stored. Smooth and Contrary choose the voicing of each non-manual chord after
+/// the first. Inversion, type, length, velocity, id and `manualVoicing` are untouched.
 /// An octave that would leave `kMinVoicingOctave`..`kMaxVoicingOctave` (only when a chord is already at an
 /// extreme) is clamped, so that chord lands an octave off; the return value is how many octaves were
 /// clamped. 0 semitones changes nothing and returns 0.

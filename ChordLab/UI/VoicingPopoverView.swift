@@ -3,21 +3,18 @@ import SwiftUI
 /// A block's voicing controls (P2-D5), opened from the block's "v" badge or its context menu: an
 /// inversion stepper (0…n−1 for an n-note chord), an octave stepper (−1/0/+1), the notes that sound
 /// (`voicing`, the compiled result) and "Auto", which drops the chord's manual voicing (`resetVoicing`)
-/// so that auto voice-leading, when on, chooses again. Every step is a command (`setInversion`,
+/// so that Smooth or Contrary can choose again after the first chord. Every step is a command (`setInversion`,
 /// `setOctave`); the values shown are the snapshot's, looked up by id so the popover follows the
 /// snapshot the plug-in answers with. The sequence bar dismisses it when the chord is gone.
 ///
-/// The stored inversion and octave are what sounds only for a manual chord, or while auto voice-leading
-/// is off (`HarmonyText.storedVoicingSounds`); then the steppers are labelled with the effective values
-/// and the bass. With auto voice-leading on, a non-manual chord may sound in any inversion and octave the
-/// voice-leading chose, so the popover says "Automatic voicing", lists the notes, and labels the steppers
-/// as the *manual* settings they would become (changing one makes the chord manual).
+/// The first chord, manual chords and all chords under Off show their stored inversion and octave with the
+/// sounding bass. When Smooth or Contrary chooses the voicing, the popover says "Automatic voicing", lists
+/// the notes and labels the steppers as the *manual* settings they would become.
 struct VoicingPopoverView: View {
   @EnvironmentObject var state: ChordLabState
   let eventId: Int
 
   private var event: EventJSON? { state.snapshot?.events.first { $0.id == eventId } }
-  private var autoVoiceLead: Bool { state.snapshot?.autoVoiceLead ?? false }
 
   private var inversion: Binding<Int> {
     Binding(get: { event?.inversion ?? 0 },
@@ -33,34 +30,44 @@ struct VoicingPopoverView: View {
     VStack(alignment: .leading, spacing: 10) {
       if let event = event {
         let manual = event.manualVoicing ?? false
-        let storedSounds = HarmonyText.storedVoicingSounds(manual: manual, autoVoiceLead: autoVoiceLead)
+        let isFirst = state.snapshot?.events.first?.id == event.id
+        let voiceLeading = VoiceLeadingOptions.current(in: state.snapshot)
+        let storedSounds = HarmonyText.storedVoicingSounds(manual: manual, isFirst: isFirst, voiceLeading: voiceLeading)
+        let status = HarmonyText.voicingStatus(manual: manual, isFirst: isFirst, voiceLeading: voiceLeading)
         HStack(alignment: .firstTextBaseline, spacing: 10) {
           Text(ChordSymbol.glyphs(event.symbol)).font(.title3.weight(.semibold))
-          Text(Self.status(manual: manual, autoVoiceLead: autoVoiceLead))
+          Text(status)
             .font(.callout).foregroundStyle(.secondary)
+            .probeFrame("voicing.status.\(status)")
         }
         Text(HarmonyText.voicingText(event.voicing, names: event.voicingNames)).font(.body.monospacedDigit())
         if !storedSounds {
-          Text("Auto voice-leading chose these notes; changing a setting below makes the chord manual.")
+          let explanation = "Voice leading chose these notes; changing a setting below makes the chord manual."
+          Text(explanation)
             .font(.caption).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
+            .probeFrame("voicing.explanation.\(explanation)")
         }
         let maxInversion = max(0, event.voicing.count - 1)
+        let inversionLabel = storedSounds ? HarmonyText.inversionLabel(event.inversion ?? 0, bass: event.voicing.first,
+                                                                        bassName: event.voicingNames?.first)
+                                          : "Manual inversion \(event.inversion ?? 0)"
         Stepper(value: inversion, in: 0...maxInversion) {
-          Text(storedSounds ? HarmonyText.inversionLabel(event.inversion ?? 0, bass: event.voicing.first,
-                                                         bassName: event.voicingNames?.first)
-                            : "Manual inversion \(event.inversion ?? 0)")
+          Text(inversionLabel)
             .font(.body.monospacedDigit())
+            .probeFrame("voicing.inversion.\(inversionLabel)")
         }
         .accessibilityLabel(storedSounds ? "Inversion" : "Manual inversion")
+        let octaveLabel = (storedSounds ? "" : "Manual ") + HarmonyText.octaveLabel(event.octave ?? 0)
         Stepper(value: octave, in: -1...1) {
-          Text((storedSounds ? "" : "Manual ") + HarmonyText.octaveLabel(event.octave ?? 0))
+          Text(octaveLabel)
             .font(.body.monospacedDigit())
+            .probeFrame("voicing.octave.\(octaveLabel)")
         }
         .accessibilityLabel(storedSounds ? "Octave" : "Manual octave")
         Button("Auto") { state.send(command: ["cmd": "resetVoicing", "id": eventId]) }
           .disabled(!VoicingReset.isAvailable(manual: manual, inversion: event.inversion, octave: event.octave))
-          .help("Forget the manual inversion and octave; auto voice-leading chooses when it is on")
+          .help("Reset the inversion and octave and clear the manual voicing")
           .accessibilityLabel("Reset to automatic voicing")
       } else {
         // At most one frame: the sequence bar clears `voicingPopoverId` when the chord leaves the snapshot.
@@ -68,12 +75,6 @@ struct VoicingPopoverView: View {
       }
     }
     .frame(minWidth: 220, maxWidth: 280, alignment: .leading)
-  }
-
-  /// "Manual voicing" for a chord with its own inversion and octave; "Automatic voicing" while auto
-  /// voice-leading chooses for it; "Default voicing" otherwise (the stored fields sound as they are).
-  static func status(manual: Bool, autoVoiceLead: Bool) -> String {
-    manual ? "Manual voicing" : autoVoiceLead ? "Automatic voicing" : "Default voicing"
   }
 
   /// Menu wording of an inversion: "Root position", "1st inversion", "2nd inversion", "3rd inversion".

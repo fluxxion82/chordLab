@@ -216,12 +216,13 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey);
 /// so the store can apply the result to a track of any role.
 ///
 /// Common to every pattern: a chord spans its canonical boundaries [s, e) (`chordBoundaryTicks`, D3); `B`, the
-/// sounding bass, is the lowest note of the voicing `voicings(doc)` gives the chord (auto voice-leading and inversions
-/// respected) placed by `placeBass`; every note is anchored to its chord. `above(B, pc)` is `B + mod12(pc - B)`, the
-/// pitch of class `pc` in `B`..`B + 11`. The *bar-restart index* of a kept hit is 0 for the chord's first hit and for
-/// a hit whose bar number (`start / barTicks(meter)`) differs from the previous hit's, else the previous hit's index
-/// plus one. It is counted over the hits the pattern keeps (`bassGridHits`, or `finalizeHits` for Riff), so a pruned
-/// bar-start candidate cannot skip the restart.
+/// sounding bass, is the chord's root under Contrary unless the voicing is manual (`contraryBass`, contrary
+/// motion design D6). For manual voicings and in Off or Smooth it is the lowest note of `voicings(doc)` for the
+/// chord. In all modes `B` is placed by `placeBass`, and every note is anchored to its chord. `above(B, pc)` is
+/// `B + mod12(pc - B)`, the pitch of class `pc` in `B`..`B + 11`. The *bar-restart index* of a kept hit is 0 for the
+/// chord's first hit and for a hit whose bar number (`start / barTicks(meter)`) differs from the previous hit's,
+/// else the previous hit's index plus one. It is counted over the hits the pattern keeps (`bassGridHits`, or
+/// `finalizeHits` for Riff), so a pruned bar-start candidate cannot skip the restart.
 /// **Takes** (generate takes design K10, K11): the take `v` is `options.variation` reduced modulo
 /// `takeCount(pattern)`, mathematically (a negative value included), from the pattern requested (before Follow feel's
 /// fallback, which plays take 0 of `Roots`). Take 0 of every pattern is the pattern as described first below. In
@@ -485,7 +486,7 @@ int motifReflectIndex(int n, int base, int offset) noexcept;
 /// `options.sevenths` is on and the chord's type has no seventh or sixth of its own (`colourTone(chord,
 /// doc.projectKey).own` false), the register's pitches of the colour note's class; ascending, distinct; with the
 /// switch off it is `T`. `nearest` is `nearestPitch`. Only Follow feel reads `voicings(doc)`, so inversion, octave and
-/// auto voice-leading change no other pattern.
+/// the voice-leading mode change no other pattern.
 ///
 /// **Timing.** A chord spans its canonical boundaries [s, e) (`chordBoundaryTicks`); no note passes `e`. Grid hits
 /// are `finalizeHits` (nine-tenths gate, the short-hit pruning, `gridAccent` velocities) with the lead's terminal

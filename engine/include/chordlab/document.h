@@ -9,6 +9,7 @@
 #include "chordlab/relatedness.h"
 #include "chordlab/scale.h"
 #include "chordlab/tracks.h"
+#include "chordlab/voice_leading.h"
 #include "chordlab/voicing.h"
 
 #include <cstddef>
@@ -70,10 +71,9 @@ static_assert(static_cast<std::size_t>(kMaxChords) * 8 * 2 <= kMaxChordEvents,
 /// the flag along with the value (root position in the default register is a choice like any other), and
 /// `resetVoicing` clears all three, so an event the store was never asked to voice is at 0, 0, not manual
 /// until a transpose (`transposeEvents`, transpose.h) moves its `octave` along with its root, flag clear,
-/// so that with auto voice-leading off its notes move by exactly the interval.
-/// With `Document::autoVoiceLead` on, `compile` chooses the voicing of every chord whose flag is clear
-/// except the first chord of the progression, which keeps its stored values like every chord whose flag is
-/// set; with it off every chord keeps its stored values, flag or not (see compiler.h).
+/// so that in Off its notes move by exactly the interval, subject to the octave clamp.
+/// In Smooth or Contrary, `compile` chooses the voicing of each chord after the first whose manual flag
+/// is clear. The first chord and manual chords always keep their stored values (see compiler.h).
 struct ChordEvent {
     int id;
     Chord chord;
@@ -117,8 +117,8 @@ struct ChordNoteSpec {
 
 /// One chord for `DocumentStore::insertChords` (strip editing design D1): the chord; its length, the
 /// document's new-chord length (`Document::newChordLength`) when absent; its velocity; and a voicing as
-/// `ChordEvent` holds it. A given `inversion` or `octave` makes the chord manual (it sounds as given under auto
-/// voice-leading) unless `manualVoicing` says otherwise, as `appendChord` does with an inversion;
+/// `ChordEvent` holds it. A given `inversion` or `octave` makes the chord manual so it sounds as stored in every
+/// mode, unless `manualVoicing` says otherwise, as `appendChord` does with an inversion;
 /// `manualVoicing` alone sets the flag with root position in the default register. The store clamps every
 /// value as its setters clamp it. `notes` are the track notes the chord carries (D21): the copy and paste of
 /// chords with their lanes; empty for a plain insert.
@@ -158,14 +158,14 @@ inline bool operator!=(const Section& a, const Section& b) noexcept {
 }
 
 /// The whole editable state of a project: the two keys, the progression, its sections, the tracks of notes over
-/// it (tracks.h), the voicing flag, the transport toggles, the palette's relation mode, the key-transpose switch
+/// it (tracks.h), the voice-leading mode, the transport toggles, the palette's relation mode, the key-transpose switch
 /// and hint flag, the MIDI Thru switch, the new-chord length and the chords lane's mute and solo. Plain data
 /// so that `DocumentStore` can snapshot it for undo; mutate it through the store, not directly.
 ///
-/// Undo scope: `events`, `sections`, `tracks`, `projectKey`, `autoVoiceLead`, `feel` and `meter` are undoable (they are what the user
-/// composes: the flag changes which notes `compile` produces, so toggling it is an edit of the progression,
-/// not a view of it). `browsedKey`, `progressionLoop`, `followHost`, `relationMode`, `transposeWithKey`,
-/// `keyHintSeen`, `midiThru`, `newChordBeats`, `chordsMuted` and `chordsSolo` are live session state, and so are
+/// Undo scope: `events`, `sections`, `tracks`, `projectKey`, `voiceLeading`, `feel` and `meter` are undoable.
+/// The voice-leading mode can change the notes `compile` produces. `browsedKey`, `progressionLoop`,
+/// `followHost`, `relationMode`, `transposeWithKey`, `keyHintSeen`, `midiThru`, `newChordBeats`,
+/// `chordsMuted` and `chordsSolo` are live session state, and so are
 /// each track's own `mute`, `solo`, `takes` and `recent` (kept by track id; a track's `generated` is undoable content,
 /// generate takes design K6, K15): changing them never creates history, and undo/redo
 /// leave their current values alone while restoring the rest, with one exception: a `browsedKey` equal to
@@ -176,7 +176,7 @@ struct Document {
     Key browsedKey{{'C', 0}, Mode::Ionian};
     std::vector<ChordEvent> events;  // playback order; chords abut, no gaps
     std::vector<Section> sections;   // sorted by firstEventIndex, strictly increasing from 0, each < events.size()
-    bool autoVoiceLead = false;      // compile picks each non-manual chord's inversion and octave (compiler.h)
+    VoiceLeading voiceLeading = VoiceLeading::Off;  // how compile chooses voicings (compiler.h)
     Feel feel;                       // how the chords are played (feel.h); undoable
     Meter meter;                     // time signature, 4/4 by default; undoable
     bool progressionLoop = true;
@@ -214,7 +214,7 @@ struct Document {
 /// Compares every field, live state included.
 inline bool operator==(const Document& a, const Document& b) noexcept {
     return a.projectKey == b.projectKey && a.browsedKey == b.browsedKey && a.events == b.events &&
-           a.sections == b.sections && a.autoVoiceLead == b.autoVoiceLead &&
+           a.sections == b.sections && a.voiceLeading == b.voiceLeading &&
            a.feel == b.feel && a.meter == b.meter &&
            a.progressionLoop == b.progressionLoop && a.followHost == b.followHost &&
            a.relationMode == b.relationMode && a.transposeWithKey == b.transposeWithKey &&
@@ -271,8 +271,9 @@ enum class ProgressionRefusal { None, Empty, NonFiniteLength, DocumentFull, Even
 /// Owns a `Document` and its undo/redo history.
 ///
 /// Undoable state is `Document::events`, `Document::sections`, `Document::tracks`, `Document::projectKey`,
-/// `Document::autoVoiceLead`, `Document::feel` and `Document::meter`. Every mutation that changes any of them pushes the previous document onto the
-/// undo stack and clears the redo stack. A call that changes nothing (an unknown id, a value equal to the
+/// `Document::voiceLeading`, `Document::feel` and `Document::meter`. Every mutation that changes any of them
+/// pushes the previous document onto the undo stack and clears the redo stack. A call that changes nothing
+/// (an unknown id, a value equal to the
 /// current one after clamping, a move to the chord's current position, a rejected argument) pushes nothing
 /// and leaves the redo stack intact.
 /// `browsedKey`, `progressionLoop`, `followHost`, `relationMode`, `transposeWithKey`, `keyHintSeen`,
@@ -355,9 +356,9 @@ public:
     /// kMaxLengthBeats]; `velocity` is clamped to [kMinVelocity, kMaxVelocity]. The sections are untouched: the
     /// new chord joins the last section, if any. The new chord becomes the selection, alone, as the anchor (live
     /// state: an undo of the append drops it, like any removal), so the suggestions and relations read from it.
-    /// Without `inversion` the chord is in root position and not manual (auto voice-leading applies). With one
+    /// Without `inversion` the chord is stored in root position and eligible for automatic voicing. With one,
     /// the event gets it, clamped to 0..`inversionCount(chord) - 1`, and `manualVoicing = true`, so it sounds as
-    /// given (the inversion, at octave 0) even under auto voice-leading, as after `setInversion`. Returns
+    /// stored (the inversion, at octave 0) in every mode, as after `setInversion`. Returns
     /// `kNoEventId` and changes nothing (no event, no history, no id consumed) when `lengthBeats` is NaN or
     /// infinite, when the document already holds `kMaxChords` chords, or when the id counter has reached
     /// INT_MAX, each with `insertChords`' reason in `refusal`. The notes stay where they are (no boundary before
@@ -368,13 +369,14 @@ public:
     /// Appends a whole progression, `steps` being each chord with its length, as ONE undoable step, and
     /// starts a section named `sectionName` on its first chord (the preset load of P4/P5, json_api.h's
     /// `loadPreset`). Each chord gets a fresh id, in order, velocity 100, inversion 0, octave 0 and no
-    /// manual flag (so auto voice-leading applies), and its length clamped as `appendChord` clamps it.
+    /// manual flag, and its length clamped as `appendChord` clamps it.
     /// The new section is made as `addSection` makes one (an empty name takes the default "Section <n>",
     /// a long one is cut to `kMaxSectionNameBytes`, the colour is the id's turn in the cycle). Since the
     /// first section must start at 0, appending onto a non-empty progression that has no sections first
     /// gives the chords already there a section of their own (default name and colour, the lower of the
     /// two ids); onto an empty or an already sectioned progression only the new section is added. Keys,
-    /// the voicing flag and live state are untouched, and the loaded chords become the selection, the last of them the anchor.
+    /// the voice-leading mode and live state are untouched, and the loaded chords become the selection,
+    /// the last of them the anchor.
     /// Returns false and changes nothing (no chord, no section, no history, no id consumed, the selection
     /// as it was) when `progressionRefusal(steps, ProgressionLoad::Append)` is not `None` (a reason naming it
     /// in `refusal`: "The progression is empty", "Chord lengths must be finite", "At most 256 chords", "No event
@@ -388,7 +390,7 @@ public:
 
     /// Replaces every chord and section with `steps`, as ONE undoable step (never `replace`, which clears
     /// the history): the chords as `appendProgression` makes them, and one section named `sectionName`
-    /// at 0 covering them all, so a single section id is needed. Keys, the voicing flag and live state are
+    /// at 0 covering them all, so a single section id is needed. Keys, the voice-leading mode and live state are
     /// untouched; the loaded chords become the selection, the last of them the anchor (undo drops
     /// them again and restores no selection). Every note of every track is removed with the chords it belonged to
     /// (D3); the tracks stay, with their names, roles, mute and solo. Returns false and changes nothing when
@@ -447,8 +449,8 @@ public:
     /// manual: no-op.
     void setOctave(int id, int octave);
 
-    /// Returns event `id` to root position in the default register and clears its manual flag, so that
-    /// auto voice-leading decides for it again. Unknown id, or an event already so: no-op.
+    /// Returns event `id` to root position in the default register and makes it eligible for automatic
+    /// voicing again. Unknown id, or an event already so: no-op.
     void resetVoicing(int id);
 
     /// Replaces the chord of event `id` in place (fit design F7): the event takes `chord` and its voicing returns to
@@ -551,7 +553,10 @@ public:
     /// notes, `semitones` is 0 or outside -11..11.
     bool transposeProgression(int semitones);
 
-    /// Undoable: the flag changes what `compile` produces (see `Document`).
+    /// Sets how `compile` chooses voicings. Undoable, with no history entry for the current mode.
+    void setVoiceLeading(VoiceLeading mode);
+
+    /// Sets Smooth when `on` is true and Off otherwise, whatever mode was set before.
     void setAutoVoiceLead(bool on);
 
     /// Undoable: the feel changes how the progression is played. An equal value pushes no history.

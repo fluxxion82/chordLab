@@ -530,7 +530,9 @@ final class SnapshotTests: XCTestCase {
     "snapshot-tracks.json",
     "snapshot-fit.json",
     "snapshot-generated.json",
+    "snapshot-contrary.json",
     "state-progression.json",
+    "state-contrary.json",
     "link-state-leader.json",
     "link-state-follower.json",
     "link-state-waiting.json",
@@ -589,6 +591,17 @@ final class SnapshotTests: XCTestCase {
     try FileManager.default.contentsOfDirectory(at: Self.fixturesDirectory(), includingPropertiesForKeys: nil)
       .filter { $0.lastPathComponent.hasPrefix(prefix) && $0.pathExtension == "json" }
       .sorted { $0.lastPathComponent < $1.lastPathComponent }
+  }
+
+  func testContraryFixturesCarryTheNewModeBesideTheLegacyFlag() throws {
+    let snapshot = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: fixtureURL("snapshot-contrary.json")))
+    XCTAssertEqual(snapshot.voiceLeading, "contrary")
+    XCTAssertEqual(snapshot.autoVoiceLead, true)
+    XCTAssertEqual(VoiceLeadingOptions.current(in: snapshot), .contrary)
+
+    let state = try JSONDecoder().decode(StateFixture.self, from: Data(contentsOf: fixtureURL("state-contrary.json")))
+    XCTAssertEqual(state.voiceLeading, "contrary")
+    XCTAssertEqual(state.autoVoiceLead, true)
   }
 
   func testFeelFixtureDecodesTheFeelFields() throws {
@@ -691,6 +704,7 @@ final class SnapshotTests: XCTestCase {
     let projectKey: KeyJSON
     let browsedKey: KeyJSON
     let autoVoiceLead: Bool?
+    let voiceLeading: String?
     let transposeWithKey: Bool?
     let keyHintSeen: Bool?
     let events: [Event]

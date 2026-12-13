@@ -86,7 +86,7 @@ struct SnapshotExtras {
 /// ```
 /// {"schema":1,
 ///  "projectKey":<key>, "browsedKey":<key>, "projectKeyName":"C Ionian", "browsedKeyName":"G Ionian",
-///  "progressionLoop":true, "followHost":true, "autoVoiceLead":false,
+///  "progressionLoop":true, "followHost":true, "autoVoiceLead":false, "voiceLeading":"off",
 ///  "transposeWithKey":false, "keyHintSeen":false, "midiThru":true, "endBeat":4.0,
 ///  "feel":{"rhythm":"block","strum":"off","strumSpeed":"medium","humanise":"off",
 ///          "arpPattern":"up","arpRate":"subdivision","arpRange":"one"},
@@ -163,9 +163,9 @@ struct SnapshotExtras {
 ///
 /// Events only:
 /// - `inversion`, `octave`, `manualVoicing`: the event's stored voicing fields (document.h).
-/// - `voicing`: the notes `compile` gives the chord, `voicings(doc)[i]` (compiler.h): with
-///   `autoVoiceLead` on, the inversion and octave auto voice-leading chose; otherwise, and for a manual
-///   chord, `voicing(chord, inversion, octave)`. The sequence bar therefore shows what sounds.
+/// - `voicing`: the notes `compile` gives the chord, `voicings(doc)[i]` (compiler.h). The first chord,
+///   manual chords and every chord in Off use the stored inversion and octave. Smooth and Contrary
+///   choose the other voicings. The sequence bar therefore shows what sounds.
 /// - `why`: null on the first event; on every later one the `relate` (harmony.h) of its chord against the
 ///   chord before it, as data plus one sentence:
 ///   ```
@@ -196,12 +196,13 @@ struct SnapshotExtras {
 ///                                        `projectKeyName` for a UI that looks keys up by name.
 ///
 /// Top level:
-/// - `autoVoiceLead`: `Document::autoVoiceLead`.
+/// - `voiceLeading`: `Document::voiceLeading` as "off", "smooth" or "contrary". The legacy
+///   `autoVoiceLead` is true for Smooth and Contrary, false for Off.
 /// - `transposeWithKey`, `keyHintSeen`: `Document::transposeWithKey` (a tonic change transposes the
 ///   sequence) and `Document::keyHintSeen` (the one-time hint has shown); live state, false by default.
 /// - `midiThru`: `Document::midiThru` (the plug-in passes the MIDI it hears to its output); live state,
 ///   true by default. With it, `selectedEventIds`, `newChordBeats`, the eight tracks keys and `fit` below the
-///   snapshot has 38 top-level keys.
+///   snapshot has 39 top-level keys.
 /// - `feel`, `meter`: `Document::feel` as seven wire-name strings (`rhythm` block|pulse|subdivided|offbeats|
 ///   lowThenUpper|arpeggio, `strum` off|down|up|downUp, `strumSpeed` tight|medium|loose, `humanise`
 ///   off|light|medium|heavy, `arpPattern` up|down|upDown|downUp|upAndDown|downAndUp|converge|diverge|
@@ -387,7 +388,7 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 /// - `appendChord {root,type,lengthBeats?,velocity?,inversion?}`: `appendChord`, with velocity 100 and,
 ///   without `lengthBeats`, the document's new-chord length (`Document::newChordLength`: `newChordBeats` when
 ///   set, else one bar of the meter, barTicks(meter) / 960 beats: 4 in 4/4, 3.5 in 7/8). With `inversion` (an integer in 0..tones - 1 of the chord, else rejected naming the field) the
-///   new chord has that inversion and is manual, so it sounds as given even under auto voice-leading;
+///   new chord has that inversion and is manual, so it sounds as given in every voice-leading mode;
 ///   without, root position and not manual. The new chord is selected (document.h), so the next
 ///   snapshot's `selectedEventId`, `suggestions` and `relationReference` follow it. Refused (false, an
 ///   error naming the reason, no change) when the document already holds `kMaxChords` chords or the id
@@ -405,9 +406,13 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 ///   ChordLab can hold` (the numbers are `kMaxTrackPolyphony` and `kMaxTrackOnsetsPerBeat`; any other
 ///   `validateTracks` failure keeps its text). The note commands keep the validator's per-note messages.
 /// - `setProgressionLoop {on}`, `setFollowHost {on}`: the matching live-state setter.
-/// - `setInversion {id,inversion}`, `setOctave {id,octave}`, `resetVoicing {id}`: the matching store
-///   call (the values are clamped by the store and the event is marked manual; see document.h).
-/// - `setAutoVoiceLead {on}`: `setAutoVoiceLead`, undoable.
+/// - `setInversion {id,inversion}`, `setOctave {id,octave}`: the matching store call clamps the value
+///   and marks the event manual. `resetVoicing {id}` restores root position, octave 0 and clears
+///   the manual flag (document.h).
+/// - `setVoiceLeading {mode}`: `setVoiceLeading`, with "off", "smooth" or "contrary". A missing or invalid
+///   mode is rejected with `mode` named in the error. Undoable, with no history entry for the current mode.
+/// - `setAutoVoiceLead {on}`: the legacy command sets Smooth for true or Off for false, even from Contrary.
+///   Undoable on the same terms as `setVoiceLeading`.
 /// - `setTransposeWithKey {on}`, `setKeyHintSeen {on}`, `setMidiThru {on}`: the matching live-state setter
 ///   (never history, kept across undo and redo, persisted by `stateJson`).
 /// - `setFeel {rhythm,strum,strumSpeed,humanise[,arpPattern,arpRate,arpRange]}`: the first four required strings
@@ -609,7 +614,8 @@ bool applyCommandJson(DocumentStore& store, std::string_view json, std::string& 
 /// The persistent form of the store's document, without the palette:
 /// ```
 /// {"schema":1, "projectKey":<key>, "browsedKey":<key>, "progressionLoop":true, "followHost":true,
-///  "autoVoiceLead":false, "transposeWithKey":false, "keyHintSeen":false, "midiThru":true, "newChordBeats":null, "relationMode":"blend",
+///  "autoVoiceLead":false, "voiceLeading":"off", "transposeWithKey":false, "keyHintSeen":false,
+///  "midiThru":true, "newChordBeats":null, "relationMode":"blend",
 ///  "feel":{"rhythm":"block","strum":"off","strumSpeed":"medium","humanise":"off","arpPattern":"up",
 ///          "arpRate":"subdivision","arpRange":"one"}, "meter":{"num":4,"den":4},
 ///  "events":[{"id":1,"root":0,"type":"maj","lengthBeats":4.0,"velocity":100,
@@ -627,6 +633,8 @@ bool applyCommandJson(DocumentStore& store, std::string_view json, std::string& 
 /// handing out ids no saved event ever had, and `nextSectionId` the section counter likewise.
 /// `editorWidth` / `editorHeight` are the editor window size to remember; they are stored verbatim. The
 /// selection (`DocumentStore::selectedEventId`) and the fit target are live state and are not written.
+/// The state writes `voiceLeading` as "off", "smooth" or "contrary", and the legacy `autoVoiceLead` as
+/// true for Smooth and Contrary, false for Off. Older readers therefore load Contrary as Smooth.
 /// `autoVoiceLead`, the events' `inversion`, `octave` and `manualVoicing`, `sections` and
 /// `nextSectionId` were added under schema 1 (Phase 2), `relationMode` (`relationModeName` of
 /// `Document::relationMode`, live state that is nonetheless saved with the set, R5) later, and
@@ -694,7 +702,10 @@ std::string stateJson(const DocumentStore& store, int editorWidth = kDefaultEdit
 /// (`kDefaultEditorWidth` x `kDefaultEditorHeight`), the events' `inversion` (0), `octave` (0) and
 /// `manualVoicing` (false), `feel` (block chords; its `arpPattern`, `arpRate` and `arpRange` optional too, and the legacy `arpUp` /
 /// `arpUpDown` rhythm names accepted) and `meter` (4/4; when given, valid as in `setFeel` /
-/// `setMeter`, else the whole state is rejected), `autoVoiceLead` (false), `transposeWithKey` and
+/// `setMeter`, else the whole state is rejected), `voiceLeading` (a valid name wins over `autoVoiceLead`;
+/// a missing, unknown or non-string value is ignored), `autoVoiceLead` (true selects Smooth, false or
+/// missing selects Off when `voiceLeading` is ignored; when given, must be a boolean even beside a
+/// valid `voiceLeading`), `transposeWithKey` and
 /// `keyHintSeen` (false; when given, booleans), `midiThru` (true; when given, a boolean), `newChordBeats` (null; when given, null or a finite number, snapped and clamped as `snapNewChordBeats` does), `relationMode`
 /// ("blend"; when given, one of the five `relationModeName` strings, anything else rejecting the state),
 /// `sections` (none) and `nextSectionId`

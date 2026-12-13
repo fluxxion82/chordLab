@@ -659,7 +659,7 @@ TEST_CASE("performDocument: pulse without strum or humanise is the rhythm's hits
 
 TEST_CASE("performDocument: the voicings come from voicings(doc), auto voice-leading included") {
     Document doc = docOf({chordEvent(1, chordOf(0, "maj"), 1.0), chordEvent(2, chordOf(5, "maj"), 1.0)}, kPulse);
-    doc.autoVoiceLead = true;  // F follows C into its second inversion: C F A (60 65 69)
+    doc.voiceLeading = VoiceLeading::Smooth;  // F follows C into its second inversion: C F A (60 65 69)
     REQUIRE(voicings(doc)[1] == Ints{60, 65, 69});
     expectEvents(performDocument(doc), {on(0, 60, 100), on(0, 64, 100), on(0, 67, 100), off(864, 60),
                                         off(864, 64), off(864, 67), on(960, 60, 100), on(960, 65, 100),
@@ -1017,7 +1017,7 @@ TEST_CASE("safety: random documents and feels keep every note paired, inside its
         feel.range = static_cast<ArpRange>(rng() % 2);
         const Meter meters[] = {{4, 4}, {3, 4}, {2, 4}, {6, 8}, {7, 8}, {9, 8}, {12, 8}, {3, 8}, {5, 4}, {2, 2}};
         Document doc = docOf(events, feel, meters[rng() % 10]);
-        doc.autoVoiceLead = rng() % 2 == 0;
+        doc.voiceLeading = rng() % 2 == 0 ? VoiceLeading::Smooth : VoiceLeading::Off;
         const Performance p = performDocument(doc);
         if (p.feelLimited) {
             // Only an arpeggio can now exceed a budget (Chord at the half rate; the eight-note cluster type too).

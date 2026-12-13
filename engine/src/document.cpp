@@ -231,7 +231,7 @@ std::string sectionNameOr(std::string name, const std::vector<Section>& sections
 /// too, with one exception: a browsed key that is the project key ("home") follows the project key `target`
 /// restores, as it follows `setProjectKey`, so that undoing or redoing a key change leaves the palette on the
 /// key the progression is in, not on the key it just left. A browse elsewhere is kept as it is.
-/// `autoVoiceLead`, `feel` and `meter` are deliberately absent: they change the notes `compile`
+/// `voiceLeading`, `feel` and `meter` are deliberately absent: they change the notes `compile`
 /// produces, so they are restored with the progression (see `Document`).
 /// The lane flags too: the chords lane's, and each track's `mute`, `solo`, `takes` (generate takes design K6) and
 /// `recent` (K15) by track id, so a restored track that `current` holds takes its current flags and takes, and one it
@@ -1141,10 +1141,14 @@ bool DocumentStore::transposeProgression(int semitones) {
     return commit(std::move(next));
 }
 
-void DocumentStore::setAutoVoiceLead(bool on) {
+void DocumentStore::setVoiceLeading(VoiceLeading mode) {
     Document next = doc_;
-    next.autoVoiceLead = on;
-    commit(std::move(next));  // undoable: it changes the compiled progression
+    next.voiceLeading = mode;
+    commit(std::move(next));
+}
+
+void DocumentStore::setAutoVoiceLead(bool on) {
+    setVoiceLeading(on ? VoiceLeading::Smooth : VoiceLeading::Off);
 }
 
 void DocumentStore::setFeel(Feel feel) {

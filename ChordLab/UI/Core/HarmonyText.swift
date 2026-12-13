@@ -145,25 +145,29 @@ enum HarmonyText {
     "Octave " + (octave > 0 ? "+\(octave)" : octave < 0 ? "−\(-octave)" : "0")
   }
 
-  /// Whether the stored `inversion` and `octave` are what sounds: for a manual chord always, and for any
-  /// chord while auto voice-leading is off (`compile` then voices `voicing(chord, inversion, octave)`).
-  /// With auto voice-leading on, a non-manual chord's stored fields are only what a stepper would start
-  /// from; the compiled `voicing` may be any inversion and octave.
-  static func storedVoicingSounds(manual: Bool, autoVoiceLead: Bool) -> Bool {
-    manual || !autoVoiceLead
+  /// The first chord, manual chords and every chord under Off sound at their stored inversion and octave.
+  static func storedVoicingSounds(manual: Bool, isFirst: Bool, voiceLeading: VoiceLeadingOptions) -> Bool {
+    manual || isFirst || voiceLeading == .off
   }
 
-  /// One line on a chord's voicing, worded so that the stored fields are never shown as if they sounded:
-  /// "Manual voicing · Inversion 1 · bass E4 · Octave 0", "Default voicing · Inversion 0 · bass C4 ·
-  /// Octave 0" (auto off), or "Automatic voicing · bass E4" (auto on, not manual: the notes say the
-  /// rest, the stored inversion and octave are not what sounds).
-  static func voicingStatus(inversion: Int, octave: Int, manual: Bool, autoVoiceLead: Bool, bass: Int?,
+  /// "Manual voicing" for a manual chord, "Automatic voicing" when Smooth or Contrary chooses it,
+  /// and "Default voicing" for the other chords that sound as stored.
+  static func voicingStatus(manual: Bool, isFirst: Bool, voiceLeading: VoiceLeadingOptions) -> String {
+    if manual { return "Manual voicing" }
+    return storedVoicingSounds(manual: manual, isFirst: isFirst, voiceLeading: voiceLeading)
+      ? "Default voicing" : "Automatic voicing"
+  }
+
+  /// The status and sounding bass, with the inversion and octave when they sound as stored.
+  static func voicingStatus(inversion: Int, octave: Int, manual: Bool, isFirst: Bool,
+                            voiceLeading: VoiceLeadingOptions, bass: Int?,
                             bassName: String? = nil) -> String {
-    if storedVoicingSounds(manual: manual, autoVoiceLead: autoVoiceLead) {
-      return (manual ? "Manual voicing" : "Default voicing") + " · " +
+    let status = voicingStatus(manual: manual, isFirst: isFirst, voiceLeading: voiceLeading)
+    if storedVoicingSounds(manual: manual, isFirst: isFirst, voiceLeading: voiceLeading) {
+      return status + " · " +
              inversionLabel(inversion, bass: bass, bassName: bassName) + " · " + octaveLabel(octave)
     }
-    return "Automatic voicing" + (bassText(bass, bassName).map { " · bass " + $0 } ?? "")
+    return status + (bassText(bass, bassName).map { " · bass " + $0 } ?? "")
   }
 
   /// A suggestion's reasons as one hover line: the `reasonTexts` joined with " · ", accidentals as

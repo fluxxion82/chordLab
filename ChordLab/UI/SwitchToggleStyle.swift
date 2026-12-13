@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The switch style of Follow Live, Loop, Auto voice-lead and Transpose with key: a capsule track with a
+/// The switch style of Follow Live, Loop, Thru, Record and Transpose with key: a capsule track with a
 /// knob that slides to the trailing end when on, the track in the accent colour when on and translucent
 /// white when off, all drawn by SwiftUI from the toggle's value alone.
 ///

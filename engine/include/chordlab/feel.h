@@ -207,7 +207,8 @@ bool feelPerforms(const Feel& feel);
 
 /// Performs the whole of `doc` with `doc.feel` and `doc.meter`:
 /// - each chord `i` spans ticks [s, e) = [chordTicks[i], chordTicks[i + 1]) and is played with the voicing
-///   `voicings(doc)` gives it (auto voice-leading respected) and its velocity, as `rhythmHits` says (D5-D7) and, for an arpeggio, the arpeggio design D2-D4;
+///   `voicings(doc)` gives it and the chord's velocity, as `rhythmHits` says (D5-D7) and, for an arpeggio,
+///   the arpeggio design D2-D4;
 /// - strum (D8): `down` plays the hit's notes lowest first, `up` highest first, `downUp` down on a strong hit
 ///   (a pulse or the chord's start) and up otherwise, `step` ticks apart (tight 10, medium 20, loose 40),
 ///   `step = min(step, (len / 2) / (n - 1))` for a hit of gated length `len` and `n` notes; arpeggios ignore

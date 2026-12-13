@@ -33,7 +33,7 @@ bool validVoicingRange(int lowest, int highest) {
     return validRange(lowest, highest) && lowest >= kOctave && highest <= kMidiMax - 2 * kOctave;
 }
 
-/// `voiceLeadingCost`'s precondition: one to `kMaxVoiceLeadingNotes` MIDI notes.
+/// `voicePairs`'s precondition: one to `kMaxVoiceLeadingNotes` MIDI notes.
 [[maybe_unused]] bool isMidiVoicing(const std::vector<int>& notes) {
     return !notes.empty() && notes.size() <= static_cast<std::size_t>(kMaxVoiceLeadingNotes) &&
            std::all_of(notes.begin(), notes.end(), [](int n) { return n >= 0 && n <= kMidiMax; });
@@ -115,7 +115,7 @@ std::vector<int> voicing(const Chord& chord, int inversion, int octave, int lowe
     return notes;
 }
 
-int voiceLeadingCost(const std::vector<int>& from, const std::vector<int>& to) {
+std::vector<std::pair<int, int>> voicePairs(const std::vector<int>& from, const std::vector<int>& to) {
     assert(isMidiVoicing(from) && isMidiVoicing(to));
     std::vector<int> a(from);
     std::vector<int> b(to);
@@ -132,11 +132,18 @@ int voiceLeadingCost(const std::vector<int>& from, const std::vector<int>& to) {
     pad(a, b.size());
     pad(b, a.size());
     assert(a.size() == b.size());
-    // For one-dimensional points and an absolute-difference cost the pairing in ascending order is a
-    // minimum-cost pairing: swapping any two crossed voices never lowers the total.
-    int cost = 0;
+    std::vector<std::pair<int, int>> pairs;
+    pairs.reserve(a.size());
     for (std::size_t i = 0; i < a.size(); ++i) {
-        cost += std::abs(a[i] - b[i]);
+        pairs.emplace_back(a[i], b[i]);
+    }
+    return pairs;
+}
+
+int voiceLeadingCost(const std::vector<int>& from, const std::vector<int>& to) {
+    int cost = 0;
+    for (const auto& [a, b] : voicePairs(from, to)) {
+        cost += std::abs(a - b);
     }
     return cost;
 }

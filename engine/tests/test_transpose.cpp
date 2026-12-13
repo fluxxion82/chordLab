@@ -408,7 +408,7 @@ TEST_CASE("setProjectKey: with Auto voice-lead on, the first and manual chords m
     store.setProjectKey(key('G', 0, Mode::Ionian));  // down 5
 
     const std::vector<ChordEvent>& events = store.doc().events;
-    CHECK(store.doc().autoVoiceLead);
+    CHECK(store.doc().voiceLeading == VoiceLeading::Smooth);
     CHECK(events[0].chord.root == 7);
     CHECK(events[0].octave == -1);
     CHECK_FALSE(events[0].manualVoicing);

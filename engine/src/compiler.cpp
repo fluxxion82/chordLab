@@ -2,17 +2,16 @@
 
 #include "chordlab/feel.h"
 #include "chordlab/tracks.h"
+#include "chordlab/voice_leading.h"
 #include "chordlab/voicing.h"
 #include "note_merge.h"
 
 #include <algorithm>
 #include <array>
 #include <cassert>
-#include <climits>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <tuple>
 #include <utility>
 
@@ -33,28 +32,6 @@ void assertValidEvent([[maybe_unused]] const ChordEvent& event) {
     assert(event.octave >= kMinVoicingOctave && event.octave <= kMaxVoicingOctave);
 }
 
-/// The voicing of `chord` closest to `previous` over every inversion at octaves -1..1 (at most 15
-/// candidates): the one with the smallest key (cost, |octave|, inversion, octave), so that equally cheap
-/// candidates go to the smaller |octave|, then the smaller inversion, then the lower octave.
-std::vector<int> closestVoicing(const Chord& chord, const std::vector<int>& previous) {
-    using Key = std::tuple<int, int, int, int>;
-    std::vector<int> best;
-    Key bestKey{INT_MAX, INT_MAX, INT_MAX, INT_MAX};
-    const int count = inversionCount(chord);
-    for (int octave = kMinVoicingOctave; octave <= kMaxVoicingOctave; ++octave) {
-        for (int inversion = 0; inversion < count; ++inversion) {
-            std::vector<int> candidate = voicing(chord, inversion, octave);
-            const Key key{voiceLeadingCost(previous, candidate), std::abs(octave), inversion, octave};
-            if (key < bestKey) {
-                bestKey = key;
-                best = std::move(candidate);
-            }
-        }
-    }
-    assert(!best.empty());
-    return best;
-}
-
 /// The sort key: beat, then offs before ons, then ascending pitch. Over one compiled document the key
 /// is unique (ons at a beat come from one chord, whose voicing has no duplicate pitches; likewise offs),
 /// so this is a total order and the sorted output is deterministic.
@@ -67,13 +44,22 @@ bool keyLess(const NoteEvent& a, const NoteEvent& b) {
 std::vector<std::vector<int>> voicings(const Document& doc) {
     std::vector<std::vector<int>> result;
     result.reserve(doc.events.size());
+    int previousBass = 0;
     for (const ChordEvent& event : doc.events) {
         assertValidEvent(event);
-        if (doc.autoVoiceLead && !event.manualVoicing && !result.empty()) {
-            result.push_back(closestVoicing(event.chord, result.back()));
-        } else {
-            result.push_back(voicing(event.chord, event.inversion, event.octave));
+        const bool stored = doc.voiceLeading == VoiceLeading::Off || event.manualVoicing || result.empty();
+        std::vector<int> notes = stored ? voicing(event.chord, event.inversion, event.octave) : std::vector<int>{};
+        if (doc.voiceLeading == VoiceLeading::Contrary) {
+            const int bass = contraryBass(event.chord, event.manualVoicing, notes);
+            if (!stored) {
+                const int direction = (bass > previousBass) - (bass < previousBass);
+                notes = contraryVoicing(event.chord, result.back(), direction);
+            }
+            previousBass = bass;
+        } else if (!stored) {
+            notes = smoothVoicing(event.chord, result.back());
         }
+        result.push_back(std::move(notes));
     }
     return result;
 }
@@ -83,7 +69,7 @@ namespace {
 /// The block path: every chord's voicing on at its start beat and off at its end, accumulated from 0 over
 /// the range. Exactly `compileRange` as it was before feels existed.
 Compiled blockRange(const Document& doc, int firstEvent, int count) {
-    // The voicings are those of the whole progression, sliced: under auto voice-leading a chord follows
+    // The voicings are those of the whole progression, sliced: in Smooth and Contrary a chord can follow
     // the chord before it, section boundary or not, so a range sounds as it does in the whole (header).
     const std::vector<std::vector<int>> chosen = voicings(doc);
     Compiled compiled;

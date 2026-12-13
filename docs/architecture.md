@@ -94,8 +94,8 @@ over small value types. The parts below have structure worth knowing.
 
 ### The document and undo
 
-`Document` (`engine/include/chordlab/document.h`) holds the chord events, sections, project key, auto voice-leading flag, feel,
-meter and tracks. `DocumentStore` wraps it with undo and redo, id counters, selection and the edit operations. It is
+`Document` (`engine/include/chordlab/document.h`) holds the chord events, sections, project key, voice-leading mode, feel, meter
+and tracks. `DocumentStore` wraps it with undo and redo, id counters, selection and the edit operations. It is
 single-threaded, and every mutation gives the strong exception guarantee: a refused edit leaves document, history and counters
 exactly as they were.
 
@@ -113,8 +113,15 @@ side shares with the compiler. It has two paths:
   and one off at its end. A default document takes this path.
 - **Feel path.** Otherwise `performDocument` (`engine/include/chordlab/feel.h`) performs the whole progression on an integer grid
   of 960 ticks per beat. Chord boundaries are rounded once from cumulative beats, so adjacent chords share a tick exactly and
-  nothing needs an epsilon. Per chord it picks the voicing (auto voice-leading respected), generates hits from the rhythm (block,
+  nothing needs an epsilon. Per chord it picks the voicing (by the voice-leading mode, below), generates hits from the rhythm (block,
   pulse, subdivided, or an arpeggio pattern with rate and range), staggers notes by the strum, then applies humanise.
+
+The voice-leading mode decides each chord's inversion and octave (`engine/include/chordlab/voice_leading.h`). The first chord and
+chords voiced by hand always sound as stored. Off leaves the others as stored too; Smooth takes the voicing that moves least from
+the chord before; Contrary weighs that movement against voices, the top one above all, that move the same way as the bass. The bass
+there is the chord's root in the bass register, or the lowest note of a chord voiced by hand, whether or not a bass track exists.
+Contrary's numbers are in one constant, `kContraryRule`, and its score is computed in whole numbers, so every platform picks the
+same chord.
 
 Humanise is a deterministic hash of the chord's event id, so a progression plays and exports identically every time and a chord
 keeps its feel through moves and undo. A safety stage keeps every note inside its own chord, which is what lets a section be sliced
@@ -168,8 +175,9 @@ Guide tones, Arpeggio in four directions, Stepwise, Motif, Pentatonic riff, Foll
 lets the patterns that read it add a chord's colour note. `colourTone(chord, key)` is the one helper that names that note: the
 chord's own seventh, else its own sixth, else the seventh its chord scale has in the project key, else a flat seventh.
 `DocumentStore` replaces the track's notes anchored to the scope chords with the
-new ones in one validated candidate and one undo step. The output is ordinary notes and nothing regenerates afterwards. See
-[Generate a line](user-guide.md#generate-a-line).
+new ones in one validated candidate and one undo step. The output is ordinary notes and nothing regenerates afterwards. The bass
+patterns start from the chord's lowest note as voiced; under Contrary, from the chord's root, or the lowest note of a chord voiced by
+hand. See [Generate a line](user-guide.md#generate-a-line).
 
 ### Fitting chords to notes
 
@@ -242,7 +250,7 @@ untouched.
 
 The payload is saved with the host project and holds:
 
-- the document: keys, events with voicing fields, sections, auto voice-leading, feel, meter, tracks and notes;
+- the document: keys, events with voicing fields, sections, voice-leading mode, feel, meter, tracks and notes;
 - the persisted live state: loop, follow host, relation mode, Thru, new-chord length, mute and solo flags, key-transpose flags;
 - the id counters, so ids are never reused after a reload;
 - the editor window size;
@@ -252,9 +260,11 @@ Not saved: selections, the fit target, undo history, the revision, and anything 
 
 **Versioning is additive.** The schema number stays at 1 while fields are only added. Readers ignore members they do not know, the
 Swift decoder reads every later field as optional, and missing fields in a saved state take documented defaults in `loadStateJson`,
-so older sets open unchanged while a present but invalid value rejects the state. The number bumps only when an existing field
-changes meaning or shape or a required one is removed. Hand-kept legacy fixtures in `engine/tests/fixtures/` pin this and are never
-regenerated. A load is atomic: everything is validated first, then `DocumentStore::replace` clears history and selections. The shell
+so older sets open unchanged while a present but invalid value rejects the state, unless the field's own rule says otherwise. The number bumps only when an existing field
+changes meaning or shape or a required one is removed. The voice-leading mode shows the pattern: `voiceLeading` holds the mode's
+name, and the older true-or-false `autoVoiceLead` is still written beside it, so an older build opens the state and plays Contrary as
+Smooth. A `voiceLeading` with an unknown name or of the wrong type does not reject the state; like a missing one, it leaves the
+choice to `autoVoiceLead`, which must be true or false when present. Hand-kept legacy fixtures in `engine/tests/fixtures/` pin all this and are never regenerated. A load is atomic: everything is validated first, then `DocumentStore::replace` clears history and selections. The shell
 then rebuilds the palette and publishes the playback slot, so the audio thread plays the loaded set even with no editor open.
 
 ## 6. MIDI export and drag-out

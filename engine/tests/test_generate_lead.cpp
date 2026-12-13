@@ -628,10 +628,10 @@ TEST_CASE("Follow feel: the voicing decides the top pitch class") {
     CHECK(lead(inverted, LeadPattern::FollowFeel) == Pins{{0, 3840, 84, 100}});
     // C -> F with auto voice-leading: F is voiced [60, 65, 69], top A.
     Document led = docOf({ev(1, kC, 4.0), ev(2, chordOf(5, "maj"), 4.0)});
-    led.autoVoiceLead = true;
+    led.voiceLeading = VoiceLeading::Smooth;
     REQUIRE(voicings(led)[1] == Ints{60, 65, 69});
     CHECK(lead(led, LeadPattern::FollowFeel) == Pins{{0, 3840, 79, 100}, {3840, 3840, 81, 100}});  // A4 + 12
-    led.autoVoiceLead = false;  // F voiced [65, 69, 72], top C: the line changes with the top note
+    led.voiceLeading = VoiceLeading::Off;  // F voiced [65, 69, 72], top C: the line changes with the top note
     REQUIRE(voicings(led)[1] == Ints{65, 69, 72});
     CHECK(lead(led, LeadPattern::FollowFeel) == Pins{{0, 3840, 79, 100}, {3840, 3840, 84, 100}});
     // C root position against its inversions: the top note's class moves from G to C to E.
@@ -640,12 +640,20 @@ TEST_CASE("Follow feel: the voicing decides the top pitch class") {
     // Only Follow feel reads the voicing: the other patterns ignore inversion and auto voice-leading.
     Document plain = docOf({ev(1, kC, 4.0), ev(2, chordOf(5, "maj"), 4.0)});
     Document voiced = docOf({ev(1, kC, 4.0, 100, 2), ev(2, chordOf(5, "maj"), 4.0, 100, 1)});
-    voiced.autoVoiceLead = true;
+    voiced.voiceLeading = VoiceLeading::Smooth;
     for (LeadPattern pattern : kAllLead) {
         if (pattern != LeadPattern::FollowFeel) {
             CHECK(lead(voiced, pattern) == lead(plain, pattern));
         }
     }
+}
+
+TEST_CASE("Follow feel: the lead plays Contrary's top note, the chord before counting for a selection too") {
+    Document doc = docOf({ev(1, chordOf(9, "min"), 4.0), ev(2, kG, 4.0)});
+    doc.voiceLeading = VoiceLeading::Smooth;
+    CHECK(lead(doc, LeadPattern::FollowFeel, {2}) == Pins{{3840, 3840, 86, 100}});
+    doc.voiceLeading = VoiceLeading::Contrary;
+    CHECK(lead(doc, LeadPattern::FollowFeel, {2}) == Pins{{3840, 3840, 91, 100}});
 }
 
 TEST_CASE("Follow feel: the over-budget 33-bar Cmaj7 document falls back to Held tone") {

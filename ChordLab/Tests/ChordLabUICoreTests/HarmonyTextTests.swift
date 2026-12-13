@@ -129,10 +129,12 @@ final class HarmonyTextTests: XCTestCase {
     XCTAssertEqual(HarmonyText.inversionLabel(1, bass: 68, bassName: "Ab4"), "Inversion 1 · bass A♭4")
     XCTAssertEqual(HarmonyText.inversionLabel(1, bass: 68), "Inversion 1 · bass G♯4")
     XCTAssertEqual(HarmonyText.inversionLabel(0, bass: nil, bassName: "E4"), "Inversion 0 · bass E4")
-    XCTAssertEqual(HarmonyText.voicingStatus(inversion: 0, octave: 0, manual: false, autoVoiceLead: true, bass: 68,
+    XCTAssertEqual(HarmonyText.voicingStatus(inversion: 0, octave: 0, manual: false, isFirst: false,
+                                             voiceLeading: .smooth, bass: 68,
                                              bassName: "Ab4"),
                    "Automatic voicing · bass A♭4")
-    XCTAssertEqual(HarmonyText.voicingStatus(inversion: 1, octave: 0, manual: true, autoVoiceLead: true, bass: 68,
+    XCTAssertEqual(HarmonyText.voicingStatus(inversion: 1, octave: 0, manual: true, isFirst: false,
+                                             voiceLeading: .smooth, bass: 68,
                                              bassName: "Ab4"),
                    "Manual voicing · Inversion 1 · bass A♭4 · Octave 0")
   }
@@ -145,32 +147,50 @@ final class HarmonyTextTests: XCTestCase {
     XCTAssertEqual(HarmonyText.octaveLabel(1), "Octave +1")
   }
 
-  func testStoredVoicingSoundsWhenManualOrWhenAutoIsOff() {
-    XCTAssertTrue(HarmonyText.storedVoicingSounds(manual: true, autoVoiceLead: true))
-    XCTAssertTrue(HarmonyText.storedVoicingSounds(manual: true, autoVoiceLead: false))
-    XCTAssertTrue(HarmonyText.storedVoicingSounds(manual: false, autoVoiceLead: false))
-    XCTAssertFalse(HarmonyText.storedVoicingSounds(manual: false, autoVoiceLead: true))
+  func testStoredVoicingSoundsWhenManualFirstOrOff() {
+    for mode in VoiceLeadingOptions.allCases {
+      XCTAssertTrue(HarmonyText.storedVoicingSounds(manual: true, isFirst: false, voiceLeading: mode))
+      XCTAssertTrue(HarmonyText.storedVoicingSounds(manual: false, isFirst: true, voiceLeading: mode))
+      XCTAssertEqual(HarmonyText.storedVoicingSounds(manual: false, isFirst: false, voiceLeading: mode), mode == .off)
+    }
   }
 
-  /// Auto on, not manual: the stored inversion/octave are not shown, since the chord may sound as
-  /// [60,65,69] (second inversion, octave −1) whatever they say.
-  func testVoicingStatusUnderAutoOmitsTheStoredFields() {
-    XCTAssertEqual(HarmonyText.voicingStatus(inversion: 0, octave: 0, manual: false, autoVoiceLead: true, bass: 60),
-                   "Automatic voicing · bass C4")
+  /// Smooth and Contrary can choose an inversion and octave different from the ones stored.
+  func testVoicingStatusUnderSmoothAndContraryOmitsTheStoredFields() {
+    for mode in [VoiceLeadingOptions.smooth, .contrary] {
+      XCTAssertEqual(HarmonyText.voicingStatus(inversion: 0, octave: 0, manual: false, isFirst: false,
+                                               voiceLeading: mode, bass: 60),
+                     "Automatic voicing · bass C4")
+    }
   }
 
-  func testVoicingStatusOfAManualChordUnderAutoShowsTheStoredFields() {
-    XCTAssertEqual(HarmonyText.voicingStatus(inversion: 2, octave: -1, manual: true, autoVoiceLead: true, bass: 53),
-                   "Manual voicing · Inversion 2 · bass F3 · Octave −1")
+  func testVoicingStatusOfAManualChordShowsTheStoredFields() {
+    for mode in VoiceLeadingOptions.allCases {
+      XCTAssertEqual(HarmonyText.voicingStatus(inversion: 2, octave: -1, manual: true, isFirst: false,
+                                               voiceLeading: mode, bass: 53),
+                     "Manual voicing · Inversion 2 · bass F3 · Octave −1")
+    }
   }
 
-  func testVoicingStatusWithAutoOffShowsTheStoredFields() {
-    XCTAssertEqual(HarmonyText.voicingStatus(inversion: 1, octave: 1, manual: false, autoVoiceLead: false, bass: 76),
+  func testVoicingStatusWithVoiceLeadOffShowsTheStoredFields() {
+    XCTAssertEqual(HarmonyText.voicingStatus(inversion: 1, octave: 1, manual: false, isFirst: false,
+                                             voiceLeading: .off, bass: 76),
                    "Default voicing · Inversion 1 · bass E5 · Octave +1")
   }
 
+  func testFirstChordShowsItsStoredDefaultVoicingInEveryMode() {
+    for mode in VoiceLeadingOptions.allCases {
+      XCTAssertEqual(HarmonyText.voicingStatus(inversion: 1, octave: 1, manual: false, isFirst: true,
+                                               voiceLeading: mode, bass: 76),
+                     "Default voicing · Inversion 1 · bass E5 · Octave +1")
+      XCTAssertEqual(HarmonyText.voicingStatus(manual: false, isFirst: true, voiceLeading: mode), "Default voicing")
+      XCTAssertEqual(HarmonyText.voicingStatus(manual: true, isFirst: true, voiceLeading: mode), "Manual voicing")
+    }
+  }
+
   func testVoicingStatusWithoutNotesHasNoBass() {
-    XCTAssertEqual(HarmonyText.voicingStatus(inversion: 0, octave: 0, manual: false, autoVoiceLead: true, bass: nil),
+    XCTAssertEqual(HarmonyText.voicingStatus(inversion: 0, octave: 0, manual: false, isFirst: false,
+                                             voiceLeading: .smooth, bass: nil),
                    "Automatic voicing")
   }
 

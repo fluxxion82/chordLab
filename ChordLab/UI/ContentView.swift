@@ -14,7 +14,7 @@ import SwiftUI
 /// snapshot request on appear and the release on disappear stay outside the branch.
 ///
 /// The window's measured size decides three things once, here: where the Transpose with key switch is (the
-/// key bar from `keyBarSwitchMinWidth` up, else the transport row; exactly one of them shows it), whether the
+/// key bar from `keyBarSwitchMinWidth` up, else after the Voices menu; exactly one place shows it), whether the
 /// Diatonic / Applied switch keeps its row above the palette (not while the key transpose row shows in a
 /// window shorter than `FollowOffer.compactHeight`, unless the listener is active: the row then holds the Heard group
 /// and always shows), and whether the key transpose row and the Follow banner draw compact (in a window shorter than
@@ -28,7 +28,7 @@ struct ContentView: View {
   /// the Key pickers (KeyBarView's candidate (2)). Measured offscreen (the render harness, the key bar at
   /// each window width, 850…900 pt): with the switch, candidate (2) first fits at 877 pt for C♯ Harmonic
   /// Minor (the widest tonic menu) and at 875 pt for C Major; 3 pt added for margin. Below it the switch moves
-  /// to the transport row and the key bar keeps its two rows.
+  /// next to the Voices menu and the key bar keeps its two rows.
   static let keyBarSwitchMinWidth: CGFloat = 880
 
   /// The window's size, as last measured (900 × 620, the default window, until the first measurement).

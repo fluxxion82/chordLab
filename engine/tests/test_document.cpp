@@ -73,7 +73,7 @@ DocumentStore threeChords() {
 /// voice-lead flag.
 bool sameUndoableState(const Document& a, const Document& b) {
     return a.events == b.events && a.sections == b.sections && a.projectKey == b.projectKey &&
-           a.autoVoiceLead == b.autoVoiceLead;
+           a.voiceLeading == b.voiceLeading;
 }
 
 /// The live (session) part of a document: browsed key, the two transport toggles, the relation mode and
@@ -135,7 +135,7 @@ TEST_CASE("Document: defaults to C Ionian, empty, looping and following the host
     CHECK(doc.events.empty());
     CHECK(doc.progressionLoop == true);
     CHECK(doc.followHost == true);
-    CHECK(doc.autoVoiceLead == false);
+    CHECK(doc.voiceLeading == VoiceLeading::Off);
     CHECK(doc.sections.empty());
     CHECK(doc.relationMode == RelationMode::Blend);
     CHECK(doc.transposeWithKey == false);
@@ -212,7 +212,7 @@ TEST_CASE("ChordEvent / Document: equality compares every field") {
     y.midiThru = false;
     CHECK(x != y);
     y = x;
-    y.autoVoiceLead = true;
+    y.voiceLeading = VoiceLeading::Smooth;
     CHECK(x != y);
     y = x;
     y.sections.push_back(Section{1, "A", 0, 0});
@@ -772,24 +772,66 @@ TEST_CASE("setInversion / setOctave: survive a move and a remove of another chor
     CHECK(store.doc().events[1].manualVoicing == false);
 }
 
-// --- Auto voice-lead (undoable: it changes the compiled progression) ---------------------------
+// --- Voice leading (undoable: it changes the compiled progression) ----------------------------
+
+TEST_CASE("setVoiceLeading: each mode change is one undo step and the same mode preserves redo") {
+    DocumentStore store;
+    CHECK(store.doc().voiceLeading == VoiceLeading::Off);
+    store.setVoiceLeading(VoiceLeading::Off);
+    CHECK_FALSE(store.undo());
+
+    store.setVoiceLeading(VoiceLeading::Smooth);
+    store.setVoiceLeading(VoiceLeading::Contrary);
+    CHECK(store.doc().voiceLeading == VoiceLeading::Contrary);
+    store.setVoiceLeading(VoiceLeading::Contrary);
+    REQUIRE(store.undo());
+    CHECK(store.doc().voiceLeading == VoiceLeading::Smooth);
+    REQUIRE(store.undo());
+    CHECK(store.doc().voiceLeading == VoiceLeading::Off);
+    CHECK_FALSE(store.undo());
+
+    store.setVoiceLeading(VoiceLeading::Off);
+    REQUIRE(store.redo());
+    CHECK(store.doc().voiceLeading == VoiceLeading::Smooth);
+    REQUIRE(store.redo());
+    CHECK(store.doc().voiceLeading == VoiceLeading::Contrary);
+    CHECK_FALSE(store.redo());
+}
+
+TEST_CASE("setVoiceLeading: undo and redo restore the mode across live setters") {
+    DocumentStore store;
+    store.setVoiceLeading(VoiceLeading::Contrary);
+    store.setFollowHost(false);
+    store.setProgressionLoop(false);
+    REQUIRE(store.undo());
+    CHECK(store.doc().voiceLeading == VoiceLeading::Off);
+    CHECK_FALSE(store.doc().followHost);
+    CHECK_FALSE(store.doc().progressionLoop);
+
+    store.setMidiThru(false);
+    REQUIRE(store.redo());
+    CHECK(store.doc().voiceLeading == VoiceLeading::Contrary);
+    CHECK_FALSE(store.doc().followHost);
+    CHECK_FALSE(store.doc().progressionLoop);
+    CHECK_FALSE(store.doc().midiThru);
+}
 
 TEST_CASE("setAutoVoiceLead: undoable, and the same value pushes no undo entry") {
     DocumentStore store;
     store.setAutoVoiceLead(false);  // already off
     CHECK_FALSE(store.undo());
     store.setAutoVoiceLead(true);
-    CHECK(store.doc().autoVoiceLead == true);
+    CHECK(store.doc().voiceLeading == VoiceLeading::Smooth);
     store.setAutoVoiceLead(true);
     REQUIRE(store.undo());
-    CHECK(store.doc().autoVoiceLead == false);
+    CHECK(store.doc().voiceLeading == VoiceLeading::Off);
     CHECK_FALSE(store.undo());
     REQUIRE(store.redo());
-    CHECK(store.doc().autoVoiceLead == true);
+    CHECK(store.doc().voiceLeading == VoiceLeading::Smooth);
     CHECK_FALSE(store.redo());
 }
 
-TEST_CASE("undo / redo: autoVoiceLead is restored with the progression, unlike the live toggles") {
+TEST_CASE("undo / redo: voiceLeading is restored with the progression, unlike the live toggles") {
     DocumentStore store;
     store.appendChord(kC);
     store.setAutoVoiceLead(true);
@@ -798,17 +840,17 @@ TEST_CASE("undo / redo: autoVoiceLead is restored with the progression, unlike t
 
     REQUIRE(store.undo());  // the second append
     CHECK(idsOf(store) == std::vector<int>{1});
-    CHECK(store.doc().autoVoiceLead == true);
+    CHECK(store.doc().voiceLeading == VoiceLeading::Smooth);
     CHECK(store.doc().followHost == false);
-    REQUIRE(store.undo());  // the flag
-    CHECK(store.doc().autoVoiceLead == false);
+    REQUIRE(store.undo());  // the voice-leading mode
+    CHECK(store.doc().voiceLeading == VoiceLeading::Off);
     CHECK(store.doc().followHost == false);  // live: kept
     REQUIRE(store.undo());  // the first append
     CHECK(store.doc().events.empty());
     CHECK_FALSE(store.undo());
     REQUIRE(store.redo());
     REQUIRE(store.redo());
-    CHECK(store.doc().autoVoiceLead == true);
+    CHECK(store.doc().voiceLeading == VoiceLeading::Smooth);
     REQUIRE(store.redo());
     CHECK(idsOf(store) == std::vector<int>{1, 2});
     CHECK(store.doc().followHost == false);
@@ -1657,7 +1699,7 @@ TEST_CASE("replace: swaps in a document, resets the id counter and clears the wh
     doc.projectKey = key('D', 0, Mode::Dorian);
     doc.browsedKey = key('G', 0, Mode::Ionian);
     doc.progressionLoop = false;
-    doc.autoVoiceLead = true;
+    doc.voiceLeading = VoiceLeading::Smooth;
     doc.events.push_back(ChordEvent{7, kC, 2.0, 90, 2, -1, true});
     doc.events.push_back(ChordEvent{5, kF, 2.0, 90, 0, 0, false});
     store.replace(doc, 8);
@@ -1667,7 +1709,7 @@ TEST_CASE("replace: swaps in a document, resets the id counter and clears the wh
     CHECK(store.doc().events[0].octave == -1);
     CHECK(store.doc().events[0].manualVoicing == true);
     CHECK(store.doc().events[1].manualVoicing == false);
-    CHECK(store.doc().autoVoiceLead == true);
+    CHECK(store.doc().voiceLeading == VoiceLeading::Smooth);
     CHECK_FALSE(store.undo());
     CHECK_FALSE(store.redo());
     CHECK(store.appendChord(kF) == 8);
@@ -2856,7 +2898,7 @@ TEST_CASE("DocumentStore: 200 random chord and section operations keep the secti
     CHECK(undos <= 200);
     CHECK(store.doc().events.empty());
     CHECK(store.doc().sections.empty());
-    CHECK(store.doc().autoVoiceLead == false);
+    CHECK(store.doc().voiceLeading == VoiceLeading::Off);
 
     int redos = 0;
     while (store.redo()) {

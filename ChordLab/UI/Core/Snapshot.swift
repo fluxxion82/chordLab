@@ -3,7 +3,7 @@ import Foundation
 /// Codable mirror of the engine's snapshot JSON (`snapshotJson` in engine/include/chordlab/json_api.h,
 /// written by engine/src/json_api.cpp). The UI never computes theory: everything it shows is in here.
 /// Fields the engine added under schema 1 (`modes`, `tonics`, `outOfKey`, and the Phase 2 fields:
-/// `function`, `tension`, the voicing fields, `why`, `sections`, `suggestions`, `autoVoiceLead`,
+/// `function`, `tension`, the voicing fields, `why`, `sections`, `suggestions`, `autoVoiceLead`, `voiceLeading`,
 /// `selectedEventId`, P2-M3's `homeTriads`, and the chord relations' `relationMode`, `relationReference`
 /// and per-cell `relation` / `relationText`, the progression presets' `presets`, and the applied chords'
 /// `applied` with its cells' `label` / `target`, and the spelled note names `voicingNames` /
@@ -50,7 +50,7 @@ struct WhyJSON: Codable, Equatable {
 
 /// One chord of the progression, in playback order. `symbol` and `roman` are spelled in the project key;
 /// `family` is the type's "Major", "Minor" or "Other" (the sequence bar's colour); `voicing` is what
-/// `compile` gives the chord (the auto voice-leading's choice, or the stored inversion and octave) as MIDI
+/// `compile` gives the chord (the choice of Smooth or Contrary, or the stored inversion and octave) as MIDI
 /// note numbers; `outOfKey` the chord's pitch classes outside the project key's scale (ascending, no
 /// repeats). `voicingNames` and `outOfKeyNames` name those notes as the chord spells them (E7's third is
 /// "G#", Fm's "Ab"; ASCII accidentals like `symbol`, octaves on the voicing: "G#4"), one per entry of
@@ -426,8 +426,10 @@ struct Snapshot: Codable, Equatable {
   let tonics: [String: [TonicNameJSON]]?
   let events: [EventJSON]
   let palette: PaletteJSON
-  /// Whether `compile` picks each non-manual chord's inversion and octave (P2-D5).
+  /// The legacy flag. Reads as Smooth when true and Off otherwise if `voiceLeading` is missing or unknown.
   let autoVoiceLead: Bool?
+  /// The document's voice leading by its engine name: "off", "smooth" or "contrary".
+  let voiceLeading: String?
   /// Whether a project-key change moves the sequence's chords with it; absent from older plug-in builds
   /// (read as off).
   let transposeWithKey: Bool?

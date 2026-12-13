@@ -5,6 +5,7 @@
 #include "chordlab/document.h"
 #include "chordlab/feel.h"
 #include "chordlab/limits.h"
+#include "chordlab/presets.h"
 #include "chordlab/tracks.h"
 #include "chordlab/voicing.h"
 
@@ -17,7 +18,9 @@
 #include <random>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 using namespace chordlab;
@@ -758,6 +761,199 @@ TEST_CASE("compileRange: with auto voice-leading off a range still compiles as a
     CHECK(compileRange(store.doc(), 1, 2).events == compile(only.doc()).events);
 }
 
+namespace {
+
+/// The pre-Contrary movement cost: ascending pairs with the shorter chord padded from its lowest note.
+int previousMovement(const std::vector<int>& from, const std::vector<int>& to) {
+    std::vector<int> a(from);
+    std::vector<int> b(to);
+    std::sort(a.begin(), a.end());
+    std::sort(b.begin(), b.end());
+    const auto pad = [](std::vector<int>& shorter, std::size_t size) {
+        const int doubling = shorter.front() + 12;
+        while (shorter.size() < size) {
+            shorter.insert(std::upper_bound(shorter.begin(), shorter.end(), doubling), doubling);
+        }
+    };
+    pad(a, b.size());
+    pad(b, a.size());
+    int cost = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        cost += std::abs(a[i] - b[i]);
+    }
+    return cost;
+}
+
+/// The pre-Contrary Smooth picker, including its search range and tie order.
+std::vector<int> previousClosest(const Chord& chord, const std::vector<int>& previous) {
+    using Key = std::tuple<int, int, int, int>;
+    std::vector<int> best;
+    Key bestKey{INT_MAX, INT_MAX, INT_MAX, INT_MAX};
+    const int count = inversionCount(chord);
+    for (int octave = -1; octave <= 1; ++octave) {
+        for (int inversion = 0; inversion < count; ++inversion) {
+            std::vector<int> candidate = voicing(chord, inversion, octave);
+            const Key key{previousMovement(previous, candidate), std::abs(octave), inversion, octave};
+            if (key < bestKey) {
+                bestKey = key;
+                best = std::move(candidate);
+            }
+        }
+    }
+    return best;
+}
+
+/// The pre-Contrary fold, including the first chord and all stored voicings.
+Voicings previousVoicings(const Document& doc, bool smooth) {
+    Voicings result;
+    result.reserve(doc.events.size());
+    for (const ChordEvent& event : doc.events) {
+        if (smooth && !event.manualVoicing && !result.empty()) {
+            result.push_back(previousClosest(event.chord, result.back()));
+        } else {
+            result.push_back(voicing(event.chord, event.inversion, event.octave));
+        }
+    }
+    return result;
+}
+
+/// Writes a reference pick into the stored voicing so the same feel can play it under Off.
+void storeVoicing(ChordEvent& event, const std::vector<int>& pitches) {
+    for (int octave = -1; octave <= 1; ++octave) {
+        for (int inversion = 0; inversion < inversionCount(event.chord); ++inversion) {
+            if (voicing(event.chord, inversion, octave) == pitches) {
+                event.inversion = inversion;
+                event.octave = octave;
+                return;
+            }
+        }
+    }
+    FAIL("reference voicing cannot be expressed as an inversion and octave");
+}
+
+}  // namespace
+
+TEST_CASE("voicings: Contrary takes the bass direction from a manual C/E into F5") {
+    for (const bool first : {true, false}) {
+        CAPTURE(first);
+        DocumentStore store;
+        if (!first) store.appendChord(kG);
+        store.appendChord(kC, 4.0, 100, 1);
+        store.appendChord(chord(5, "5"));
+        store.setVoiceLeading(VoiceLeading::Contrary);
+        const Voicings chosen = voicings(store.doc());
+        REQUIRE(chosen.size() == (first ? 2u : 3u));
+        CHECK(chosen[chosen.size() - 2] == std::vector<int>{64, 67, 72});
+        CHECK(chosen.back() == std::vector<int>{60, 65});  // E1 to F1 rises. C2 to F1 would fall.
+    }
+}
+
+TEST_CASE("voicings: Contrary keeps the first chord and manual chords as stored") {
+    DocumentStore store;
+    const int first = store.appendChord(kAm);
+    store.setInversion(first, 2);
+    store.setOctave(first, -1);
+    store.appendChord(kG);
+    const int manual = store.appendChord(kF);
+    store.setInversion(manual, 0);
+    store.setOctave(manual, 1);
+    store.setVoiceLeading(VoiceLeading::Contrary);
+
+    Document doc = store.doc();
+    doc.events.front().manualVoicing = false;
+    const Voicings chosen = voicings(doc);
+    REQUIRE(chosen.size() == 3);
+    CHECK(chosen.front() == voicing(kAm, 2, -1));
+    CHECK(chosen.back() == voicing(kF, 0, 1));
+}
+
+TEST_CASE("voicings: random chord edits under Contrary leave every earlier voicing intact") {
+    std::mt19937 rng(20261212u);
+    const auto& types = allChordTypes();
+    const auto randomChord = [&] {
+        return Chord{static_cast<int>(rng() % 12), &types[rng() % types.size()]};
+    };
+    for (int round = 0; round < 140; ++round) {
+        const int edit = round % 7;
+        const int count = 2 + static_cast<int>(rng() % 12);
+        const int index = 1 + static_cast<int>(rng() % (count - 1));
+        CAPTURE(round);
+        CAPTURE(edit);
+        CAPTURE(index);
+        DocumentStore store;
+        for (int i = 0; i < count; ++i) {
+            const Chord c = randomChord();
+            const int id = store.appendChord(c, 0.25 * (1 + rng() % 16));
+            if (i == index || rng() % 3 == 0) {
+                store.setInversion(id, static_cast<int>(rng() % inversionCount(c)));
+                store.setOctave(id, static_cast<int>(rng() % 3) - 1);
+            }
+        }
+        store.setVoiceLeading(VoiceLeading::Contrary);
+        const Document before = store.doc();
+        const Voicings original = voicings(before);
+        const ChordEvent event = before.events[static_cast<std::size_t>(index)];
+        switch (edit) {
+            case 0: REQUIRE(store.setLength(event.id, event.lengthBeats + 0.25)); break;
+            case 1: {
+                Chord replacement = randomChord();
+                if (replacement == event.chord) replacement.root = (replacement.root + 1) % 12;
+                REQUIRE(store.replaceChord(event.id, replacement));
+                break;
+            }
+            case 2: store.setInversion(event.id, (event.inversion + 1) % inversionCount(event.chord)); break;
+            case 3: store.setOctave(event.id, event.octave == 1 ? -1 : event.octave + 1); break;
+            case 4: store.resetVoicing(event.id); break;
+            case 5: REQUIRE(store.removeChord(event.id)); break;
+            case 6: REQUIRE(store.insertChords(index, {ChordSpec{randomChord()}}).size() == 1); break;
+        }
+        REQUIRE(store.doc() != before);
+        const Voicings after = voicings(store.doc());
+        REQUIRE(after.size() >= static_cast<std::size_t>(index));
+        CHECK(std::equal(original.begin(), original.begin() + index, after.begin()));
+    }
+}
+
+TEST_CASE("compileSection: Contrary slices the whole progression across section boundaries") {
+    DocumentStore store;
+    store.appendChord(kAm, 4.0);
+    store.appendChord(kG, 2.0);
+    store.appendChord(kF, 2.0);
+    store.appendChord(kG, 4.0);
+    store.addSection(0, "A");
+    store.addSection(1, "B");
+    store.addSection(3, "C");
+    store.setVoiceLeading(VoiceLeading::Contrary);
+    REQUIRE(voicings(store.doc()) == Voicings{{69, 72, 76}, {71, 74, 79}, {72, 77, 81}, {71, 74, 79}});
+
+    for (const Rhythm rhythm : {Rhythm::Block, Rhythm::Pulse}) {
+        CAPTURE(static_cast<int>(rhythm));
+        store.setFeel(Feel{rhythm});
+        const Document& doc = store.doc();
+        const Compiled whole = compile(doc);
+        for (int s = 0; s < 3; ++s) {
+            CAPTURE(s);
+            const std::size_t i = static_cast<std::size_t>(s);
+            const double start = doc.startBeatOf(doc.sections[i].firstEventIndex);
+            const double end = s == 2 ? doc.endBeat() : doc.startBeatOf(doc.sections[i + 1].firstEventIndex);
+            Events expected;
+            for (const NoteEvent& e : whole.events) {
+                const bool inside = e.on ? start <= e.beat && e.beat < end : start < e.beat && e.beat <= end;
+                if (inside) {
+                    const double beat = rhythm == Rhythm::Block
+                                            ? e.beat - start
+                                            : std::lround((e.beat - start) * kFeelTicksPerBeat) / 960.0;
+                    expected.push_back(NoteEvent{beat, e.on, e.pitch, e.velocity});
+                }
+            }
+            const Compiled section = compileSection(doc, s);
+            CHECK(section.events == expected);
+            CHECK(section.endBeat == end - start);
+            CHECK(section.feelLimited == whole.feelLimited);
+        }
+    }
+}
+
 // --- Feel (Task 4) ------------------------------------------------------------------------------------------
 
 namespace {
@@ -826,6 +1022,71 @@ std::vector<TickEv> ticksOf(const Compiled& compiled) {
 }
 
 }  // namespace
+
+TEST_CASE("compile: Off and Smooth match the previous picker over presets and seeded documents") {
+    const auto check = [](DocumentStore& store) {
+        for (const bool smooth : {false, true}) {
+            CAPTURE(smooth);
+            store.setVoiceLeading(smooth ? VoiceLeading::Smooth : VoiceLeading::Off);
+            const Document& doc = store.doc();
+            const Voicings expected = previousVoicings(doc, smooth);
+            REQUIRE(voicings(doc) == expected);
+
+            Document stored = doc;
+            stored.voiceLeading = VoiceLeading::Off;
+            for (std::size_t i = 0; i < expected.size(); ++i) {
+                storeVoicing(stored.events[i], expected[i]);
+            }
+            const Compiled actual = compile(doc);
+            const Compiled reference = compile(stored);
+            checkIdentical(actual, reference);
+            CHECK(actual.feelLimited == reference.feelLimited);
+        }
+    };
+
+    const Tonic tonics[] = {{'C', 0}, {'C', 1}, {'D', 0}, {'E', -1}, {'E', 0}, {'F', 0},
+                            {'F', 1}, {'G', 0}, {'A', -1}, {'A', 0}, {'B', -1}, {'B', 0}};
+    for (const Preset& preset : allPresets()) {
+        for (const Tonic tonic : tonics) {
+            CAPTURE(preset.id);
+            CAPTURE(tonic.letter);
+            CAPTURE(tonic.alter);
+            const Key key{tonic, preset.tonality == Tonality::Minor ? Mode::Aeolian : Mode::Ionian};
+            DocumentStore store;
+            store.setProjectKey(key);
+            REQUIRE(store.replaceProgression(resolvePreset(preset, key), preset.name));
+            check(store);
+        }
+    }
+
+    std::mt19937 rng(20261212u);
+    const auto& types = allChordTypes();
+    for (int round = 0; round < 120; ++round) {
+        CAPTURE(round);
+        DocumentStore store;
+        // Dense ninth chords exercise the same over-budget fallback with the reference pitches.
+        const bool dense = round % 12 == 11;
+        const int count = dense ? 64 : static_cast<int>(rng() % 17);
+        for (int i = 0; i < count; ++i) {
+            const int root = static_cast<int>(rng() % 12);
+            const Chord c = dense ? chord(root, "9") : Chord{root, &types[rng() % types.size()]};
+            const double length = dense ? 16.0 : 0.25 + static_cast<double>(rng() % 100) / 13.0;
+            const int id = store.appendChord(c, length, 1 + static_cast<int>(rng() % 127));
+            if (rng() % 3 == 0) {
+                store.setInversion(id, static_cast<int>(rng() % inversionCount(c)));
+                store.setOctave(id, static_cast<int>(rng() % 3) - 1);
+            }
+        }
+        if (dense) {
+            store.setFeel(Feel{Rhythm::Subdivided, Strum::Down, StrumSpeed::Medium, Humanise::Light});
+            CHECK(compile(store.doc()).feelLimited);
+        } else if (round % 3 != 0) {
+            store.setFeel(Feel{static_cast<Rhythm>(rng() % 6), static_cast<Strum>(rng() % 4),
+                               static_cast<StrumSpeed>(rng() % 3), static_cast<Humanise>(rng() % 4)});
+        }
+        check(store);
+    }
+}
 
 TEST_CASE("feel: with Feel{} compile is the pre-feel compiler bit for bit on random documents and sections") {
     std::mt19937 rng(20261030u);

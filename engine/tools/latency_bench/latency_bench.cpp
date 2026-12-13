@@ -6,7 +6,7 @@
 //   engine/build-bench/latency_bench [runs] [snapshot-dump-path]
 // Then time the Swift decode of the dumped snapshot: engine/tools/latency_bench/decode_bench.sh <dump>.
 //
-// It builds the worst document (256 one-bar chords with auto voice-leading and a section every 16 chords; 4 tracks
+// It builds the worst document (256 one-bar chords with Contrary voice-leading and a section every 16 chords; 4 tracks
 // of 1024 notes at the caps: two notes per onset per track, so 8 sound at once, the polyphony cap; a full 200-step
 // undo history) and times the shell's command path (ChordLab::OnMessage in ChordLab/ChordLab.mm): applyCommandJson
 // with the dirty check, RebuildPaletteLocked, PublishSnapshotLocked (fillSlot into a preallocated slot) and
@@ -106,7 +106,7 @@ Bench buildWorst(const Feel& feel) {
     for (int i = 0; i < kChords; ++i) {
         require(store.appendChord(chordAt(i), 4.0, 100) != kNoEventId, "appendChord refused");
     }
-    store.setAutoVoiceLead(true);
+    store.setVoiceLeading(VoiceLeading::Contrary);
     store.setFeel(feel);
     for (int s = 0; s < kChords; s += 16) {
         require(store.addSection(s) != kNoSectionId, "addSection refused");
