@@ -260,11 +260,11 @@ Not saved: selections, the fit target, undo history, the revision, and anything 
 
 **Versioning is additive.** The schema number stays at 1 while fields are only added. Readers ignore members they do not know, the
 Swift decoder reads every later field as optional, and missing fields in a saved state take documented defaults in `loadStateJson`,
-so older sets open unchanged while a present but invalid value rejects the state. The number bumps only when an existing field
+so older sets open unchanged while a present but invalid value rejects the state, unless the field's own rule says otherwise. The number bumps only when an existing field
 changes meaning or shape or a required one is removed. The voice-leading mode shows the pattern: `voiceLeading` holds the mode's
 name, and the older true-or-false `autoVoiceLead` is still written beside it, so an older build opens the state and plays Contrary as
 Smooth. A `voiceLeading` with an unknown name or of the wrong type does not reject the state; like a missing one, it leaves the
-choice to `autoVoiceLead`. Hand-kept legacy fixtures in `engine/tests/fixtures/` pin all this and are never regenerated. A load is atomic: everything is validated first, then `DocumentStore::replace` clears history and selections. The shell
+choice to `autoVoiceLead`, which must be true or false when present. Hand-kept legacy fixtures in `engine/tests/fixtures/` pin all this and are never regenerated. A load is atomic: everything is validated first, then `DocumentStore::replace` clears history and selections. The shell
 then rebuilds the palette and publishes the playback slot, so the audio thread plays the loaded set even with no editor open.
 
 ## 6. MIDI export and drag-out

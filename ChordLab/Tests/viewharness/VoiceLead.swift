@@ -2,9 +2,10 @@ import AppKit
 import SwiftUI
 
 extension Harness {
-  /// The window sizes, each with the transport rows of the Auto voice-lead switch this menu replaced, without and with
-  /// Follow, under the widest Length title. The switch's two rows needed 834.5 pt and its one row 1017 pt (102.5 pt
-  /// more with Follow), so 859, 1041 and 1144 are the narrowest windows that had fewer rows.
+  /// The window sizes, each with the most transport rows allowed, without and with Follow, under the widest Length
+  /// title: what the Auto voice-lead switch this menu replaced had there. No mode may have more; the tight layouts can
+  /// have fewer in between. 859, 1041 and 1144 are the narrowest windows in which the switch had two rows, one row, and
+  /// one row with Follow (measured by rendering its transport bar at every width), so they are the hardest for the menu.
   nonisolated static let voiceLeadRows: [(size: CGSize, rows: Int, withFollow: Int)] = [
     (CGSize(width: 700, height: 632), 3, 3), (CGSize(width: 859, height: 800), 2, 3),
     (CGSize(width: 870, height: 800), 2, 3), (CGSize(width: 879, height: 800), 2, 3),
@@ -42,8 +43,8 @@ extension Harness {
         checkEditor(r, banner: false, followMenu: follow)
         let layout = checkTransportLayouts(r)
         let before = Self.voiceLeadRows.first { $0.size == size }.map { follow ? $0.withFollow : $0.rows }
-        check(layout != nil && layout == before,
-              "\(name): as many rows as with the switch, \(before ?? 0) (measured \(layout.map(String.init) ?? "none"))")
+        check(layout.flatMap { rows in before.map { rows <= $0 } } == true,
+              "\(name): no more rows than with the switch, \(before ?? 0) (measured \(layout.map(String.init) ?? "none"))")
         checkVoiceLeadPlacement(r)
         window.contentView = nil
         window.close()

@@ -30,7 +30,7 @@ import SwiftUI
 /// or separate rows for playback, voicing (Voices, Transpose with key when shown here, + Section), and
 /// strip editing (Record, Presets, Feel, Length, Follow). One row and two rows are tried twice, the second time with
 /// smaller gaps (`tightSpacing`): the Voices menu is up to 18.5 pt wider than the switch it replaced, and the tight
-/// layouts win that back, so no window has more rows than it had with the switch. Each group keeps its ideal width
+/// layouts win that back, so no window has more rows than it had with the switch (some have fewer). Each group keeps its ideal width
 /// (`fixedSize`), so a candidate fits only when every row fits without wrapping. The harness measured, at the normal
 /// gaps, playback at 333 pt, voicing at 378.5 / 406 / 412 pt (Off / Smooth / Contrary) with Transpose here and
 /// 212 / 239.5 / 245.5 pt without it, and strip editing with the widest Length title at 409 pt or 511.5 pt with Follow.
