@@ -58,8 +58,9 @@ See [Presets](user-guide.md#presets), [Sequence bar](user-guide.md#sequence-bar)
 Turn on **Follow Live** and **Loop** in the transport row and start Live's transport. The progression plays from
 the start of the arrangement, locked to Live's tempo, and a playhead moves along the sequence bar.
 
-Turn on **Auto voice-lead** to let ChordLab pick inversions so each chord moves smoothly into the next. If a note
-ever hangs on the instrument, press **Panic**.
+Open the **Voices** menu and choose **Smooth** to let ChordLab pick inversions so each chord moves smoothly into the
+next, or **Contrary** to have the chords move against the bass. If a note ever hangs on the instrument, press
+**Panic**.
 
 ## 5. Give it a feel
 

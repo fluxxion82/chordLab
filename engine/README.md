@@ -48,7 +48,7 @@ relations: `relationMode`, `relationReference` and each sized cell's `relation` 
 `relationText` against it, from `relatedness.h`, `presets`, the progression library of `presets.h`
 with each record's numerals and whether it fits the project key, and `applied`, the browsed key's
 applied chords of `applied.h` in the palette cells' shape plus `label` and `target`), the commands (`applyCommandJson`: keys
-and browsing, chord edits, voicing and auto voice-leading, sections, selection, the relation mode, loading
+and browsing, chord edits, voicing and the voice-leading mode, sections, selection, the relation mode, loading
 a preset, undo/redo) and the
 persisted state (`stateJson` / `loadStateJson`). The rules behind the "why" sentence, the validation of
 each command and the defaults a loader applies are in that header's doc blocks and are not repeated
