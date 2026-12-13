@@ -1,8 +1,15 @@
 #include "doctest.h"
 
+#include "chordlab/compiler.h"
+#include "chordlab/document.h"
+#include "chordlab/generate.h"
+#include "chordlab/presets.h"
 #include "chordlab/voice_leading.h"
 #include "chordlab/voicing.h"
 
+#include <algorithm>
+#include <cstddef>
+#include <cstdlib>
 #include <initializer_list>
 #include <string_view>
 #include <utility>
@@ -39,6 +46,101 @@ Progression voiceTwice(std::initializer_list<Chord> chords, VoiceLeading mode) {
     }
     return result;
 }
+
+constexpr int kE3 = 52;
+constexpr int kE6 = 88;
+
+/// Visits every preset in all twelve keys, written out `passes` times, with its single-pass chord count.
+template <typename Visit>
+void forEachPreset(int passes, Visit visit) {
+    constexpr Tonic tonics[] = {{'C', 0}, {'C', 1}, {'D', 0}, {'E', -1}, {'E', 0}, {'F', 0},
+                                {'F', 1}, {'G', 0}, {'A', -1}, {'A', 0}, {'B', -1}, {'B', 0}};
+    for (const Preset& preset : allPresets()) {
+        for (const Tonic tonic : tonics) {
+            INFO(std::string_view(preset.name) << " in " << (Spelling{tonic.letter, tonic.alter}.text()));
+            const Key key{tonic, preset.tonality == Tonality::Minor ? Mode::Aeolian : Mode::Ionian};
+            const auto steps = resolvePreset(preset, key);
+            REQUIRE_FALSE(steps.empty());
+            std::vector<std::pair<Chord, double>> repeated;
+            repeated.reserve(steps.size() * static_cast<std::size_t>(passes));
+            for (int pass = 0; pass < passes; ++pass) {
+                repeated.insert(repeated.end(), steps.begin(), steps.end());
+            }
+            DocumentStore store;
+            store.setProjectKey(key);
+            REQUIRE(store.replaceProgression(repeated, preset.name));
+            visit(store, steps.size());
+        }
+    }
+}
+
+int direction(int delta) {
+    return (delta > 0) - (delta < 0);
+}
+
+double percent(int count, int total) {
+    return 100.0 * count / total;
+}
+
+struct TrialStats {
+    int moves = 0;
+    int topContrary = 0;
+    int topStill = 0;
+    int topSame = 0;
+    int topLeaps = 0;
+    int voices = 0;
+    int voicesSame = 0;
+    int parallels = 0;
+    int movement = 0;
+    int lowest = 127;
+    int highest = 0;
+
+    /// Track the range of every voicing and measure motion only when the placed root changes.
+    void measure(const std::vector<ChordEvent>& chords, const Progression& voiced) {
+        int previousBass = 0;
+        for (std::size_t i = 0; i < voiced.size(); ++i) {
+            const Notes& current = voiced[i];
+            const int bass = placeBass(chords[i].chord.root);
+            const int bassDirection = direction(bass - previousBass);
+            lowest = std::min(lowest, current.front());
+            highest = std::max(highest, current.back());
+            if (i > 0 && bassDirection != 0) {
+                const Notes& previous = voiced[i - 1];
+                const int topDelta = current.back() - previous.back();
+                const int topDirection = direction(topDelta);
+                ++moves;
+                topContrary += topDirection == -bassDirection;
+                topStill += topDirection == 0;
+                topSame += topDirection == bassDirection;
+                topLeaps += std::abs(topDelta) > 5;
+                bool parallel = false;
+                for (const auto& [from, to] : voicePairs(previous, current)) {
+                    ++voices;
+                    movement += std::abs(to - from);
+                    if (direction(to - from) == bassDirection) {
+                        ++voicesSame;
+                        const int before = ((from - previousBass) % 12 + 12) % 12;
+                        const int after = ((to - bass) % 12 + 12) % 12;
+                        parallel |= before == after && (before == 0 || before == 7);
+                    }
+                }
+                parallels += parallel;
+            }
+            previousBass = bass;
+        }
+    }
+
+    void report(std::string_view name) const {
+        REQUIRE(moves > 0);
+        REQUIRE(voices > 0);
+        MESSAGE(name << " | moves " << moves << " | top against " << percent(topContrary, moves)
+                     << "% | still " << percent(topStill, moves) << "% | with " << percent(topSame, moves)
+                     << "% | voices with " << percent(voicesSame, voices) << "% | parallel 5ths/8ves "
+                     << percent(parallels, moves) << "% | movement " << static_cast<double>(movement) / moves
+                     << " semitones/change | MIDI range " << lowest << ".." << highest
+                     << " | top leaps " << percent(topLeaps, moves) << "%");
+    }
+};
 
 }  // namespace
 
@@ -149,4 +251,53 @@ TEST_CASE("contraryBass: an automatic C/E uses C2 and a manual C/E uses E1") {
     CHECK(contraryBass(c, false, firstInversion) == 36);
     CHECK(contraryBass(c, true, firstInversion) == 28);
     CHECK(contraryBass(c, true, voicing(c, 0, 0)) == 36);
+}
+
+TEST_CASE("Contrary preset trial: more contrary motion and fewer parallels than Smooth") {
+    TrialStats off;
+    TrialStats smooth;
+    TrialStats contrary;
+    forEachPreset(4, [&](DocumentStore& store, std::size_t) {
+        store.setVoiceLeading(VoiceLeading::Off);
+        const Progression offVoicings = voicings(store.doc());
+        store.setVoiceLeading(VoiceLeading::Smooth);
+        const Progression smoothVoicings = voicings(store.doc());
+        store.setVoiceLeading(VoiceLeading::Contrary);
+        const Progression contraryVoicings = voicings(store.doc());
+
+        const auto& chords = store.doc().events;
+        off.measure(chords, offVoicings);
+        smooth.measure(chords, smoothVoicings);
+        contrary.measure(chords, contraryVoicings);
+    });
+    off.report("Off");
+    smooth.report("Smooth");
+    contrary.report("Contrary");
+
+    CHECK(off.moves == 5724);
+    CHECK(smooth.moves == 5724);
+    CHECK(contrary.moves == 5724);
+    CHECK(percent(contrary.topContrary, contrary.moves) >= 65.0);
+    CHECK(percent(contrary.topSame, contrary.moves) <= 12.0);
+    CHECK(percent(contrary.parallels, contrary.moves) <= 6.0);
+    CHECK(static_cast<double>(contrary.movement) / contrary.moves <= 6.0);
+    CHECK(contrary.lowest >= kE3);
+    CHECK(contrary.highest <= kE6);
+    CHECK(percent(contrary.topContrary, contrary.moves) > percent(smooth.topContrary, smooth.moves));
+    CHECK(percent(contrary.topSame, contrary.moves) < percent(smooth.topSame, smooth.moves));
+    CHECK(percent(contrary.parallels, contrary.moves) < percent(smooth.parallels, smooth.moves));
+}
+
+TEST_CASE("Contrary preset repeats: a progression written out again and again settles by its fifth pass") {
+    // A pass depends only on the last chord before it, so a sixth pass equal to the fifth proves every later one equal.
+    forEachPreset(6, [](DocumentStore& store, std::size_t chordsPerPass) {
+        store.setVoiceLeading(VoiceLeading::Contrary);
+        const Progression voiced = voicings(store.doc());
+        REQUIRE(voiced.size() == 6 * chordsPerPass);
+        CHECK(std::all_of(voiced.begin(), voiced.end(), [](const Notes& notes) {
+            return notes.front() >= kE3 && notes.back() <= kE6;
+        }));
+        const auto stride = static_cast<Progression::difference_type>(chordsPerPass);
+        CHECK(std::equal(voiced.begin() + 4 * stride, voiced.begin() + 5 * stride, voiced.begin() + 5 * stride));
+    });
 }
