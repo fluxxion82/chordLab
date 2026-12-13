@@ -4,6 +4,7 @@
 #include "chordlab/compiler.h"
 #include "chordlab/document.h"
 #include "chordlab/export.h"
+#include "chordlab/json_api.h"
 #include "chordlab/smf.h"
 
 #include <algorithm>
@@ -849,6 +850,37 @@ TEST_CASE("exportMidi: Feel{} in 4/4 is today's export plus the clip name; the o
     // Auto voice-leading on: still exactly writeSmf0 of the block compile.
     store.setAutoVoiceLead(true);
     CHECK(exportMidi(store.doc(), -1, 120.0) == writeSmf0(compile(store.doc()), 120.0, 4, 4, 480, 0, "C Am F G7"));
+}
+
+TEST_CASE("playback and exportMidi: the Contrary command changes pitches and undo restores Smooth") {
+    DocumentStore store;
+    store.appendChord(Chord{9, &chordType("min")}, 4.0);
+    store.appendChord(Chord{7, &chordType("maj")}, 4.0);
+    store.setAutoVoiceLead(true);
+    const auto check = [&](const std::vector<int>& expected) {
+        const Compiled playback = compilePlayback(store.doc());
+        std::vector<NoteEvent> events;
+        std::vector<Note> midi;
+        for (const int pitch : expected) {
+            events.push_back(NoteEvent{4.0, true, pitch, 100});
+            midi.push_back(Note{1920, 0x90, pitch, 100});
+        }
+        for (const int pitch : expected) {
+            events.push_back(NoteEvent{8.0, false, pitch, 0});
+            midi.push_back(Note{3840, 0x80, pitch, 0});
+        }
+        REQUIRE(playback.events.size() == 12);
+        CHECK(std::vector<NoteEvent>(playback.events.begin() + 6, playback.events.end()) == events);
+        const auto decoded = notesOf(requireWellFormed(exportMidi(store.doc(), -1, 120.0), 480));
+        REQUIRE(decoded.size() == 12);
+        CHECK(std::vector<Note>(decoded.begin() + 6, decoded.end()) == midi);
+    };
+    check({67, 71, 74});
+    std::string error;
+    REQUIRE_MESSAGE(applyCommandJson(store, R"({"schema":1,"cmd":"setVoiceLeading","mode":"contrary"})", error), error);
+    check({71, 74, 79});
+    REQUIRE_MESSAGE(applyCommandJson(store, R"({"schema":1,"cmd":"undo"})", error), error);
+    check({67, 71, 74});
 }
 
 TEST_CASE("exportMidi: a one-bar C major pulse at 120 bpm round-trips to literal ticks") {

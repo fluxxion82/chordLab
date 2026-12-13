@@ -55,12 +55,12 @@ Chord chordOf(PitchClass root, const char* typeId) {
     return Chord{root, &chordType(typeId)};
 }
 
-/// Every top-level member of a snapshot, as documented in json_api.h (38 of them). A contract change updates
+/// Every top-level member of a snapshot, as documented in json_api.h (39 of them). A contract change updates
 /// this list and the fixtures together: the snapshot's key set must equal it, so an undocumented key and a
 /// missing documented one both fail.
 const std::set<std::string> kSnapshotKeys = {
     "schema",         "projectKey",     "browsedKey",   "projectKeyName", "browsedKeyName",
-    "progressionLoop", "followHost",    "autoVoiceLead", "endBeat",       "selectedEventId",
+    "progressionLoop", "followHost",    "autoVoiceLead", "voiceLeading",  "endBeat", "selectedEventId",
     "modes",          "tonics",         "events",       "sections",       "suggestions",
     "palette",        "homeTriads",     "relationMode", "relationReference", "presets",
     "applied",        "transposeWithKey", "keyHintSeen",    "feel",           "meter",
@@ -86,7 +86,8 @@ void checkSnapshotShape(const std::string& text) {
 }
 
 /// The progression fixture: ids 1..4 = C (4 beats), Am (4), F (2), G7 (6); Am manual (inversion 1);
-/// autoVoiceLead on; sections 1 "Verse" (at 0, colour 0) and 2 "Chorus" (at 2, colour 3); Am and F selected (ids 2, 3), F the anchor.
+/// Smooth; sections 1 "Verse" (at 0, colour 0) and 2 "Chorus" (at 2, colour 3); Am and F selected (ids 2, 3),
+/// F the anchor.
 /// `browsed` is optional: the browsed key, when it is to differ from the project key.
 DocumentStore progressionStore(const Key* browsed) {
     DocumentStore store;
@@ -136,6 +137,16 @@ std::string browsingProgression() {
 
 std::string stateProgression() {
     return stateJson(progressionStore(nullptr), 900, 600);
+}
+
+/// Am, G and manual F/A with no tracks. G rises under Contrary and falls under Smooth.
+DocumentStore contraryStore() {
+    DocumentStore store;
+    store.appendChord(chordOf(9, "min"), 4.0);
+    store.appendChord(chordOf(7, "maj"), 4.0);
+    store.appendChord(chordOf(5, "maj"), 4.0, 100, 1);
+    store.setVoiceLeading(VoiceLeading::Contrary);
+    return store;
 }
 
 /// The progression fixture with a non-default value in every feel field (arpeggio, pinky up-down, half rate, two
@@ -279,6 +290,33 @@ TEST_CASE("golden fixtures: state-generated.json matches the committed file byte
     checkGolden("state-generated.json", stateGenerated());
 }
 
+TEST_CASE("golden fixtures: snapshot-contrary.json matches the committed file byte for byte") {
+    const std::string text = snapshotOf(contraryStore());
+    const json snap = json::parse(text);
+    CHECK(snap.at("voiceLeading") == "contrary");
+    CHECK(snap.at("autoVoiceLead") == true);
+    CHECK(snap.at("tracks").empty());
+    CHECK(snap.at("events").at(1).at("voicing") == json({71, 74, 79}));
+    CHECK(snap.at("events").at(2).at("manualVoicing") == true);
+    checkGolden("snapshot-contrary.json", text);
+}
+
+TEST_CASE("golden fixtures: state-contrary.json matches the committed file byte for byte and round-trips") {
+    const DocumentStore original = contraryStore();
+    const std::string text = stateJson(original, 900, 600);
+    const json state = json::parse(text);
+    CHECK(state.at("voiceLeading") == "contrary");
+    CHECK(state.at("autoVoiceLead") == true);
+    CHECK(state.at("tracks").empty());
+    checkGolden("state-contrary.json", text);
+
+    DocumentStore loaded;
+    std::string error;
+    REQUIRE_MESSAGE(loadStateJson(loaded, text, error), error);
+    CHECK(loaded.doc() == original.doc());
+    CHECK(stateJson(loaded, 900, 600) == text);
+}
+
 TEST_CASE("golden fixtures: the generated fixture's recent lists, newest first, outlive a record that is not current") {
     const json state = json::parse(stateGenerated());
     const json snapshot = json::parse(snapshotGenerated());
@@ -307,7 +345,7 @@ TEST_CASE("golden fixtures: the generated fixture's recent lists, newest first, 
 
 TEST_CASE("golden fixtures: generated snapshots carry the documented top-level keys") {
     for (const std::string& text : {homeEmpty(), homeProgression(), browsingProgression(), snapshotFeel(),
-                                    snapshotTracks(), snapshotFit(), snapshotGenerated()}) {
+                                    snapshotTracks(), snapshotFit(), snapshotGenerated(), snapshotOf(contraryStore())}) {
         checkSnapshotShape(text);
     }
     const json empty = json::parse(homeEmpty());
@@ -545,7 +583,7 @@ TEST_CASE("golden fixtures: the legacy Phase 1 state loads with Phase 2 defaults
     std::string text;
     REQUIRE_MESSAGE(readFile("state-legacy-phase1.json", text), "state-legacy-phase1.json missing");
     const json raw = json::parse(text);
-    for (const char* absent : {"autoVoiceLead", "sections", "nextSectionId", "relationMode", "midiThru"}) {
+    for (const char* absent : {"autoVoiceLead", "voiceLeading", "sections", "nextSectionId", "relationMode", "midiThru"}) {
         CHECK_FALSE(raw.contains(absent));
     }
     for (const json& e : raw.at("events")) {
@@ -568,7 +606,7 @@ TEST_CASE("golden fixtures: the legacy Phase 1 state loads with Phase 2 defaults
     CHECK(d.events[0].id == 1);
     CHECK(d.events[1].id == 2);
     CHECK(store.nextId() == raw.at("nextId").get<int>());
-    CHECK_FALSE(d.autoVoiceLead);
+    CHECK(d.voiceLeading == VoiceLeading::Off);
     CHECK(d.sections.empty());
     CHECK(d.relationMode == RelationMode::Blend);
     CHECK(store.nextSectionId() == 1);
@@ -606,9 +644,9 @@ TEST_CASE("golden fixtures: the legacy Phase 1 snapshot is well formed and a sub
     REQUIRE(legacy.is_object());
     CHECK(legacy.at("schema") == kJsonSchema);
 
-    // None of the Phase 2 members.
+    // None of the members added for Phase 2 or Contrary motion.
     for (const char* absent : {"function", "tension", "why", "suggestions", "sections", "homeTriads", "autoVoiceLead",
-                               "inversion", "octave", "manualVoicing", "selectedEventId"}) {
+                               "voiceLeading", "inversion", "octave", "manualVoicing", "selectedEventId"}) {
         CAPTURE(absent);
         CHECK_FALSE(text.find(std::string("\"") + absent + "\"") != std::string::npos);
     }
@@ -636,7 +674,7 @@ TEST_CASE("golden fixtures: the legacy Phase 1 snapshot is well formed and a sub
 TEST_CASE("golden fixtures: every state fixture loads as before without an instance block and empties the out-parameter") {
     // Read only: none of these files is rewritten here, whatever CHORDLAB_UPDATE_FIXTURES says.
     for (const char* name : {"state-progression.json", "state-feel.json", "state-tracks.json", "state-generated.json",
-                             "state-legacy-phase1.json", "state-legacy-feel.json", "state-legacy-length.json",
+                             "state-contrary.json", "state-legacy-phase1.json", "state-legacy-feel.json", "state-legacy-length.json",
                              "state-legacy-tracks.json"}) {
         CAPTURE(name);
         std::string text;

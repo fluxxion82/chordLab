@@ -851,6 +851,12 @@ bool parseRelationModeField(Fields& fields, const char* name, RelationMode& out)
     return true;
 }
 
+/// A declared voice-leading name, or nullopt for an absent, mistyped or unknown value.
+std::optional<VoiceLeading> readVoiceLeading(const json* value) {
+    const auto* name = value != nullptr ? value->get_ptr<const std::string*>() : nullptr;
+    return name != nullptr ? voiceLeadingFromName(*name) : std::nullopt;
+}
+
 /// Wire names of `ProgressionLoad`, in enum order: what `loadPreset`'s `mode` accepts.
 constexpr const char* kProgressionLoadNames[] = {"append", "replace"};
 
@@ -1023,6 +1029,7 @@ struct Command {
         SetOctave,
         ResetVoicing,
         SetAutoVoiceLead,
+        SetVoiceLeading,
         SetTransposeWithKey,
         SetKeyHintSeen,
         SetMidiThru,
@@ -1079,6 +1086,7 @@ struct Command {
     // SetProgressionLoop, SetFollowHost, SetAutoVoiceLead, SetTransposeWithKey, SetKeyHintSeen, SetMidiThru,
     // SetTrackMute, SetTrackSolo, SetChordsMute, SetChordsSolo
     bool on = false;
+    VoiceLeading voiceLeading = VoiceLeading::Off;  // SetVoiceLeading
     Feel feel{};               // SetFeel
     Meter meter{};             // SetMeter
     int semitones = 0;         // TransposeFromKey (the pitch class moved from, 0..11), TransposeProgression (-11..11)
@@ -1912,6 +1920,15 @@ bool parseCommand(std::string_view text, Command& out, std::string& name, Comman
     if (cmd == "setAutoVoiceLead") {
         return parseToggle(fields, Command::Kind::SetAutoVoiceLead, out);
     }
+    if (cmd == "setVoiceLeading") {
+        const auto mode = readVoiceLeading(fields.find("mode"));
+        if (!mode) {
+            return fields.fail("mode", "must be one of \"off\", \"smooth\", \"contrary\"");
+        }
+        out.kind = Command::Kind::SetVoiceLeading;
+        out.voiceLeading = *mode;
+        return true;
+    }
     if (cmd == "setTransposeWithKey") {
         return parseToggle(fields, Command::Kind::SetTransposeWithKey, out);
     }
@@ -2225,6 +2242,9 @@ Refusal applyCommand(DocumentStore& store, const Command& command, std::string& 
             return Refusal::None;
         case Command::Kind::SetAutoVoiceLead:
             store.setAutoVoiceLead(command.on);
+            return Refusal::None;
+        case Command::Kind::SetVoiceLeading:
+            store.setVoiceLeading(command.voiceLeading);
             return Refusal::None;
         case Command::Kind::SetTransposeWithKey:
             store.setTransposeWithKey(command.on);
@@ -2891,9 +2911,12 @@ bool parseState(std::string_view text, Document& doc, int& nextId, int& nextSect
         !fields.getBool("progressionLoop", doc.progressionLoop) || !fields.getBool("followHost", doc.followHost)) {
         return false;
     }
-    if (fields.has("autoVoiceLead") && !fields.getBool("autoVoiceLead", doc.autoVoiceLead)) {
+    bool autoVoiceLead = false;
+    if (fields.has("autoVoiceLead") && !fields.getBool("autoVoiceLead", autoVoiceLead)) {
         return false;
     }
+    const VoiceLeading legacyMode = autoVoiceLead ? VoiceLeading::Smooth : VoiceLeading::Off;
+    doc.voiceLeading = readVoiceLeading(fields.find("voiceLeading")).value_or(legacyMode);
     // Optional (states saved before the key transpose switch have neither): false.
     if (fields.has("transposeWithKey") && !fields.getBool("transposeWithKey", doc.transposeWithKey)) {
         return false;
@@ -3237,7 +3260,8 @@ std::string snapshotJson(const Document& doc, const Palette& palette, int select
                            {"browsedKeyName", keyName(doc.browsedKey)},
                            {"progressionLoop", doc.progressionLoop},
                            {"followHost", doc.followHost},
-                           {"autoVoiceLead", doc.autoVoiceLead},
+                           {"autoVoiceLead", doc.voiceLeading != VoiceLeading::Off},
+                           {"voiceLeading", voiceLeadingName(doc.voiceLeading)},
                            {"transposeWithKey", doc.transposeWithKey},
                            {"keyHintSeen", doc.keyHintSeen},
                            {"midiThru", doc.midiThru},
@@ -3348,7 +3372,8 @@ std::string stateJson(const DocumentStore& store, int editorWidth, int editorHei
                         {"browsedKey", keyToJson(doc.browsedKey)},
                         {"progressionLoop", doc.progressionLoop},
                         {"followHost", doc.followHost},
-                        {"autoVoiceLead", doc.autoVoiceLead},
+                        {"autoVoiceLead", doc.voiceLeading != VoiceLeading::Off},
+                        {"voiceLeading", voiceLeadingName(doc.voiceLeading)},
                         {"transposeWithKey", doc.transposeWithKey},
                         {"keyHintSeen", doc.keyHintSeen},
                         {"midiThru", doc.midiThru},

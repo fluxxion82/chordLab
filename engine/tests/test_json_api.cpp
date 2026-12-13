@@ -1288,7 +1288,7 @@ TEST_CASE("rejection: transpose commands with missing, mistyped or out-of-range 
 
 TEST_CASE("snapshot: thirty-eight top-level keys, with the transpose flags, the feel, midiThru, the selection, the new-chord length, the tracks keys and fit") {
     DocumentStore store = threeChords();
-    CHECK(snapshot(store).size() == 38);
+    CHECK(snapshot(store).size() == 39);
 }
 
 // --- Feel and meter --------------------------------------------------------------------------
@@ -2060,7 +2060,62 @@ TEST_CASE("voicing commands: unknown ids are accepted as no-ops and record no hi
     CHECK(error.empty());
     CHECK(store.doc() == before);
     REQUIRE(store.undo());  // the setAutoVoiceLead of cG7Am, not a phantom entry
-    CHECK(store.doc().autoVoiceLead == false);
+    CHECK(store.doc().voiceLeading == VoiceLeading::Off);
+}
+
+TEST_CASE("setVoiceLeading: each mode is accepted and published in the snapshot") {
+    DocumentStore store = cG7Am();
+    for (const std::string mode : {"off", "smooth", "contrary"}) {
+        CAPTURE(mode);
+        applyOk(store, {{"cmd", "setVoiceLeading"}, {"mode", mode}});
+        const json snap = snapshot(store);
+        CHECK(snap.at("voiceLeading") == mode);
+        CHECK(snap.at("autoVoiceLead") == (mode != "off"));
+    }
+}
+
+TEST_CASE("setVoiceLeading: a missing, mistyped or unknown mode is rejected by field name") {
+    DocumentStore store = cG7Am();
+    for (const json& cmd : {json{{"cmd", "setVoiceLeading"}},
+                            json{{"cmd", "setVoiceLeading"}, {"mode", "Contrary"}},
+                            json{{"cmd", "setVoiceLeading"}, {"mode", ""}},
+                            json{{"cmd", "setVoiceLeading"}, {"mode", "future"}},
+                            json{{"cmd", "setVoiceLeading"}, {"mode", 4}},
+                            json{{"cmd", "setVoiceLeading"}, {"mode", nullptr}}}) {
+        CAPTURE(cmd.dump());
+        const Document before = store.doc();
+        std::string error;
+        CHECK_FALSE(apply(store, cmd, error));
+        for (const char* name : {"\"mode\"", "\"off\"", "\"smooth\"", "\"contrary\""}) {
+            CHECK(error.find(name) != std::string::npos);
+        }
+        CHECK(store.doc() == before);
+    }
+}
+
+TEST_CASE("setAutoVoiceLead: the legacy command selects Off or Smooth from every mode") {
+    for (const std::string from : {"off", "smooth", "contrary"}) {
+        for (const bool on : {false, true}) {
+            CAPTURE(from);
+            CAPTURE(on);
+            DocumentStore store;
+            applyOk(store, {{"cmd", "setVoiceLeading"}, {"mode", from}});
+            applyOk(store, {{"cmd", "setAutoVoiceLead"}, {"on", on}});
+            CHECK(snapshot(store).at("voiceLeading") == (on ? "smooth" : "off"));
+        }
+    }
+}
+
+TEST_CASE("setAutoVoiceLead: switching from Contrary to Smooth is one undo step") {
+    DocumentStore store;
+    applyOk(store, {{"cmd", "setVoiceLeading"}, {"mode", "contrary"}});
+    applyOk(store, {{"cmd", "setAutoVoiceLead"}, {"on", true}});
+    CHECK(snapshot(store).at("voiceLeading") == "smooth");
+    applyOk(store, {{"cmd", "setAutoVoiceLead"}, {"on", true}});
+    applyOk(store, {{"cmd", "undo"}});
+    CHECK(snapshot(store).at("voiceLeading") == "contrary");
+    applyOk(store, {{"cmd", "redo"}});
+    CHECK(snapshot(store).at("voiceLeading") == "smooth");
 }
 
 TEST_CASE("setAutoVoiceLead: undoable, and the compiled voicings follow it") {
@@ -2424,6 +2479,105 @@ TEST_CASE("state: shape") {
     CHECK(empty.at("newChordBeats").is_null());
 }
 
+TEST_CASE("state: all three voice-leading modes round-trip with the legacy flag") {
+    DocumentStore original = richStore();
+    for (const std::string mode : {"off", "smooth", "contrary"}) {
+        CAPTURE(mode);
+        applyOk(original, {{"cmd", "setVoiceLeading"}, {"mode", mode}});
+        const std::string text = stateJson(original);
+        const json state = json::parse(text);
+        CHECK(state.at("voiceLeading") == mode);
+        CHECK(state.at("autoVoiceLead") == (mode != "off"));
+
+        DocumentStore loaded;
+        std::string error;
+        REQUIRE_MESSAGE(loadStateJson(loaded, text, error), error);
+        CHECK(error.empty());
+        CHECK(loaded.doc() == original.doc());
+        CHECK(stateJson(loaded) == text);
+    }
+}
+
+TEST_CASE("state: a Contrary save without voiceLeading loads and sounds as Smooth") {
+    DocumentStore original;
+    original.appendChord(chord(9, "min"), 4.0);
+    original.appendChord(chord(7, "maj"), 4.0);
+    original.setAutoVoiceLead(true);
+    const auto smooth = voicings(original.doc());
+    applyOk(original, {{"cmd", "setVoiceLeading"}, {"mode", "contrary"}});
+    REQUIRE(voicings(original.doc()) != smooth);
+    json state = json::parse(stateJson(original));
+    REQUIRE(state.erase("voiceLeading") == 1);
+
+    DocumentStore loaded;
+    std::string error;
+    REQUIRE_MESSAGE(loadStateJson(loaded, state.dump(), error), error);
+    CHECK(error.empty());
+    CHECK(snapshot(loaded).at("voiceLeading") == "smooth");
+    CHECK(voicings(loaded.doc()) == smooth);
+}
+
+TEST_CASE("state: a valid voiceLeading wins and counts without autoVoiceLead") {
+    json state = json::parse(stateJson(richStore()));
+    DocumentStore loaded;
+    std::string error;
+    for (const std::string mode : {"off", "smooth", "contrary"}) {
+        CAPTURE(mode);
+        state["voiceLeading"] = mode;
+        state["autoVoiceLead"] = mode == "off";
+        REQUIRE_MESSAGE(loadStateJson(loaded, state.dump(), error), error);
+        CHECK(error.empty());
+        CHECK(snapshot(loaded).value("voiceLeading", "") == mode);
+        state.erase("autoVoiceLead");
+        REQUIRE_MESSAGE(loadStateJson(loaded, state.dump(), error), error);
+        CHECK(error.empty());
+        CHECK(snapshot(loaded).value("voiceLeading", "") == mode);
+    }
+}
+
+TEST_CASE("state: a missing or bad voiceLeading falls back to autoVoiceLead without error") {
+    json state = json::parse(stateJson(richStore()));
+    DocumentStore loaded;
+    std::string error;
+    for (const json& flag : {json(true), json(false), json(nullptr)}) {
+        CAPTURE(flag.dump());
+        if (flag.is_null()) {
+            state.erase("autoVoiceLead");
+        } else {
+            state["autoVoiceLead"] = flag;
+        }
+        const char* expected = flag == true ? "smooth" : "off";
+        state.erase("voiceLeading");
+        REQUIRE_MESSAGE(loadStateJson(loaded, state.dump(), error), error);
+        CHECK(error.empty());
+        CHECK(snapshot(loaded).value("voiceLeading", "") == expected);
+        for (const json& bad : {json(2), json(nullptr), json("Contrary"), json(""), json::object(), json("future")}) {
+            CAPTURE(bad.dump());
+            state["voiceLeading"] = bad;
+            error = "previous error";
+            REQUIRE_MESSAGE(loadStateJson(loaded, state.dump(), error), error);
+            CHECK(error.empty());
+            CHECK(snapshot(loaded).value("voiceLeading", "") == expected);
+        }
+    }
+}
+
+TEST_CASE("state: a mistyped autoVoiceLead is rejected even beside a valid voiceLeading") {
+    json state = json::parse(stateJson(richStore()));
+    state["autoVoiceLead"] = "yes";
+    state.erase("voiceLeading");
+    DocumentStore loaded;
+    const Document before = loaded.doc();
+    for (const bool both : {false, true}) {
+        CAPTURE(both);
+        if (both) state["voiceLeading"] = "contrary";
+        std::string error;
+        CHECK_FALSE(loadStateJson(loaded, state.dump(), error));
+        CHECK(error.find("autoVoiceLead") != std::string::npos);
+        CHECK(loaded.doc() == before);
+    }
+}
+
 TEST_CASE("state: transposeWithKey and keyHintSeen round-trip and a legacy state loads them false") {
     DocumentStore original = richStore();
     original.setTransposeWithKey(true);
@@ -2479,11 +2633,11 @@ TEST_CASE("state: loadStateJson(stateJson(doc)) round-trips the document, the id
     int height = 0;
     REQUIRE_MESSAGE(loadStateJson(loaded, text, error, &width, &height), error);
     CHECK(error.empty());
-    CHECK(loaded.doc() == original.doc());  // voicing fields, autoVoiceLead and sections included
+    CHECK(loaded.doc() == original.doc());  // voicing fields, voiceLeading and sections included
     CHECK(loaded.doc().events[1].inversion == 2);
     CHECK(loaded.doc().events[1].octave == -1);
     CHECK(loaded.doc().events[1].manualVoicing == true);
-    CHECK(loaded.doc().autoVoiceLead == true);
+    CHECK(loaded.doc().voiceLeading == VoiceLeading::Smooth);
     CHECK(loaded.doc().sections == original.doc().sections);
     CHECK(loaded.doc().relationMode == RelationMode::VoiceLeading);
     CHECK(width == 1024);
@@ -2525,6 +2679,7 @@ TEST_CASE("state: a legacy state without the Phase 2 fields loads with the defau
         e.erase("manualVoicing");
     }
     legacy.erase("autoVoiceLead");
+    legacy.erase("voiceLeading");
     legacy.erase("sections");
     legacy.erase("nextSectionId");
     legacy.erase("relationMode");
@@ -2540,7 +2695,7 @@ TEST_CASE("state: a legacy state without the Phase 2 fields loads with the defau
         CHECK(e.octave == 0);
         CHECK(e.manualVoicing == false);
     }
-    CHECK(loaded.doc().autoVoiceLead == false);
+    CHECK(loaded.doc().voiceLeading == VoiceLeading::Off);
     CHECK(loaded.doc().sections.empty());
     CHECK(loaded.nextSectionId() == 1);
     CHECK(loaded.addSection(0) == 1);
@@ -3034,6 +3189,7 @@ DocumentStore worstCaseStore() {
     REQUIRE(kWidestLengthBeats >= kMinLengthBeats);
     REQUIRE(json(kMaxNoteTick).dump().size() == 8);  // no nine-digit offset or length
     Document doc;
+    doc.voiceLeading = VoiceLeading::Contrary;
     doc.relationMode = RelationMode::VoiceLeading;
     doc.newChordBeats = 63.75;  // the longest value, five characters
     doc.projectKey = key('B', -1, Mode::HarmonicMinor);
@@ -3116,8 +3272,9 @@ DocumentStore worstCaseStore() {
 /// 8 x 4 for the quotes, the colon and one digit, one more digit for Walking's 11, and 8 commas: 71 + 32 + 1 + 8 = 112.
 /// 576036 before `recent`. Its eight largest entries are Root-fifth-seventh takes 0 through 7, 55 bytes each.
 /// `,"recent":[` and `]` add 12 bytes, and the seven commas between entries add 7. That gives
-/// 8 x 55 + 12 + 7 = 459 bytes per track, or 1836 across four tracks: 577872 in all.
-constexpr std::size_t kWorstCaseStateBytes = 577872;
+/// 8 x 55 + 12 + 7 = 459 bytes per track, or 1836 across four tracks. The 26 bytes for the Contrary
+/// member, minus one for the old flag now writing true, bring the total to 577897.
+constexpr std::size_t kWorstCaseStateBytes = 577897;
 
 }  // namespace
 
@@ -3203,7 +3360,7 @@ TEST_CASE("loadPreset replace: chords and sections replaced, keys and live state
     CHECK(d.projectKey == before.projectKey);
     CHECK(d.browsedKey == before.browsedKey);
     CHECK(d.relationMode == before.relationMode);
-    CHECK(d.autoVoiceLead == before.autoVoiceLead);
+    CHECK(d.voiceLeading == before.voiceLeading);
     applyOk(store, {{"cmd", "undo"}});
     CHECK(store.doc() == before);
 }
@@ -7015,9 +7172,9 @@ InstanceState worstCaseInstance() {
 
 /// `stateJson` of `worstCaseStore()` with `worstCaseInstance()` at the default editor size, measured; pinned beside
 /// `kWorstCaseStateBytes` so that a change to the block's shape shows up here against `kMaxJsonBytes`. 681219 before
-/// the generated record, takes and recent list, plus the same 14248 bytes as `kWorstCaseStateBytes`
-/// (577872 - 563624), including 4 x 459 = 1836 for `recent`. This gives 695467 bytes in all.
-constexpr std::size_t kWorstCaseStateWithInstanceBytes = 695467;
+/// the generated record, takes, recent list and Contrary setting, plus the same 14273 bytes as
+/// `kWorstCaseStateBytes` (577897 - 563624), including 4 x 459 = 1836 for `recent`. This gives 695492 bytes in all.
+constexpr std::size_t kWorstCaseStateWithInstanceBytes = 695492;
 
 }  // namespace
 

@@ -16,12 +16,14 @@ struct Compiled {
     bool feelLimited = false;
 };
 
-/// The voicing `compile` gives each chord of `doc`, in playback order: `voicing(chord, inversion, octave)`
-/// at the default range. With `doc.autoVoiceLead` on, every chord after the first whose `manualVoicing`
-/// is clear instead takes, over all of its inversions at octaves -1, 0 and 1, the pair with the smallest
-/// `voiceLeadingCost` from the previous chord's voicing as chosen here; a tie goes to the smaller
-/// |octave|, then the smaller inversion, then the lower octave. A chord whose `manualVoicing` is set is
-/// voiced as stored, auto or not (so a manual root position stays put), and so is the first chord.
+/// The voicing `compile` gives each chord of `doc`, in playback order. Off uses the stored inversion and
+/// octave for every chord. Smooth picks the least movement from the previous voicing (`smoothVoicing`).
+/// Contrary also scores movement with the bass and pull toward the middle register (`contraryVoicing`).
+/// Both pick over every inversion at octaves -1..1, breaking ties by smaller |octave|, then smaller
+/// inversion, then lower octave. The first chord and manual chords always sound as stored.
+/// In Contrary, each chord supplies the bass for the next, including the first and manual chords.
+/// `contraryBass` places the root (or a manual voicing's lowest note) in E1..D#2. The direction is
+/// the sign of the current placed bass minus the previous one.
 /// Same preconditions as `compile`.
 std::vector<std::vector<int>> voicings(const Document& doc);
 
@@ -143,12 +145,11 @@ Compiled compilePlaybackFor(const Document& doc, const LaneSelection& selection)
 Compiled compilePlaybackFor(const Document& doc, const LaneSelection& selection, const Compiled& chords);
 
 /// Compiles the `count` chords from `firstEvent` on, as they sound in the whole document, re-based to 0:
-/// each chord takes the voicing `voicings(doc)` gives it in the whole progression (the context of auto
-/// voice-leading is the whole progression, so a chord at the start of a range still follows the chord
-/// before the range; the voicings are sliced, never recomputed on the range alone), and the beats are
+/// each chord takes the voicing `voicings(doc)` gives it in the whole progression (in Smooth and Contrary,
+/// an automatic chord at the start of a range still follows the preceding chord if there is one), and the beats are
 /// accumulated from 0 (not the whole document's beats shifted, which could differ in the last bit), so
 /// the range starts at 0 and `endBeat` is its length. `compile(doc)` is `compileRange(doc, 0,
-/// events.size())`, and with auto voice-leading off a range compiles exactly as a document holding only
+/// events.size())`, and in Off a block range compiles exactly as a document holding only
 /// its chords would. With a feel, the range is a slice of the whole performance (D12): the events of its
 /// chords, `chordTicks[firstEvent]` subtracted from every tick, `endBeat` its tick length / 960; because every
 /// performed note lies inside its own chord, that is exactly what those chords play inside the progression.

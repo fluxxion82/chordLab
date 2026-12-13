@@ -44,13 +44,22 @@ bool keyLess(const NoteEvent& a, const NoteEvent& b) {
 std::vector<std::vector<int>> voicings(const Document& doc) {
     std::vector<std::vector<int>> result;
     result.reserve(doc.events.size());
+    int previousBass = 0;
     for (const ChordEvent& event : doc.events) {
         assertValidEvent(event);
-        if (doc.autoVoiceLead && !event.manualVoicing && !result.empty()) {
-            result.push_back(smoothVoicing(event.chord, result.back()));
-        } else {
-            result.push_back(voicing(event.chord, event.inversion, event.octave));
+        const bool stored = doc.voiceLeading == VoiceLeading::Off || event.manualVoicing || result.empty();
+        std::vector<int> notes = stored ? voicing(event.chord, event.inversion, event.octave) : std::vector<int>{};
+        if (doc.voiceLeading == VoiceLeading::Contrary) {
+            const int bass = contraryBass(event.chord, event.manualVoicing, notes);
+            if (!stored) {
+                const int direction = (bass > previousBass) - (bass < previousBass);
+                notes = contraryVoicing(event.chord, result.back(), direction);
+            }
+            previousBass = bass;
+        } else if (!stored) {
+            notes = smoothVoicing(event.chord, result.back());
         }
+        result.push_back(std::move(notes));
     }
     return result;
 }
@@ -60,7 +69,7 @@ namespace {
 /// The block path: every chord's voicing on at its start beat and off at its end, accumulated from 0 over
 /// the range. Exactly `compileRange` as it was before feels existed.
 Compiled blockRange(const Document& doc, int firstEvent, int count) {
-    // The voicings are those of the whole progression, sliced: under auto voice-leading a chord follows
+    // The voicings are those of the whole progression, sliced: in Smooth and Contrary a chord can follow
     // the chord before it, section boundary or not, so a range sounds as it does in the whole (header).
     const std::vector<std::vector<int>> chosen = voicings(doc);
     Compiled compiled;

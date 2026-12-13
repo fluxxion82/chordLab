@@ -2117,7 +2117,7 @@ TEST_CASE("generateBass: an empty scope is every chord; a non-contiguous scope, 
 
 TEST_CASE("generateBass: auto voice-leading decides the sounding bass") {
     Document doc = docOf({ev(1, kC, 4.0), ev(2, chordOf(5, "maj"), 4.0)});
-    doc.autoVoiceLead = true;
+    doc.voiceLeading = VoiceLeading::Smooth;
     const std::vector<std::vector<int>> voiced = voicings(doc);
     const Pins pins = generated(doc, BassPattern::Roots, {2});
     REQUIRE(pins.size() == 1);

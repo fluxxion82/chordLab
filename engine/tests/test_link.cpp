@@ -4,6 +4,7 @@
 #include "chordlab/compiler.h"
 #include "chordlab/document.h"
 #include "chordlab/feel.h"
+#include "chordlab/json_api.h"
 #include "chordlab/link.h"
 #include "chordlab/publication.h"
 #include "chordlab/scheduler.h"
@@ -1325,6 +1326,38 @@ PreviewCmd previewStop(int id) {
 }
 
 }  // namespace
+
+TEST_CASE("link endpoint: the chords follower receives Contrary pitches after the command and Smooth after undo") {
+    LinkRegistry registry;
+    const LinkEndpoint::UidGenerator uids = counter();
+    PreviewInst leader(registry, "L", uids);
+    PreviewInst follower(registry, "F", uids);
+    leader.store.appendChord(chord(9, "min"), 4.0);
+    leader.store.appendChord(chord(7, "maj"), 4.0);
+    leader.store.setAutoVoiceLead(true);
+    leader.publish();
+    follower.follow(leader, std::string(kChordsLaneUid));
+
+    const auto check = [&](const std::vector<int>& expected) {
+        leader.publish();
+        const SnapshotSlot* slot = follower.endpoint->linkBuffer().acquire();
+        REQUIRE(slot != nullptr);
+        const Events events = eventsOf(*slot);
+        CHECK(events == compilePlayback(leader.store.doc()).events);
+        std::vector<int> pitches;
+        for (const NoteEvent& e : events) {
+            if (e.on && e.beat == 4.0) pitches.push_back(e.pitch);
+        }
+        CHECK(pitches == expected);
+    };
+    check({67, 71, 74});
+    std::string error;
+    REQUIRE_MESSAGE(applyCommandJson(leader.store, R"({"schema":1,"cmd":"setVoiceLeading","mode":"contrary"})", error),
+                    error);
+    check({71, 74, 79});
+    REQUIRE_MESSAGE(applyCommandJson(leader.store, R"({"schema":1,"cmd":"undo"})", error), error);
+    check({67, 71, 74});
+}
 
 TEST_CASE("link endpoint: a preview Start names its lane by the track's uid, or the chords lane without a track") {
     LinkRegistry registry;

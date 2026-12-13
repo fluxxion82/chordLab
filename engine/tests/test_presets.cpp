@@ -309,7 +309,7 @@ TEST_CASE("appendProgression: onto an empty document, one section at 0 and one u
     // Keys, the voicing flag and live state are untouched.
     CHECK(d.projectKey == before.projectKey);
     CHECK(d.browsedKey == before.browsedKey);
-    CHECK(d.autoVoiceLead);
+    CHECK(d.voiceLeading == VoiceLeading::Smooth);
 
     // One step: undo restores the exact document; the counters keep their advance (ids are never reused).
     REQUIRE(store.undo());
@@ -320,8 +320,8 @@ TEST_CASE("appendProgression: onto an empty document, one section at 0 and one u
     CHECK(store.doc().events.size() == 4);
     CHECK(store.doc().sections.size() == 1);
     REQUIRE(store.undo());
-    REQUIRE(store.undo());  // the autoVoiceLead toggle: the load was exactly one step
-    CHECK_FALSE(store.doc().autoVoiceLead);
+    REQUIRE(store.undo());  // the switch to Smooth: the load was exactly one step
+    CHECK(store.doc().voiceLeading == VoiceLeading::Off);
 }
 
 TEST_CASE("appendProgression: onto an unsectioned progression, a leading default section and the preset's") {
