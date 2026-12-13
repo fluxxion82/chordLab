@@ -8,6 +8,7 @@
 #include "chordlab/document.h"
 #include "chordlab/feel.h"
 #include "chordlab/guide.h"
+#include "chordlab/json_api.h"
 #include "chordlab/meter.h"
 #include "chordlab/pitch.h"
 #include "chordlab/scale.h"
@@ -2124,6 +2125,128 @@ TEST_CASE("generateBass: auto voice-leading decides the sounding bass") {
     CHECK(pins[0].pitch == placeBass(voiced[1].front()));
     CHECK(voiced[1] == Ints{60, 65, 69});  // F voice-led after C is F/C
     CHECK(pins[0].pitch == 36);             // so its bass is C, not F's 29
+}
+
+TEST_CASE("Contrary Roots: automatic chords use their roots and manual chords use their bass notes") {
+    Document doc = docOf({ev(1, kC, 4.0), ev(2, chordOf(5, "maj"), 4.0), ev(3, kC, 2.0, 100, 1)});
+    doc.voiceLeading = VoiceLeading::Contrary;
+    REQUIRE(voicings(doc)[1] == Ints{60, 65, 69});  // The automatic F sounds in second inversion.
+    CHECK(generated(doc, BassPattern::Roots) == Pins{{0, 3840, 36, 100}, {3840, 3840, 29, 100},
+                                                    {7680, 1920, 28, 100}});
+}
+
+TEST_CASE("Contrary Walking: approaches the next bass across scope and Loop boundaries") {
+    const Chord f = chordOf(5, "maj");
+    Document doc = docOf({ev(1, kC, 4.0), ev(2, f, 4.0)});
+    doc.voiceLeading = VoiceLeading::Contrary;
+    const Pins first{{0, 960, 36, 100}, {960, 960, 40, 90}, {1920, 960, 43, 90}, {2880, 960, 28, 90}};
+    CHECK(generated(doc, BassPattern::Walking, {1}) == first);
+    Pins both = first;
+    both.insert(both.end(), {{3840, 960, 29, 100}, {4800, 960, 33, 90}, {5760, 960, 36, 90},
+                             {6720, 960, 41, 90}});
+    CHECK(generated(doc, BassPattern::Walking) == both);
+
+    doc.progressionLoop = true;
+    doc.events[0].inversion = 2;  // The first chord sounds as stored, but the walk approaches its root.
+    REQUIRE(voicings(doc).front() == Ints{67, 72, 76});
+    CHECK(generated(doc, BassPattern::Walking, {2}) ==
+          Pins{{3840, 960, 29, 100}, {4800, 960, 33, 90}, {5760, 960, 36, 90}, {6720, 960, 35, 90}});
+    doc.events[0] = ev(1, kC, 4.0, 100, 1);  // Across the loop, approach E1 from above.
+    CHECK(generated(doc, BassPattern::Walking, {2}) ==
+          Pins{{3840, 960, 29, 100}, {4800, 960, 33, 90}, {5760, 960, 36, 90}, {6720, 960, 29, 90}});
+
+    doc.events[0] = ev(1, kC, 4.0);
+    doc.events[1] = ev(2, f, 4.0, 100, 1);  // F/A lies outside scope, with its bass at 33.
+    CHECK(generated(doc, BassPattern::Walking, {1}) ==
+          Pins{{0, 960, 36, 100}, {960, 960, 40, 90}, {1920, 960, 43, 90}, {2880, 960, 32, 90}});
+}
+
+TEST_CASE("Contrary bass takes except Follow feel match Off with automatic chords in root position") {
+    Document doc = docOf({ev(1, kC, 4.0), ev(2, chordOf(5, "maj"), 6.5), ev(3, kC, 1.25, 80, 1),
+                          ev(4, chordOf(2, "m7"), 3.0), ev(5, kG, 6.0)}, {4, 4}, {}, true);
+    doc.events[3].manualVoicing = true;
+    doc.events[3].octave = -1;
+    doc.events[4].inversion = 1;  // An automatic chord's stored inversion is immaterial under Contrary.
+    doc.voiceLeading = VoiceLeading::Contrary;
+    Document reference = doc;
+    reference.voiceLeading = VoiceLeading::Off;
+    for (ChordEvent& event : reference.events) {
+        if (!event.manualVoicing) {
+            event.inversion = 0;
+        }
+    }
+    for (int p = 0; p < kBassPatternCount; ++p) {
+        const auto pattern = static_cast<BassPattern>(p);
+        if (pattern == BassPattern::FollowFeel) {
+            continue;
+        }
+        CAPTURE(std::string(bassPatternName(pattern)));
+        for (int take = 0; take < takeCount(pattern); ++take) {
+            CAPTURE(take);
+            for (bool sevenths : {false, true}) {
+                CAPTURE(sevenths);
+                const GenerateOptions options{take, sevenths};
+                CHECK(generateBass(doc, pattern, {}, options) == generateBass(reference, pattern, {}, options));
+            }
+        }
+    }
+}
+
+TEST_CASE("Contrary Follow feel: follows the root-class hits of the sounding voicing") {
+    Document doc = docOf({ev(1, kC, 4.0), ev(2, chordOf(5, "maj"), 4.0, 73)}, {4, 4}, Feel{Rhythm::LowThenUpper});
+    doc.voiceLeading = VoiceLeading::Contrary;
+    REQUIRE(voicings(doc)[1] == Ints{60, 65, 69});
+    // C plays its root on the bar start. F/C plays F only in the upper pulses. All qualifying hits are on pulses.
+    const Pins low{{0, 864, 36, 100}, {4800, 864, 29, 66}, {5760, 864, 29, 66}, {6720, 864, 29, 66}};
+    const Pins doubled{{0, 864, 36, 100}, {0, 864, 48, 100}, {4800, 864, 29, 66}, {4800, 864, 41, 66},
+                       {5760, 864, 29, 66}, {5760, 864, 41, 66}, {6720, 864, 29, 66}, {6720, 864, 41, 66}};
+    CHECK(takeOf(doc, BassPattern::FollowFeel, 0) == low);
+    CHECK(takeOf(doc, BassPattern::FollowFeel, 1) == low);
+    CHECK(takeOf(doc, BassPattern::FollowFeel, 2) == doubled);
+    CHECK(takeOf(doc, BassPattern::FollowFeel, 3) == doubled);
+
+    // A stored first-inversion C puts F in root position. F sounds at its off-pulse attack and at the bar line.
+    doc.events[0].inversion = 1;
+    doc.events[0].lengthBeats = 2.5;
+    doc.events[1].lengthBeats = 2.5;
+    REQUIRE(voicings(doc)[1] == Ints{65, 69, 72});
+    CHECK(takeOf(doc, BassPattern::FollowFeel, 0) ==
+          Pins{{960, 864, 36, 90}, {1920, 432, 36, 90}, {2400, 432, 29, 73}, {3840, 864, 29, 73}});
+    CHECK(takeOf(doc, BassPattern::FollowFeel, 1) ==
+          Pins{{960, 864, 36, 90}, {1920, 432, 36, 90}, {3840, 864, 29, 73}});
+}
+
+TEST_CASE("Contrary Follow feel: over budget every take writes held roots") {
+    // At half rate, Chord, two octaves, 33 seventh-chord bars exceed the feel event budget.
+    std::vector<ChordEvent> bars;
+    for (int i = 0; i < 33; ++i) {
+        bars.push_back(ev(i + 1, chordOf(i % 2 == 0 ? 0 : 5, "maj7"), 4.0));
+    }
+    Document doc = docOf(bars, {4, 4}, arp(ArpPattern::Chord, ArpRate::Half, ArpRange::Two));
+    doc.voiceLeading = VoiceLeading::Contrary;
+    REQUIRE(compile(doc).feelLimited);
+    for (int take = 0; take < takeCount(BassPattern::FollowFeel); ++take) {
+        CAPTURE(take);
+        CHECK(takeOf(doc, BassPattern::FollowFeel, take, {1, 2}) == Pins{{0, 3840, 36, 100}, {3840, 3840, 29, 100}});
+    }
+}
+
+TEST_CASE("Contrary generateBass: the store and JSON command write roots to a track") {
+    DocumentStore store;
+    const int c = store.appendChord(kC, 4.0, 100);
+    const int f = store.appendChord(chordOf(5, "maj"), 4.0, 100);
+    store.setVoiceLeading(VoiceLeading::Contrary);
+    const int track = store.addTrack(TrackRole::Bass);
+    REQUIRE(track == 1);
+    SUBCASE("store") {
+        REQUIRE(store.generateBass(track, BassPattern::Roots, {}));
+    }
+    SUBCASE("JSON command") {
+        std::string error;
+        REQUIRE(applyCommandJson(store, R"({"schema":1,"cmd":"generateBass","trackId":1,"pattern":"roots"})", error));
+    }
+    CHECK(store.doc().tracks.front().notes ==
+          std::vector<TrackNote>{{1, 36, c, 0, 3840, 100}, {2, 29, f, 0, 3840, 100}});
 }
 
 TEST_CASE("takeCount: each bass pattern's count of the table, 64 for the lead riff patterns, 1 for every other lead") {

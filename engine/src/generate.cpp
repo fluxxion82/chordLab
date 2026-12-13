@@ -7,6 +7,7 @@
 #include "chordlab/scale.h"
 #include "chordlab/symbol.h"
 #include "chordlab/tracks.h"
+#include "chordlab/voice_leading.h"
 
 #include <algorithm>
 #include <array>
@@ -543,7 +544,13 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
         }
     }
     const std::vector<std::vector<int>> voiced = voicings(doc);
-    const auto bassOf = [&](std::size_t i) { return placeBass(voiced[i].front()); };
+    const auto bassOf = [&](std::size_t i) {
+        if (doc.voiceLeading == VoiceLeading::Contrary) {
+            const ChordEvent& event = doc.events[i];
+            return contraryBass(event.chord, event.manualVoicing, voiced[i]);
+        }
+        return placeBass(voiced[i].front());
+    };
     // The take of the pattern requested (generate takes design K10, K11), reduced before any fallback.
     int take = reducedTake(options.variation, takeCount(pattern));
     // Follow feel reads the whole document's budget verdict: over it, the chords play block and the bass plays Roots,
