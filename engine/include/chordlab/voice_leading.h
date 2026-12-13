@@ -19,7 +19,7 @@ const char* voiceLeadingName(VoiceLeading mode) noexcept;
 /// The mode with this exact, case-sensitive wire name, or nullopt.
 std::optional<VoiceLeading> voiceLeadingFromName(std::string_view name) noexcept;
 
-/// Contrary's score weights and register target (contrary motion design D3).
+/// Contrary's score weights and register target.
 struct ContraryRule {
     /// Penalty in semitones of movement for each paired voice moving with the bass.
     int samePerVoice;

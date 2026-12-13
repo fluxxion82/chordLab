@@ -1091,8 +1091,8 @@ struct Render {
     check(message["lineage"] as? String == "doc-1", "it carries this ChordLab's own lineage")
   }
 
-  /// The transport bar's three layouts at this width: each one's width from the rows'
-  /// measured widths, which one `ViewThatFits` chose, and that it fits.
+  /// The transport bar's layouts at this width, the tight ones included: each one's width from the rows' measured
+  /// widths, which one `ViewThatFits` chose, and that it fits. Returns the number of rows.
   @discardableResult
   func checkTransportLayouts(_ r: Render) -> Int? {
     let switchHere = r.size.width < ContentView.keyBarSwitchMinWidth
@@ -1108,14 +1108,26 @@ struct Render {
       check(false, "the transport rows were measured alone")
       return nil
     }
-    let spacing: CGFloat = 16
+    let spacing = TransportBarView.spacing
+    let saved = spacing - TransportBarView.tightSpacing
+    // The gaps inside each group: four playback controls; Voices, Transpose when it is here and + Section; Record,
+    // Presets, Feel, Length and Follow when it shows.
+    let tight = (playback: playback - 3 * saved, voicing: voicing - (switchHere ? 2 : 1) * saved,
+                 strip: strip - (r.frames["transport.follow"] == nil ? 3 : 4) * saved)
     // Every candidate ends its rows with a zero-minimum Spacer, with one more gap before it.
-    let widths = [playback + spacing + voicing + spacing + strip, max(playback, voicing + spacing + strip),
-                  max(playback, max(voicing, strip))].map { $0 + spacing }
+    func one(_ p: CGFloat, _ v: CGFloat, _ s: CGFloat, _ gap: CGFloat) -> CGFloat { p + v + s + 3 * gap }
+    func two(_ p: CGFloat, _ v: CGFloat, _ s: CGFloat, _ gap: CGFloat) -> CGFloat { max(p, v + gap + s) + gap }
+    let layouts: [(rows: Int, isTight: Bool, width: CGFloat)] = [
+      (1, false, one(playback, voicing, strip, spacing)),
+      (1, true, one(tight.playback, tight.voicing, tight.strip, TransportBarView.tightSpacing)),
+      (2, false, two(playback, voicing, strip, spacing)),
+      (2, true, two(tight.playback, tight.voicing, tight.strip, TransportBarView.tightSpacing)),
+      (3, false, max(playback, max(voicing, strip)) + spacing)]
     let available = r.size.width - 2 * ViewHarness.padding
     print(String(format: "  transport rows: playback %.1f, voicing %.1f, strip %.1f", playback, voicing, strip))
-    for (index, width) in widths.enumerated() {
-      print(String(format: "  transport layout %d: %.1f pt wide (%.1f available)", index + 1, width, available))
+    for layout in layouts {
+      print(String(format: "  transport layout, rows %d%@: %.1f pt wide (%.1f available)", layout.rows,
+                   layout.isTight ? " tight" : "", layout.width, available))
     }
     guard let p = r.frames["transport.playback"], let v = r.frames["transport.voicing"],
           let s = r.frames["transport.strip"] else {
@@ -1123,10 +1135,17 @@ struct Render {
       return nil
     }
     let chosen = abs(v.midY - p.midY) < 1 ? 1 : (abs(s.midY - v.midY) < 1 ? 2 : 3)
-    let expected = (widths.firstIndex { $0 <= available } ?? 2) + 1
-    print("  transport layout chosen: \(chosen)")
-    check(chosen == expected, "ViewThatFits chose layout \(chosen), the first that fits (\(expected))")
-    check(widths[chosen - 1] <= available, "the chosen layout fits the window")
+    let chosenTight = p.width < playback - 1
+    let name = "\(chosen)\(chosenTight ? " tight" : "")"
+    print("  transport layout chosen: \(name)")
+    let expected = layouts.first { $0.width <= available } ?? layouts[4]
+    check(chosen == expected.rows && chosenTight == expected.isTight,
+          "ViewThatFits chose rows \(name), the first that fits (\(expected.rows)\(expected.isTight ? " tight" : ""))")
+    check(layouts.first { $0.rows == chosen && $0.isTight == chosenTight }.map { $0.width <= available } == true,
+          "the chosen layout fits the window")
+    let groups = chosenTight ? tight : (playback: playback, voicing: voicing, strip: strip)
+    check(abs(p.width - groups.playback) <= 1 && abs(v.width - groups.voicing) <= 1 && abs(s.width - groups.strip) <= 1,
+          "the groups have the widths of that layout's gaps")
     return chosen
   }
 

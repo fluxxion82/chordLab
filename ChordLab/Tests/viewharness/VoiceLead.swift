@@ -2,8 +2,15 @@ import AppKit
 import SwiftUI
 
 extension Harness {
-  nonisolated static let voiceLeadSizes = [CGSize(width: 700, height: 632), CGSize(width: 879, height: 800),
-                                           CGSize(width: 880, height: 800), CGSize(width: 900, height: 800)]
+  /// The window sizes, each with the transport rows of the Auto voice-lead switch this menu replaced, without and with
+  /// Follow, under the widest Length title. The switch's two rows needed 834.5 pt and its one row 1017 pt (102.5 pt
+  /// more with Follow), so 859, 1041 and 1144 are the narrowest windows that had fewer rows.
+  nonisolated static let voiceLeadRows: [(size: CGSize, rows: Int, withFollow: Int)] = [
+    (CGSize(width: 700, height: 632), 3, 3), (CGSize(width: 859, height: 800), 2, 3),
+    (CGSize(width: 870, height: 800), 2, 3), (CGSize(width: 879, height: 800), 2, 3),
+    (CGSize(width: 880, height: 800), 2, 2), (CGSize(width: 900, height: 800), 2, 2),
+    (CGSize(width: 1041, height: 800), 1, 2), (CGSize(width: 1144, height: 800), 1, 1)]
+  nonisolated static let voiceLeadSizes = voiceLeadRows.map(\.size)
 
   /// The Voices menu's native rows and actions, its place in the editor, and the voicing texts.
   func checkVoiceLead(size: CGSize) {
@@ -34,11 +41,9 @@ extension Harness {
         check(!window.isVisible, "\(name): the window was never on screen")
         checkEditor(r, banner: false, followMenu: follow)
         let layout = checkTransportLayouts(r)
-        // The widest Length title. The rows per width are those of the switch this menu replaced: 3, 2, 2, 2
-        // without Follow and 3, 3, 2, 2 with it. 879 pt without Follow is the tight one: there the Transpose
-        // switch is still in this row, and the longest title ("Voices: Contrary") leaves about 2 pt.
-        let expected = size.width == 700 || (size.width == 879 && follow) ? 3 : 2
-        check(layout == expected, "\(name): uses \(expected) rows (measured \(layout.map(String.init) ?? "none"))")
+        let before = Self.voiceLeadRows.first { $0.size == size }.map { follow ? $0.withFollow : $0.rows }
+        check(layout != nil && layout == before,
+              "\(name): as many rows as with the switch, \(before ?? 0) (measured \(layout.map(String.init) ?? "none"))")
         checkVoiceLeadPlacement(r)
         window.contentView = nil
         window.close()
@@ -86,6 +91,27 @@ extension Harness {
       check(name == mode.rawValue ? sent.isEmpty : Self.isOnly(sent, expected),
             "\(mode.title): choosing \(name) sends \(name == mode.rawValue ? "nothing" : "one mode change") (\(Self.describe(sent)))")
     }
+    // The document changes while the menu is open: the old ticked choice is a change now, and the new mode is none.
+    let other: VoiceLeadingOptions = mode == .off ? .contrary : .off
+    func apply(_ mode: VoiceLeadingOptions) {
+      state.applySnapshot(json: json("snapshot-tracks.json") {
+        $0["voiceLeading"] = mode.rawValue
+        $0["autoVoiceLead"] = mode != .off
+      })
+    }
+    let kept = state.snapshot
+    apply(other)
+    if let ticked = names.firstIndex(of: mode.rawValue), let now = names.firstIndex(of: other.rawValue),
+       items.indices.contains(max(ticked, now)) {
+      let sent = messages(shell) { menu.performActionForItem(at: ticked) }
+      let expected: [String: Any] = ["schema": 1, "lineage": state.clipboardToken, "cmd": "setVoiceLeading",
+                                     "mode": mode.rawValue]
+      check(Self.isOnly(sent, expected),
+            "\(mode.title): its ticked item, clicked after the document went to \(other.title), sends it (\(Self.describe(sent)))")
+      let none = messages(shell) { menu.performActionForItem(at: now) }
+      check(none.isEmpty, "\(mode.title): the item of the mode the document went to sends nothing (\(Self.describe(none)))")
+    }
+    state.snapshot = kept
   }
 
   /// Draws the native items' contents because a menu cannot open in the offscreen window.

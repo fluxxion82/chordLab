@@ -8,7 +8,7 @@ import SwiftUI
 /// and send `setFollowHost` and `setProgressionLoop`. `AccentSwitchToggleStyle` keeps their on state visible
 /// while Live's key window is elsewhere. The Voices menu shows the snapshot's Off, Smooth or Contrary mode and sends
 /// `setVoiceLeading` when another mode is chosen. Smooth and Contrary can re-voice chords after the first,
-/// keeping manual voicings (contrary motion design D4). The switches and menu follow the plug-in's snapshots.
+/// keeping manual voicings. The switches and menu follow the plug-in's snapshots.
 /// "+ Section" starts a section (P2-D6) on the selected block, else the last one (`addSection {index, name: ""}`;
 /// the engine names it). "Presets"
 /// opens `PresetsPopoverView` (plan P7); it is hidden when the snapshot has no `presets` (an older
@@ -28,10 +28,12 @@ import SwiftUI
 ///
 /// Three layouts, the first that fits (`ViewThatFits`): one row, a row each for playback and editing,
 /// or separate rows for playback, voicing (Voices, Transpose with key when shown here, + Section), and
-/// strip editing (Record, Presets, Feel, Length, Follow). Each group keeps its ideal width (`fixedSize`),
-/// so a candidate fits only when every row fits without wrapping. The harness measured playback at 333 pt,
-/// voicing at 378.5 / 406 / 412 pt (Off / Smooth / Contrary) with Transpose here and 212 / 239.5 / 245.5 pt
-/// without it, and strip editing with the widest Length title at 409 pt or 511.5 pt with Follow.
+/// strip editing (Record, Presets, Feel, Length, Follow). One row and two rows are tried twice, the second time with
+/// smaller gaps (`tightSpacing`): the Voices menu is up to 18.5 pt wider than the switch it replaced, and the tight
+/// layouts win that back, so no window has more rows than it had with the switch. Each group keeps its ideal width
+/// (`fixedSize`), so a candidate fits only when every row fits without wrapping. The harness measured, at the normal
+/// gaps, playback at 333 pt, voicing at 378.5 / 406 / 412 pt (Off / Smooth / Contrary) with Transpose here and
+/// 212 / 239.5 / 245.5 pt without it, and strip editing with the widest Length title at 409 pt or 511.5 pt with Follow.
 /// The third row costs 32 pt. The 632-pt minimum height keeps one full palette row (76 pt or more) in view.
 struct TransportBarView: View {
   @EnvironmentObject var state: ChordLabState
@@ -62,44 +64,49 @@ struct TransportBarView: View {
     state.send(command: ["cmd": "addSection", "index": index, "name": ""])
   }
 
+  /// The gap between two controls, and the one the tight layouts use.
+  static let spacing: CGFloat = 16
+  static let tightSpacing: CGFloat = 12
+
   var body: some View {
     ViewThatFits(in: .horizontal) {
-      HStack(spacing: 16) {
-        playbackControls
-        editingControls
-        Spacer(minLength: 0)
-      }
+      oneRow(Self.spacing)
+      oneRow(Self.tightSpacing)
+      twoRows(Self.spacing)
+      twoRows(Self.tightSpacing)
       VStack(alignment: .leading, spacing: 8) {
-        HStack(spacing: 16) {
-          playbackControls
-          Spacer(minLength: 0)
-        }
-        HStack(spacing: 16) {
-          editingControls
-          Spacer(minLength: 0)
-        }
-      }
-      VStack(alignment: .leading, spacing: 8) {
-        HStack(spacing: 16) {
-          playbackControls
-          Spacer(minLength: 0)
-        }
-        HStack(spacing: 16) {
-          voicingControls
-          Spacer(minLength: 0)
-        }
-        HStack(spacing: 16) {
-          stripControls
-          Spacer(minLength: 0)
-        }
+        row(Self.spacing) { playbackControls(Self.spacing) }
+        row(Self.spacing) { voicingControls(Self.spacing) }
+        row(Self.spacing) { stripControls(Self.spacing) }
       }
     }
     .font(.body)
     .probeFrame("transportBar")
   }
 
-  private var playbackControls: some View {
-    HStack(spacing: 16) {
+  private func oneRow(_ spacing: CGFloat) -> some View {
+    row(spacing) {
+      playbackControls(spacing)
+      editingControls(spacing)
+    }
+  }
+
+  private func twoRows(_ spacing: CGFloat) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      row(spacing) { playbackControls(spacing) }
+      row(spacing) { editingControls(spacing) }
+    }
+  }
+
+  private func row<Controls: View>(_ spacing: CGFloat, @ViewBuilder _ controls: () -> Controls) -> some View {
+    HStack(spacing: spacing) {
+      controls()
+      Spacer(minLength: 0)
+    }
+  }
+
+  private func playbackControls(_ spacing: CGFloat) -> some View {
+    HStack(spacing: spacing) {
       Toggle(isOn: followHost) { Text("Follow Live").foregroundStyle(.white) }
         .toggleStyle(.accentSwitch)
         .help("Play the progression while Live's transport runs")
@@ -115,17 +122,17 @@ struct TransportBarView: View {
     .probeFrame("transport.playback")
   }
 
-  private var editingControls: some View {
-    HStack(spacing: 16) {
-      voicingControls
-      stripControls
+  private func editingControls(_ spacing: CGFloat) -> some View {
+    HStack(spacing: spacing) {
+      voicingControls(spacing)
+      stripControls(spacing)
     }
     .fixedSize(horizontal: true, vertical: false)
   }
 
   /// Voices, the Transpose with key switch when it is here, and + Section.
-  private var voicingControls: some View {
-    HStack(spacing: 16) {
+  private func voicingControls(_ spacing: CGFloat) -> some View {
+    HStack(spacing: spacing) {
       voiceLeadMenu
       if showsTransposeSwitch {
         TransposeWithKeyToggle()
@@ -159,9 +166,11 @@ struct TransportBarView: View {
   @ViewBuilder static func voiceLeadMenuItems(_ state: ChordLabState) -> some View {
     let current = VoiceLeadingOptions.current(in: state.snapshot)
     ForEach(VoiceLeadingOptions.allCases, id: \.self) { choice in
-      Toggle(isOn: Binding(get: { choice == current }, set: { isOn in
+      Toggle(isOn: Binding(get: { choice == current }, set: { _ in
+        // The snapshot may have changed since the menu opened (an undo, say), so the click means this choice and is
+        // compared with the snapshot of now, not with the tick the menu shows.
         let current = VoiceLeadingOptions.current(in: state.snapshot)
-        guard isOn, let command = VoiceLeadingOptions.command(choosing: choice, current: current) else { return }
+        guard let command = VoiceLeadingOptions.command(choosing: choice, current: current) else { return }
         state.send(command: command)
       })) {
         Text(choice.title)
@@ -172,8 +181,8 @@ struct TransportBarView: View {
 
   /// Record, Presets, Feel and Length, each hidden for an older plug-in that lacks what it needs; then Follow, shown
   /// while another ChordLab offers tracks to play.
-  private var stripControls: some View {
-    HStack(spacing: 16) {
+  private func stripControls(_ spacing: CGFloat) -> some View {
+    HStack(spacing: spacing) {
       if state.snapshot?.selectedEventIds != nil {
         Toggle(isOn: $state.recording) { Text("Record").foregroundStyle(.white) }
           .toggleStyle(.accentSwitch)

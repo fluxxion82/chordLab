@@ -648,6 +648,14 @@ TEST_CASE("Follow feel: the voicing decides the top pitch class") {
     }
 }
 
+TEST_CASE("Follow feel: the lead plays Contrary's top note, the chord before counting for a selection too") {
+    Document doc = docOf({ev(1, chordOf(9, "min"), 4.0), ev(2, kG, 4.0)});
+    doc.voiceLeading = VoiceLeading::Smooth;
+    CHECK(lead(doc, LeadPattern::FollowFeel, {2}) == Pins{{3840, 3840, 86, 100}});
+    doc.voiceLeading = VoiceLeading::Contrary;
+    CHECK(lead(doc, LeadPattern::FollowFeel, {2}) == Pins{{3840, 3840, 91, 100}});
+}
+
 TEST_CASE("Follow feel: the over-budget 33-bar Cmaj7 document falls back to Held tone") {
     const Feel dense = arp(ArpPattern::Chord, ArpRate::Half, ArpRange::Two);
     std::vector<ChordEvent> bars;

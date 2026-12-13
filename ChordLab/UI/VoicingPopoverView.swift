@@ -67,7 +67,7 @@ struct VoicingPopoverView: View {
         .accessibilityLabel(storedSounds ? "Octave" : "Manual octave")
         Button("Auto") { state.send(command: ["cmd": "resetVoicing", "id": eventId]) }
           .disabled(!VoicingReset.isAvailable(manual: manual, inversion: event.inversion, octave: event.octave))
-          .help("Forget the manual inversion and octave; voice leading chooses them again unless Voices is Off")
+          .help("Reset the inversion and octave and clear the manual voicing")
           .accessibilityLabel("Reset to automatic voicing")
       } else {
         // At most one frame: the sequence bar clears `voicingPopoverId` when the chord leaves the snapshot.

@@ -175,9 +175,9 @@ Guide tones, Arpeggio in four directions, Stepwise, Motif, Pentatonic riff, Foll
 lets the patterns that read it add a chord's colour note. `colourTone(chord, key)` is the one helper that names that note: the
 chord's own seventh, else its own sixth, else the seventh its chord scale has in the project key, else a flat seventh.
 `DocumentStore` replaces the track's notes anchored to the scope chords with the
-new ones in one validated candidate and one undo step. The output is ordinary notes and nothing regenerates afterwards. Under Contrary
-the bass patterns play the bass that the chords were voiced against, not the chord's lowest note. See
-[Generate a line](user-guide.md#generate-a-line).
+new ones in one validated candidate and one undo step. The output is ordinary notes and nothing regenerates afterwards. The bass
+patterns start from the chord's lowest note as voiced; under Contrary, from the chord's root, or the lowest note of a chord voiced by
+hand. See [Generate a line](user-guide.md#generate-a-line).
 
 ### Fitting chords to notes
 
@@ -263,8 +263,8 @@ Swift decoder reads every later field as optional, and missing fields in a saved
 so older sets open unchanged while a present but invalid value rejects the state. The number bumps only when an existing field
 changes meaning or shape or a required one is removed. The voice-leading mode shows the pattern: `voiceLeading` holds the mode's
 name, and the older true-or-false `autoVoiceLead` is still written beside it, so an older build opens the state and plays Contrary as
-Smooth; a build that does not know a mode's name falls back to that flag. Hand-kept legacy fixtures in `engine/tests/fixtures/` pin this and are never
-regenerated. A load is atomic: everything is validated first, then `DocumentStore::replace` clears history and selections. The shell
+Smooth. A `voiceLeading` with an unknown name or of the wrong type does not reject the state; like a missing one, it leaves the
+choice to `autoVoiceLead`. Hand-kept legacy fixtures in `engine/tests/fixtures/` pin all this and are never regenerated. A load is atomic: everything is validated first, then `DocumentStore::replace` clears history and selections. The shell
 then rebuilds the palette and publishes the playback slot, so the audio thread plays the loaded set even with no editor open.
 
 ## 6. MIDI export and drag-out

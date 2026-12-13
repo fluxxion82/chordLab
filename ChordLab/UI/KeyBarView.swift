@@ -240,7 +240,7 @@ enum TransposeWithKeyHelp {
   static let text = "When on, changing the key's tonic transposes every chord in the sequence by the same "
     + "interval and keeps each chord's type: C – Am – F – G in C becomes D – Bm – G – A in D. With Voices "
     + "set to Off every chord moves by exactly that interval (one already an octave up or down can land "
-    + "an octave off); with Smooth or Contrary, the first chord and chords you voiced yourself move exactly and the "
+    + "an octave off); with Smooth or Contrary, the first chord and chords you voiced yourself move that way and the "
     + "others are re-voiced as usual, so they may change inversion. Changing only the mode relabels the "
     + "chords. To hear the same chords as the relative minor, turn this off first."
 }

@@ -1286,7 +1286,7 @@ TEST_CASE("rejection: transpose commands with missing, mistyped or out-of-range 
     CHECK(error.find("in -11..11") != std::string::npos);
 }
 
-TEST_CASE("snapshot: thirty-eight top-level keys, with the transpose flags, the feel, midiThru, the selection, the new-chord length, the tracks keys and fit") {
+TEST_CASE("snapshot: thirty-nine top-level keys, with the transpose flags, the feel, midiThru, the selection, the new-chord length, the tracks keys and fit") {
     DocumentStore store = threeChords();
     CHECK(snapshot(store).size() == 39);
 }
