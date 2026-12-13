@@ -2,17 +2,16 @@
 
 #include "chordlab/feel.h"
 #include "chordlab/tracks.h"
+#include "chordlab/voice_leading.h"
 #include "chordlab/voicing.h"
 #include "note_merge.h"
 
 #include <algorithm>
 #include <array>
 #include <cassert>
-#include <climits>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <tuple>
 #include <utility>
 
@@ -33,28 +32,6 @@ void assertValidEvent([[maybe_unused]] const ChordEvent& event) {
     assert(event.octave >= kMinVoicingOctave && event.octave <= kMaxVoicingOctave);
 }
 
-/// The voicing of `chord` closest to `previous` over every inversion at octaves -1..1 (at most 15
-/// candidates): the one with the smallest key (cost, |octave|, inversion, octave), so that equally cheap
-/// candidates go to the smaller |octave|, then the smaller inversion, then the lower octave.
-std::vector<int> closestVoicing(const Chord& chord, const std::vector<int>& previous) {
-    using Key = std::tuple<int, int, int, int>;
-    std::vector<int> best;
-    Key bestKey{INT_MAX, INT_MAX, INT_MAX, INT_MAX};
-    const int count = inversionCount(chord);
-    for (int octave = kMinVoicingOctave; octave <= kMaxVoicingOctave; ++octave) {
-        for (int inversion = 0; inversion < count; ++inversion) {
-            std::vector<int> candidate = voicing(chord, inversion, octave);
-            const Key key{voiceLeadingCost(previous, candidate), std::abs(octave), inversion, octave};
-            if (key < bestKey) {
-                bestKey = key;
-                best = std::move(candidate);
-            }
-        }
-    }
-    assert(!best.empty());
-    return best;
-}
-
 /// The sort key: beat, then offs before ons, then ascending pitch. Over one compiled document the key
 /// is unique (ons at a beat come from one chord, whose voicing has no duplicate pitches; likewise offs),
 /// so this is a total order and the sorted output is deterministic.
@@ -70,7 +47,7 @@ std::vector<std::vector<int>> voicings(const Document& doc) {
     for (const ChordEvent& event : doc.events) {
         assertValidEvent(event);
         if (doc.autoVoiceLead && !event.manualVoicing && !result.empty()) {
-            result.push_back(closestVoicing(event.chord, result.back()));
+            result.push_back(smoothVoicing(event.chord, result.back()));
         } else {
             result.push_back(voicing(event.chord, event.inversion, event.octave));
         }

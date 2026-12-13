@@ -2,6 +2,7 @@
 
 #include "chordlab/chord.h"
 
+#include <utility>
 #include <vector>
 
 namespace chordlab {
@@ -50,22 +51,20 @@ int inversionCount(const Chord& chord);
 /// defaults are used.
 std::vector<int> voicing(const Chord& chord, int inversion, int octave, int lowest = 60, int highest = 96);
 
-/// Upper bound on the number of notes `voiceLeadingCost` (here) and `pcVoiceLeadingCost` (harmony.h)
-/// accept per side. A voicing has one note per chord tone, at most five today (the ninths); six leaves
-/// headroom, and keeps the pitch-class cost's search over every bijection (n!) trivial.
+/// Upper bound on the number of notes `voicePairs`, `voiceLeadingCost`, and `pcVoiceLeadingCost`
+/// (harmony.h) accept per side. A voicing has one note per chord tone, at most five today; six leaves
+/// headroom and keeps the pitch-class cost's search over every bijection (n!) trivial.
 constexpr int kMaxVoiceLeadingNotes = 6;
 
-/// Cost of moving one concrete voicing onto another: the total displacement, in semitones, of the
-/// cheapest one-to-one pairing of the MIDI notes of `from` with those of `to` (the minimum over every
-/// bijection of the sum of |from[i] - to[j]|). This is the register-aware cost for actual voicings, as
-/// the auto voice-leading of P2-D5 compares them (compiler.h); the smoothness of one chord into another
-/// regardless of register is `pcVoiceLeadingCost` in harmony.h. The order of the notes in either voicing
-/// is irrelevant. When the voicings differ in size, the shorter is first padded up to the longer's size
-/// with its lowest note an octave up (the same doubled note as often as needed), so a triad against a
-/// seventh chord moves three real voices plus one doubled root; the result is therefore symmetric for
-/// any two voicings. The cheapest pairing never crosses voices, so it is the pairing of both voicings in
-/// ascending order. Both voicings are MIDI note numbers (0..127), non-empty, and hold at most
-/// `kMaxVoiceLeadingNotes` notes; anything else is a precondition violation.
+/// Pairs of MIDI pitches from `from` and `to`, each sorted ascending. The shorter voicing is padded
+/// with its lowest pitch an octave up, repeated as needed and inserted in order. That doubled pitch
+/// may exceed 127. Each input must hold 1..`kMaxVoiceLeadingNotes` MIDI notes (0..127), in any order.
+std::vector<std::pair<int, int>> voicePairs(const std::vector<int>& from, const std::vector<int>& to);
+
+/// Symmetric cost of moving one concrete voicing onto another: the total displacement in semitones
+/// over `voicePairs`, with the same preconditions. Pairing in ascending order minimises displacement
+/// because crossing voices never lowers it. For a cost independent of register, see
+/// `pcVoiceLeadingCost` in harmony.h.
 int voiceLeadingCost(const std::vector<int>& from, const std::vector<int>& to);
 
 }  // namespace chordlab
