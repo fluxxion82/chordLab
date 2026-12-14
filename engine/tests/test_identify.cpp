@@ -61,7 +61,7 @@ TEST_CASE("identify: fewer than two classes, or no exact match, is nullopt") {
     CHECK_FALSE(identifyChord({60, 72}).has_value());
     CHECK_FALSE(identifyChord({60, 61}).has_value());
     CHECK_FALSE(identifyChord({60, 61, 62}).has_value());
-    CHECK_FALSE(identifyChord({60, 64, 67, 70, 73}).has_value());  // C7 plus a flat nine: no near matches
+    CHECK_FALSE(identifyChord({60, 64, 67, 70, 73, 78}).has_value());  // C7b9 plus a sharp eleven: no near matches
     CHECK_FALSE(identifyChord({60, 64}).has_value());  // C major with the fifth omitted
     CHECK_FALSE(identifyChord({60, 64, 70}).has_value());  // C7 with the fifth omitted
 }
@@ -100,7 +100,9 @@ TEST_CASE("identify: the diminished seventh resolves to the root equal to the ba
 }
 
 TEST_CASE("identify: every dictionary type in every inversion identifies its pitch-class set") {
-    const std::set<std::string_view> colliding{"6", "m7", "m6", "m7b5", "sus2", "sus4", "aug", "dim7"};
+    const std::set<std::string_view> colliding{"6", "m7", "m6", "m7b5", "sus2", "sus4", "aug", "dim7",
+                                               // CΔ13 is Am9, Cm11 is Eb6/9, C11 is Bb6/9 and C7b5 is F#7b5, over another bass.
+                                               "maj13", "m9", "m11", "69", "11", "7b5"};
     for (const ChordType& type : allChordTypes()) {
         CAPTURE(type.id);
         const Chord original{0, &type};

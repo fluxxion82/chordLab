@@ -57,6 +57,22 @@ const std::vector<ChordType>& allChordTypes() {
         {"maj7#11", "Δ7#11", {0, 4, 7, 11, 18}, Family::Major},
         {"mMaj9", "mΔ9", {0, 3, 7, 11, 14}, Family::Minor},
         {"7#11", "7#11", {0, 4, 7, 10, 18}, Family::Major},
+        // Elevenths, thirteenths and altered dominants, appended for the same reason. Five notes at
+        // most: the real-time output capacity is derived for five voices (test_scheduler.cpp, kBoundChordVoices),
+        // so m11 and the thirteenths leave out the ninth, and "11" its third, which would clash with the eleventh.
+        {"11", "11", {0, 7, 10, 14, 17}, Family::Other},
+        {"m11", "m11", {0, 3, 7, 10, 17}, Family::Minor},
+        {"13", "13", {0, 4, 7, 10, 21}, Family::Major},
+        {"maj13", "Δ13", {0, 4, 7, 11, 21}, Family::Major},
+        {"m13", "m13", {0, 3, 7, 10, 21}, Family::Minor},
+        {"13sus4", "13sus4", {0, 5, 7, 10, 21}, Family::Other},
+        {"7b5", "7b5", {0, 4, 6, 10}, Family::Major},
+        {"7#5", "7#5", {0, 4, 8, 10}, Family::Major},
+        {"7b9", "7b9", {0, 4, 7, 10, 13}, Family::Major},
+        {"7#9", "7#9", {0, 4, 7, 10, 15}, Family::Major},
+        {"7b13", "7b13", {0, 4, 7, 10, 20}, Family::Major},
+        {"7#5b9", "7#5b9", {0, 4, 8, 10, 13}, Family::Major},
+        {"7#5#9", "7#5#9", {0, 4, 8, 10, 15}, Family::Major},
     };
     return kTypes;
 }

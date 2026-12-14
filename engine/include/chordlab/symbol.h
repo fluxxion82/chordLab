@@ -23,7 +23,8 @@ std::string chordSymbol(const Chord& chord, const Key& spellingKey, SymbolStyle 
 /// the rule `chordToneSpelling` spells with: a tritone is a diminished fifth (4), not a sharp fourth, when the
 /// type has no perfect fifth (`dim`, `dim7`, `m7b5`); eight semitones an augmented fifth (4), not a flat sixth,
 /// when it has none (`aug`, `augMaj7`); and nine semitones a diminished seventh (6), not a sixth, when it has that
-/// diminished fifth (`dim7`). `semitones` is reduced modulo 12 (a ninth, 14, is 1); any value is accepted, in
+/// diminished fifth (`dim7`); and three semitones a sharp ninth (1), not a third, when the type has a major third
+/// (`7#9`, `7#5#9`). `semitones` is reduced modulo 12 (a ninth, 14, is 1); any value is accepted, in
 /// or out of the type. The harmonic guides (guide.h) letter a chord's tones with it.
 int chordToneDegree(const ChordType& type, int semitones);
 
@@ -36,7 +37,8 @@ int chordToneDegree(const ChordType& type, int semitones);
 /// otherwise: a tritone is a diminished fifth, not a sharp fourth, when the chord has no perfect fifth
 /// (`dim`, `dim7`, `m7b5`; `7#11` keeps its fifth and its #11), eight semitones an augmented fifth, not
 /// a flat sixth, when it has none (`aug`, `augMaj7`), and nine semitones a diminished seventh, not a
-/// sixth, when the chord has that diminished fifth (`dim7`). So E7 in C major spells G#, where `spell`
+/// sixth, when the chord has that diminished fifth (`dim7`), and three semitones a sharp ninth, not a minor
+/// third, beside a major third (`7#9`). So E7 in C major spells G#, where `spell`
 /// reads pc 8 as the key's Ab; Bdim7 spells Ab and C+ G#. A scale member of `spellingKey` that the key
 /// writes on the same letter keeps the key's spelling (E#, the seventh of F# major, which the fold would
 /// write F). When no letter-true spelling lies within a double accidental of the tone (the F### of B#+)

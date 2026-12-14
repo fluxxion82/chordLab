@@ -39,7 +39,7 @@ int roughness(const std::vector<PitchClass>& pcs);
 int tension(const Chord& chord, const Key& projectKey);
 
 /// The raw score that maps to tension 100. Chosen so that the top end spreads rather than saturates:
-/// a dominant seventh with a flat ninth (not in the dictionary; raw 81 in C major) lands at 90, the
+/// a dominant seventh with a flat ninth (C7b9, raw 81 in C major) lands at 90, the
 /// dictionary's dominant ninths on chromatic roots reach the 80s to 100 depending on how many of their
 /// tones are foreign, and only genuinely extreme sets clamp (a dominant ninth with four foreign pitch
 /// classes, e.g. F#9 in C major at raw 105). A tuning constant, not a measurement; revisit once the

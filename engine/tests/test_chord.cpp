@@ -59,15 +59,28 @@ const std::vector<ExpectedType> kExpected{
     {"maj7#11", {0, 4, 7, 11, 18}, "Δ7#11", Family::Major},
     {"mMaj9", {0, 3, 7, 11, 14}, "mΔ9", Family::Minor},
     {"7#11", {0, 4, 7, 10, 18}, "7#11", Family::Major},
+    {"11", {0, 7, 10, 14, 17}, "11", Family::Other},
+    {"m11", {0, 3, 7, 10, 17}, "m11", Family::Minor},
+    {"13", {0, 4, 7, 10, 21}, "13", Family::Major},
+    {"maj13", {0, 4, 7, 11, 21}, "Δ13", Family::Major},
+    {"m13", {0, 3, 7, 10, 21}, "m13", Family::Minor},
+    {"13sus4", {0, 5, 7, 10, 21}, "13sus4", Family::Other},
+    {"7b5", {0, 4, 6, 10}, "7b5", Family::Major},
+    {"7#5", {0, 4, 8, 10}, "7#5", Family::Major},
+    {"7b9", {0, 4, 7, 10, 13}, "7b9", Family::Major},
+    {"7#9", {0, 4, 7, 10, 15}, "7#9", Family::Major},
+    {"7b13", {0, 4, 7, 10, 20}, "7b13", Family::Major},
+    {"7#5b9", {0, 4, 8, 10, 13}, "7#5b9", Family::Major},
+    {"7#5#9", {0, 4, 8, 10, 15}, "7#5#9", Family::Major},
 };
 
 }  // namespace
 
 // --- Dictionary ------------------------------------------------------------------
 
-TEST_CASE("allChordTypes: has 26 entries with unique ids") {
+TEST_CASE("allChordTypes: has 39 entries with unique ids") {
     const auto& types = allChordTypes();
-    CHECK(types.size() == 26);
+    CHECK(types.size() == 39);
     std::set<std::string> ids;
     for (const ChordType& t : types) {
         ids.insert(t.id);

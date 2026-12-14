@@ -17,7 +17,8 @@ constexpr int kTriadTier = kPaletteTriadTier;
 constexpr int kSixthSeventhTier = 2;
 constexpr int kSeventhTier = 3;
 constexpr int kColourTier = 4;
-static_assert(kColourTier + 1 == kPaletteTiers, "palette tiers out of step with kPaletteTiers");
+constexpr int kExtendedTier = kPaletteExtendedTier;
+static_assert(kExtendedTier + 1 == kPaletteTiers, "palette tiers out of step with kPaletteTiers");
 
 /// Candidate types per tier, in preference order. The first candidate fully in the browsed key wins.
 constexpr std::array<std::string_view, 9> kSixthSeventhCandidates{"6",    "m6",    "m7",   "m7b5",   "7",
@@ -26,6 +27,8 @@ constexpr std::array<std::string_view, 9> kSeventhCandidates{"maj7",    "7",    
                                                              "augMaj7", "add9", "madd9", "m7b5"};
 constexpr std::array<std::string_view, 10> kColourCandidates{"9",    "maj9", "m9",    "mMaj9", "maj7#11",
                                                              "7#11", "69",   "7sus4", "sus4",  "sus2"};
+constexpr std::array<std::string_view, 9> kExtendedCandidates{"13",   "maj13", "m13", "m11",   "7b9",
+                                                              "7b13", "7#9",   "11",  "13sus4"};
 
 /// The browsed mode's characteristic chord and the tier the tonic column offers it in first; `nullptr`
 /// for modes whose characteristic chord the general order already picks (see palette.h).
@@ -99,6 +102,7 @@ Column buildColumn(const Key& browsedKey, const std::array<PitchClass, 7>& scale
     column[kSeventhTier] = firstUnusedInKey(kSeventhCandidates, root, browsedKey, column);
     column[kColourTier] =
         preferredOrFirstUnusedInKey(preference, kColourTier, kColourCandidates, root, browsedKey, column);
+    column[kExtendedTier] = firstUnusedInKey(kExtendedCandidates, root, browsedKey, column);
     return column;
 }
 

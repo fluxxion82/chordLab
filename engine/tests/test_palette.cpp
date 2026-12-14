@@ -102,26 +102,26 @@ TEST_CASE("C harmonic minor uses mMaj7, dim7 and the augmented III") {
 TEST_CASE("C major and C minor colour rows follow the tier-4 rule") {
     const Palette major = buildPalette(kCIonian, kCIonian);
     CHECK(symbolsOnTier(major, 4) == std::vector<std::string>{"CΔ9", "Dm9", "E7sus4", "FΔ9", "G9", "Am9"});  // gap at vii
-    CHECK(major.tiers == 5);
+    CHECK(major.tiers == 6);
 
     const Palette minor = buildPalette(kCAeolian, kCAeolian);
     CHECK(symbolsOnTier(minor, 4) == std::vector<std::string>{"Cm9", "EbΔ9", "Fm9", "G7sus4", "AbΔ9", "Bb9"});  // gap at ii°
-    CHECK(minor.tiers == 5);
+    CHECK(minor.tiers == 6);
 }
 
 // The tonic column leads with the mode's characteristic chord in the tier that chord belongs to.
 TEST_CASE("modal tonic columns show the mode's characteristic chord") {
     const Palette ionian = buildPalette(kCIonian, kCIonian);
-    CHECK(columnSymbols(ionian, 0) == std::vector<std::string>{"C5", "C", "C6", "CΔ7", "CΔ9"});  // unchanged
+    CHECK(columnSymbols(ionian, 0) == std::vector<std::string>{"C5", "C", "C6", "CΔ7", "CΔ9", "CΔ13"});  // unchanged
 
     const Key cLydian = key('C', 0, Mode::Lydian);
     const Palette lydian = buildPalette(cLydian, cLydian);
-    CHECK(columnSymbols(lydian, 0) == std::vector<std::string>{"C5", "C", "C6", "CΔ7", "CΔ7#11"});
+    CHECK(columnSymbols(lydian, 0) == std::vector<std::string>{"C5", "C", "C6", "CΔ7", "CΔ7#11", "CΔ13"});
     CHECK(cell(lydian, 0, 4).roman == "IΔ7#11");
 
     const Key cMixolydian = key('C', 0, Mode::Mixolydian);
     const Palette mixolydian = buildPalette(cMixolydian, cMixolydian);
-    CHECK(columnSymbols(mixolydian, 0) == std::vector<std::string>{"C5", "C", "C7", "Cadd9", "C9"});
+    CHECK(columnSymbols(mixolydian, 0) == std::vector<std::string>{"C5", "C", "C7", "Cadd9", "C9", "C13"});
     CHECK(symbolsOnTier(mixolydian, 2) ==
           std::vector<std::string>{"C7", "Dm7", "Em7b5", "F6", "Gm6", "Am7", "Bb6"});  // only the tonic changes
     CHECK(cell(mixolydian, 0, 2).roman == "I7");
@@ -137,7 +137,16 @@ TEST_CASE("modal tonic columns show the mode's characteristic chord") {
     // The Dorian tonic already led with its characteristic m6 and keeps doing so.
     const Key cDorian = key('C', 0, Mode::Dorian);
     const Palette dorian = buildPalette(cDorian, cDorian);
-    CHECK(columnSymbols(dorian, 0) == std::vector<std::string>{"C5", "Cm", "Cm6", "Cm7", "Cm9"});
+    CHECK(columnSymbols(dorian, 0) == std::vector<std::string>{"C5", "Cm", "Cm6", "Cm7", "Cm9", "Cm13"});
+}
+
+TEST_CASE("the extended row holds elevenths, thirteenths and the in-key altered dominants") {
+    CHECK(symbolsOnTier(buildPalette(kCIonian, kCIonian), kPaletteExtendedTier) ==
+          std::vector<std::string>{"CΔ13", "Dm13", "Em11", "FΔ13", "G13", "Am11"});  // gap at vii
+    CHECK(symbolsOnTier(buildPalette(kCAeolian, kCAeolian), kPaletteExtendedTier) ==
+          std::vector<std::string>{"Cm11", "EbΔ13", "Fm13", "Gm11", "AbΔ13", "Bb13"});  // gap at ii
+    const Key cHarmonicMinor = key('C', 0, Mode::HarmonicMinor);
+    CHECK(cell(buildPalette(cHarmonicMinor, cHarmonicMinor), 4, kPaletteExtendedTier).symbol == "G7b9");
 }
 
 TEST_CASE("the characteristic chord is only preferred on the tonic column") {

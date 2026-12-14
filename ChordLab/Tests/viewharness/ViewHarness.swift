@@ -1796,7 +1796,7 @@ extension Harness {
       ("cmajor-notes", json("snapshot-home-empty.json", edit: withNotes),
        ["For major keys like C Major", "Written for minor keys"], [cMajorCaption], true),
       ("short", json("snapshot-home-empty.json") { object in
-         object["presets"] = Array((object["presets"] as! [[String: Any]]).prefix(2))
+         object["presets"] = Array((object["presets"] as! [[String: Any]]).filter { $0["tonality"] as? String == "Major" }.prefix(2))
        }, ["For major keys like C Major"], [], false),
       ("minor-notes", json("snapshot-home-empty.json") { object in minorPatch(&object); withNotes(&object) },
        ["For minor keys like D♯ Phrygian", "Written for major keys"], [minorCaption], true),

@@ -520,7 +520,7 @@ int motifReflectIndex(int n, int base, int offset) noexcept;
 ///   voicing size, chord velocity and id; indices through `arpeggioNotes` under an arpeggio, else the voicing) is kept
 ///   where a hit plays the pitch class of the voicing's top note, clipped to the span and dropped under
 ///   `kMinBassHitTicks`, at the raw start, end and velocity, at the voicing's top note + `kFollowFeelOctave`
-///   (replacing D22's nearest-previous placement; at most 124 with the dictionary's voicings); one note per hit, strum
+///   (replacing D22's nearest-previous placement; at most 127 with the dictionary's voicings); one note per hit, strum
 ///   and humanise ignored; no qualifying hit means silence.
 /// - `ColourTone` (generators design G6): `leadSpanHit`, the pitch nearest(the register's pitches of the class of
 ///   `colourTone(chord, doc.projectKey)`, previous), velocity 100: the colour note always, whatever `options.sevenths`

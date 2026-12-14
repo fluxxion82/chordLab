@@ -323,15 +323,15 @@ TEST_CASE("voicing: every type x root x inversion x octave is sorted, unique, in
                     CAPTURE(octave);
                     const Notes notes = voicing(c, inversion, octave);
                     // The register bound of voicing.h: the default register shifted by the octave, which
-                    // a type spanning at most 14 semitones never leaves; a wider type (the sharp
-                    // elevenths) may exceed its top by span - 14, and never by more than eleven.
+                    // a type spanning at most 14 semitones never leaves; a wider type (the elevenths,
+                    // sharp elevenths and thirteenths) may exceed its top by span - 14, and never by more than eleven.
                     const int span = type.intervals.back();
                     const int top = std::min(kDefaultHighest + 11, kDefaultLowest + span + 22) + 12 * octave;
                     CHECK(sortedUniqueWithin(notes, kDefaultLowest + 12 * octave, top));
                     if (span <= 14) {
                         CHECK(sortedUniqueWithin(notes, kDefaultLowest + 12 * octave, kDefaultHighest + 12 * octave));
                     }
-                    CHECK(notes.back() <= 112);  // what the bound gives for the widest type at octave +1
+                    CHECK(notes.back() <= 115);  // what the bound gives for the widest type at octave +1
                     CHECK(notes.back() <= 127);
                     highestNote = std::max(highestNote, notes.back());
                     CHECK(notes.size() == base.size());
@@ -343,7 +343,7 @@ TEST_CASE("voicing: every type x root x inversion x octave is sorted, unique, in
             }
         }
     }
-    CHECK(highestNote == 111);  // B7#11 / Bmaj7#11, fourth inversion, octave +1: the dictionary's ceiling
+    CHECK(highestNote == 114);  // the B thirteenths, fourth inversion, octave +1: the dictionary's ceiling
 }
 
 TEST_CASE("voicing: distinct inversions of one chord are distinct voicings") {

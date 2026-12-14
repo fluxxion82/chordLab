@@ -292,11 +292,13 @@ short; a list too long even for that scrolls sideways.
 ### Palette
 
 The browsed key's chords: one column per scale degree. From the bottom: triads, sixth and seventh
-chords, seventh and add9 chords, colour chords, and the power chords (root and fifth, two notes) in the
-top row. Every row is named on its left: *triads*, *6 / 7*, *7 / add9*, *colour*, *power*.
+chords, seventh and add9 chords, colour chords, elevenths and thirteenths, and the power chords (root and
+fifth, two notes) in the top row. Every row is named on its left: *triads*, *6 / 7*, *7 / add9*, *colour*,
+*11 / 13*, *power*. Where a key has room for an altered dominant, the *11 / 13* row shows that instead: G7♭9 in
+C harmonic minor. Its chords are for playing and dropping; the Next strip and the Fit list do not suggest them.
 
-- The cells shrink to show every row when the window is tall enough (at the default 900 × 800 all five
-  rows show). In a shorter window the cells keep a minimum size and the grid scrolls, opening on the
+- The cells shrink to show every row when the window is tall enough. At the default 900 × 800
+  the power row is one scroll up. In a shorter window the cells keep a minimum size and the grid scrolls, opening on the
   triads at the bottom; scroll up for the richer rows.
 
 - Press and hold a cell to hear it for as long as you hold it; release to stop. While you hold, ChordLab
@@ -404,8 +406,8 @@ the set.
 
 ## Presets
 
-**Presets** in the transport row opens a list of well-known progressions (pop, rock, blues, jazz, folk
-and country, EDM, R&B and neo-soul, film, gospel, classical). Each row shows the preset's name and its
+**Presets** in the transport row opens a list of 93 progressions (house, techno, EDM, ambient, pop,
+rock, blues, jazz, folk and country, R&B and neo-soul, film, gospel, classical). Each row shows the preset's name and its
 roman numerals.
 
 The numerals are read against the project key: the Axis progression, I – V – vi – IV, loads as
@@ -1209,7 +1211,7 @@ Major.
 **The chord.** When you press a key and at least two different notes are held, ChordLab looks for the chord
 in its chord list made of exactly those notes, whatever their octaves or doublings: nothing missing, nothing
 extra. When the same notes have several names, the one whose root is the lowest note wins, then the one with
-fewer notes: A–C–E–G with A lowest reads Am7, with C lowest C6. A fifth alone reads as a power chord (C5).
+fewer notes: A–C–E–G with A lowest reads Am7, with C lowest C6, and A–C–E–G–B with C lowest reads CΔ13 (Am9 from A). A fifth alone reads as a power chord (C5).
 Notes that make no chord in the list leave the last chord shown. Lifting a finger never changes the chord
 (Am7 without its A still reads Am7), and the chord stays after you let go of all the keys, until you play the
 next chord or press ×; once released it is drawn dimmed. **Add** works whether the chord is still held or
