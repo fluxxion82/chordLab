@@ -293,7 +293,7 @@ struct ExpectedRendering {
 };
 
 // Every dictionary type on a C root in C Ionian.
-const std::array<ExpectedRendering, 26> kRenderings{{
+const std::array<ExpectedRendering, 39> kRenderings{{
     {"5", "C5", "C5", "I5", "I5"},
     {"maj", "C", "C", "I", "I"},
     {"min", "Cm", "Cm", "i", "i"},
@@ -320,6 +320,19 @@ const std::array<ExpectedRendering, 26> kRenderings{{
     {"maj7#11", "CΔ7#11", "CΔ7#11", "IΔ7#11", "IΔ7#11"},
     {"mMaj9", "CmΔ9", "CmΔ9", "iΔ9", "iΔ9"},
     {"7#11", "C7#11", "C7#11", "I7#11", "I7#11"},
+    {"11", "C11", "C11", "I11", "I11"},
+    {"m11", "Cm11", "Cm11", "i11", "i11"},
+    {"13", "C13", "C13", "I13", "I13"},
+    {"maj13", "CΔ13", "CΔ13", "IΔ13", "IΔ13"},
+    {"m13", "Cm13", "Cm13", "i13", "i13"},
+    {"13sus4", "C13sus4", "C13sus4", "I13sus4", "I13sus4"},
+    {"7b5", "C7b5", "C7b5", "I7b5", "I7b5"},
+    {"7#5", "C7#5", "C7#5", "I7#5", "I7#5"},
+    {"7b9", "C7b9", "C7b9", "I7b9", "I7b9"},
+    {"7#9", "C7#9", "C7#9", "I7#9", "I7#9"},
+    {"7b13", "C7b13", "C7b13", "I7b13", "I7b13"},
+    {"7#5b9", "C7#5b9", "C7#5b9", "I7#5b9", "I7#5b9"},
+    {"7#5#9", "C7#5#9", "C7#5#9", "I7#5#9", "I7#5#9"},
 }};
 
 }  // namespace
@@ -418,6 +431,10 @@ TEST_CASE("chordToneSpelling: diminished fifths, augmented fifths and diminished
     CHECK(chordToneSpelling(chord(C, "augMaj7"), Ab, kCIonian).text() == "G#");
     CHECK(chordToneSpelling(chord(C, "7#11"), Fs, kCIonian).text() == "F#");  // a sharp eleventh: the fifth is there
     CHECK(chordToneSpelling(chord(C, "maj7#11"), Fs, kCIonian).text() == "F#");
+    CHECK(chordToneSpelling(chord(C, "7#9"), 3, kCIonian).text() == "D#");  // a sharp ninth: the major third is there
+    CHECK(chordToneSpelling(chord(C, "7b9"), 1, kCIonian).text() == "Db");
+    CHECK(chordToneSpelling(chord(C, "7b13"), 8, kCIonian).text() == "Ab");  // a flat thirteenth: the fifth is there
+    CHECK(chordToneSpelling(chord(C, "7#5"), 8, kCIonian).text() == "G#");
     CHECK(chordToneSpelling(chord(C, "6"), A, kCIonian).text() == "A");       // a sixth: the fifth is there
     CHECK(chordToneSpelling(chord(C, "m6"), A, kCIonian).text() == "A");
     CHECK(chordToneSpelling(chord(C, "add9"), D, kCIonian).text() == "D");

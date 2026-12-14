@@ -82,7 +82,7 @@ struct Suggestion {
 /// (decision P2-D3).
 ///
 /// Candidates, each once (the first source that lists a chord keeps it): every cell of
-/// `buildPalette(browsedKey, projectKey)`; every `appliedChords(projectKey)`; and the four common
+/// `buildPalette(browsedKey, projectKey)` outside the extended row (`kPaletteExtendedTier`); every `appliedChords(projectKey)`; and the four common
 /// borrowed major triads on bII, bIII, bVI and bVII of the project tonic (a semitone, a minor third, a
 /// minor sixth and a minor seventh above it). `previous` itself is left out.
 ///
@@ -157,7 +157,8 @@ int transitionHundredths(Function from, Function to, Style style = Style::Pop);
 std::vector<int> suggestionHundredths(const Chord* previous, const std::vector<Chord>& chords, const Key& projectKey,
                                       const Key& browsedKey, Style style = Style::Pop);
 
-/// The chords `suggestNext` ranks, in its listing order (fit design F3): every palette cell of `browsedKey`, then the
+/// The chords `suggestNext` ranks, in its listing order (fit design F3): every palette cell of `browsedKey` outside the
+/// extended row (`kPaletteExtendedTier`), then the
 /// applied chords of `projectKey`, then the borrowed major triads on bII, bIII, bVI and bVII; a chord listed twice
 /// keeps its first entry.
 std::vector<Chord> suggestionPool(const Key& projectKey, const Key& browsedKey);

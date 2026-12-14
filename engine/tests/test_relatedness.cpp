@@ -256,8 +256,13 @@ namespace {
 /// For the browsed palette, the blend scores never contradict `suggestNext`'s ranking of the same chords:
 /// walking suggestNext's full list restricted to palette chords, the blend score never rises, and a cell
 /// with a strictly higher suggestion score never gets a lower blend score.
+/// The extended row is left out: its chords are no suggestions (palette.h).
 void checkBlendFollowsSuggestNext(const Chord& reference, const Key& project, const Key& browsed) {
-    const std::vector<Chord> cells = chordsOf(buildPalette(browsed, project));
+    Palette offered = buildPalette(browsed, project);
+    offered.cells.erase(std::remove_if(offered.cells.begin(), offered.cells.end(),
+                                       [](const PaletteCell& c) { return c.tier == kPaletteExtendedTier; }),
+                        offered.cells.end());
+    const std::vector<Chord> cells = chordsOf(offered);
     const auto blend = relatedness(reference, cells, project, browsed, RelationMode::Blend);
     REQUIRE(blend.size() == cells.size());
     const auto ranked = suggestNext(&reference, project, browsed, Style::Pop, 100000);

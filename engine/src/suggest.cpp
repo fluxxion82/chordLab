@@ -111,6 +111,9 @@ std::vector<Candidate> collectCandidates(const Key& projectKey, const Key& brows
                                          const std::vector<AppliedChord>& applied) {
     std::vector<Candidate> out;
     for (const PaletteCell& cell : buildPalette(browsedKey, projectKey).cells) {
+        if (cell.tier == kPaletteExtendedTier) {
+            continue;  // the extended row is for playing, not for suggesting (palette.h)
+        }
         if (!listed(out, cell.chord)) {
             out.push_back(Candidate{cell.chord, cell.symbol, cell.roman, nullptr});
         }

@@ -9,8 +9,13 @@
 namespace chordlab {
 
 /// Number of rows in a palette grid: tier 0 is the power chord, 1 the triad, 2 the sixth/seventh,
-/// 3 the seventh/add9 and 4 the colour row (ninths, #11 chords, 6/9, suspended chords).
-constexpr int kPaletteTiers = 5;
+/// 3 the seventh/add9, 4 the colour row (ninths, #11 chords, 6/9, suspended chords) and 5 the extended row
+/// (elevenths, thirteenths, altered dominants).
+constexpr int kPaletteTiers = 6;
+
+/// The extended row (tier 5). Its cells can be played and dropped like any other, but are no suggestions and no
+/// Fit candidates (suggest.h): their five spread notes fit almost any melody, so they would crowd the list.
+constexpr int kPaletteExtendedTier = 5;
 
 /// The row of the diatonic triads (tier 1): the tier the snapshot's `homeTriads` entries carry.
 constexpr int kPaletteTriadTier = 1;
@@ -48,6 +53,7 @@ struct Palette {
 ///   key and not already used in the column.
 /// - Tier 4 is the first of [9, maj9, m9, mMaj9, maj7#11, 7#11, 69, 7sus4, sus4, sus2] fully in the browsed
 ///   key and not already used in the column.
+/// - Tier 5 is the first of [13, maj13, m13, m11, 7b9, 7b13, 7#9, 11, 13sus4] fully in the browsed key.
 /// The tonic column (degree 0) leads with the browsed mode's characteristic chord in the tier that chord
 /// belongs to, ahead of that tier's list: Mixolydian `7` in tier 2 (so C Mixolydian shows C7 over C6) and
 /// Lydian `maj7#11` in tier 4 (CΔ7#11 over CΔ9). Dorian's m6, harmonic minor's mMaj7 and melodic minor's

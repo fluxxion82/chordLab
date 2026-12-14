@@ -31,7 +31,7 @@ constexpr std::array<StyledSuffix, 3> kSymbolOverrides{{
 
 /// Numeral suffixes: the minor quality moves into the numeral's case, so `m`, `m6`, `m7`, `mΔ7`,
 /// `madd9`, `m9` and `mΔ9` drop their `m`; the diminished qualities follow the style.
-constexpr std::array<StyledSuffix, 26> kNumeralSuffixes{{
+constexpr std::array<StyledSuffix, 39> kNumeralSuffixes{{
     {"5", "5", "5"},
     {"maj", "", ""},
     {"min", "", ""},
@@ -58,6 +58,19 @@ constexpr std::array<StyledSuffix, 26> kNumeralSuffixes{{
     {"maj7#11", "Δ7#11", "Δ7#11"},
     {"mMaj9", "Δ9", "Δ9"},
     {"7#11", "7#11", "7#11"},
+    {"11", "11", "11"},
+    {"m11", "11", "11"},
+    {"13", "13", "13"},
+    {"maj13", "Δ13", "Δ13"},
+    {"m13", "13", "13"},
+    {"13sus4", "13sus4", "13sus4"},
+    {"7b5", "7b5", "7b5"},
+    {"7#5", "7#5", "7#5"},
+    {"7b9", "7b9", "7b9"},
+    {"7#9", "7#9", "7#9"},
+    {"7b13", "7b13", "7b13"},
+    {"7#5b9", "7#5b9", "7#5b9"},
+    {"7#5#9", "7#5#9", "7#5#9"},
 }};
 
 std::string_view pick(const StyledSuffix& suffix, SymbolStyle style) {
@@ -124,6 +137,9 @@ int chordToneDegree(const ChordType& type, int semitones) {
     }
     if (interval == 9 && !perfectFifth && hasIntervalClass(type, 6)) {
         return 6;  // the diminished seventh of dim7
+    }
+    if (interval == 3 && hasIntervalClass(type, 4)) {
+        return 1;  // the sharp ninth of 7#9 and 7#5#9: the major third is there
     }
     return majorDegreeOfInterval(interval);
 }

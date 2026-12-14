@@ -291,7 +291,7 @@ TEST_CASE("snapshot: empty document") {
 TEST_CASE("snapshot: palette carries the C major grid with Klimper symbols, numerals, families and voicings") {
     const DocumentStore store;
     const json snap = snapshot(store);
-    CHECK(snap.at("palette").at("tiers") == 5);
+    CHECK(snap.at("palette").at("tiers") == 6);
     CHECK(tierSymbols(snap, 1) == std::vector<std::string>{"C", "Dm", "Em", "F", "G", "Am", "Bmb5"});
 
     const json c = cellAt(snap, 0, 1);
@@ -3450,7 +3450,9 @@ TEST_CASE("snapshot presets: every record in table order, constant but for fits"
     const json& presets = snap.at("presets");
     REQUIRE(presets.is_array());
     REQUIRE(presets.size() == allPresets().size());
-    CHECK(presets.at(0) == json({{"id", "axis"},
+    const auto axis = std::find_if(presets.begin(), presets.end(), [](const json& p) { return p.at("id") == "axis"; });
+    REQUIRE(axis != presets.end());
+    CHECK(*axis == json({{"id", "axis"},
                                  {"name", "Axis"},
                                  {"genre", "Pop"},
                                  {"tonality", "Major"},
@@ -4179,16 +4181,16 @@ TEST_CASE("heardJson: after the hands lift the chord stays, unheld, and loose no
 }
 
 TEST_CASE("heardJson: a held non-chord-tone reads by spell() while chord tones keep the chord's spelling") {
-    // E7 plus C#/Db (61): the chord stays latched and held, 61 is not one of its tones.
-    const Listener l = holding({64, 68, 71, 74, 61});
+    // E7 plus Eb/D# (63): the chord stays latched and held, 63 is not one of its tones.
+    const Listener l = holding({64, 68, 71, 74, 63});
     const json c = json::parse(heardJson(l, key('C', 0, Mode::Ionian)));
     CHECK(c["chordHeld"] == true);
     CHECK(c["chord"]["symbol"] == "E7");
-    CHECK(heldNames(c) == std::vector<std::string>{"Db", "E", "G#", "B", "D"});
-    const json d = json::parse(heardJson(l, key('D', 0, Mode::Ionian)));
+    CHECK(heldNames(c) == std::vector<std::string>{"Eb", "E", "G#", "B", "D"});
+    const json d = json::parse(heardJson(l, key('E', 0, Mode::Ionian)));
     CHECK(d["chordHeld"] == true);
     CHECK(d["chord"]["symbol"] == "E7");
-    CHECK(heldNames(d) == std::vector<std::string>{"C#", "E", "G#", "B", "D"});
+    CHECK(heldNames(d) == std::vector<std::string>{"D#", "E", "G#", "B", "D"});
 }
 
 TEST_CASE("heardJson: the project key changes the spellings, never the heard key") {

@@ -24,6 +24,12 @@ enum ChordSymbol {
     "dim7": "diminished seventh", "mMaj7": "minor major seventh", "augMaj7": "augmented major seventh",
     "add9": "add nine", "madd9": "minor add nine", "9": "ninth", "maj9": "major ninth", "m9": "minor ninth",
     "69": "six nine", "7sus4": "seventh suspended fourth",
+    "maj7#11": "major seventh sharp eleven", "mMaj9": "minor major ninth", "7#11": "seventh sharp eleven",
+    "11": "eleventh", "m11": "minor eleventh", "13": "thirteenth", "maj13": "major thirteenth",
+    "m13": "minor thirteenth", "13sus4": "thirteenth suspended fourth", "7b5": "seventh flat five",
+    "7#5": "seventh sharp five", "7b9": "seventh flat nine", "7#9": "seventh sharp nine",
+    "7b13": "seventh flat thirteen", "7#5b9": "seventh sharp five flat nine",
+    "7#5#9": "seventh sharp five sharp nine",
   ]
 
   /// Spoken form of a chord for accessibility: "C major", "F sharp half-diminished seventh". The root is

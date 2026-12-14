@@ -23,7 +23,7 @@ constexpr int kMinVoicingOctave = -1;
 constexpr int kMaxVoicingOctave = 1;
 
 /// Number of inversions of `chord`: its number of distinct pitch classes (two for a power chord, three
-/// for a triad, four for a seventh, five for a ninth). Inversion 0 is root position and inversion
+/// for a triad, four for a seventh, five for a ninth or a thirteenth). Inversion 0 is root position and inversion
 /// `inversionCount(chord) - 1` has the last chord tone in the bass. `chord.type` must be non-null.
 int inversionCount(const Chord& chord);
 
@@ -40,10 +40,10 @@ int inversionCount(const Chord& chord);
 /// lifted note ends less than an octave above the bass, and the bass is at most the root plus the type's
 /// largest interval `span`, the root below `lowest + 12`, so every note is at most
 /// `min(highest + 11, lowest + span + 22) + 12 * octave`. At the default range that is `span + 82`: a
-/// type spanning at most 14 semitones (every dictionary type but the sharp elevenths) stays inside
+/// type spanning at most 14 semitones (every type up to the ninths) stays inside
 /// `60 + 12 * octave`..`96 + 12 * octave`; the sharp-eleventh types (span 18) reach at most
 /// `100 + 12 * octave` (`7#11` and `maj7#11` on B in fourth inversion top out at 99, 111 at octave +1);
-/// nothing exceeds 112. A range narrower than the default may see the top note up to eleven semitones
+/// the thirteenths (span 21) are the widest and reach at most `103 + 12 * octave`, so nothing exceeds 115. A range narrower than the default may see the top note up to eleven semitones
 /// above the register for any type.
 /// The range must satisfy `closeVoicing`'s conditions and, so that every octave and inversion stays
 /// inside 0..127 (`highest + 11 + 12 <= 126`), leave an octave below `lowest` and two above `highest`

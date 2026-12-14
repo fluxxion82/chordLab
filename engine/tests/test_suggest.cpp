@@ -435,7 +435,14 @@ TEST_CASE("the full candidate list is the palette, the applied chords and the bo
     for (const Suggestion& x : s) {
         CHECK(seen.insert(x.label).second);
     }
-    const Palette p = buildPalette(kCIonian, kCIonian);
+    Palette p = buildPalette(kCIonian, kCIonian);
+    const auto extended = std::stable_partition(p.cells.begin(), p.cells.end(),
+                                                [](const PaletteCell& c) { return c.tier != kPaletteExtendedTier; });
+    CHECK(extended != p.cells.end());
+    for (auto it = extended; it != p.cells.end(); ++it) {
+        CHECK(find(s, it->chord) == nullptr);  // the extended row is no suggestion (palette.h)
+    }
+    p.cells.erase(extended, p.cells.end());
     CHECK(s.size() == p.cells.size() + appliedChords(kCIonian).size() + 4);
     for (const PaletteCell& cell : p.cells) {
         CAPTURE(cell.symbol);

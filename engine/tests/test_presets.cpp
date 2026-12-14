@@ -43,13 +43,23 @@ const Preset& preset(std::string_view id) {
 
 // ---- The table ----
 
-TEST_CASE("presets: the 29 records of the plan, in table order, with unique ids") {
+TEST_CASE("presets: every record, in table order, with unique ids") {
     const std::vector<std::string> expected{
-        "axis",          "sensitive",     "doo-wop",     "three-chord", "pachelbel",  "mixolydian-rock",
-        "classic-rock",  "power-ballad",  "blues-12",    "blues-quick", "ii-v-i",     "i-vi-ii-v",
-        "iii-vi-ii-v",   "minor-ii-v-i",  "folk-i-iv-i-v", "country",   "edm-minor",  "edm-major",
-        "edm-minor-2",   "neo-soul",      "rnb-ii-v",    "epic-minor",  "andalusian", "film-minor-iv",
-        "gospel-iii",    "gospel-v7",     "cadential",   "circle",      "lament"};
+        "deep-house", "deep-elevens", "dorian-house", "parallel-ninths", "sus-stabs", "chicago-house",
+        "late-night", "sunset-house", "organ-house", "piano-house", "filter-house", "soulful-house",
+        "gospel-house", "garage-lift", "jazz-house", "phrygian-techno", "semitone-minor", "tritone-pull",
+        "dark-mediants", "warehouse", "dub-techno", "dub-shift", "detroit-stabs", "detroit-strings",
+        "hypnotic-line", "diminished-tension", "whole-tone-haze", "rave-stabs", "peak-time", "melodic-techno",
+        "acid-sharp-nine", "edm-minor", "edm-major", "edm-minor-2", "trance", "future-bass", "drum-and-bass",
+        "ambient-sus", "ambient-thirteenths", "ambient-sixths", "ambient-minor", "axis", "sensitive", "doo-wop",
+        "three-chord", "pachelbel", "royal-road", "major-third-lift", "minor-plagal", "open-add9",
+        "mixolydian-rock", "classic-rock", "power-ballad", "grunge", "sharp-nine-rock", "blues-12",
+        "blues-quick", "minor-blues", "jazz-blues", "ii-v-i", "i-vi-ii-v", "iii-vi-ii-v", "minor-ii-v-i",
+        "tritone-sub", "backdoor", "thirteenth-ii-v-i", "altered-ii-v-i", "altered-minor-ii-v-i",
+        "passing-diminished", "modal-shift", "major-thirds-cycle", "folk-i-iv-i-v", "country", "neo-soul",
+        "rnb-ii-v", "smooth-seven", "neo-soul-turn", "neo-soul-minor", "slow-jam", "funk-vamp", "epic-minor",
+        "andalusian", "film-minor-iv", "heroic-lift", "lydian-float", "minor-mystery", "space-tritone",
+        "gospel-iii", "gospel-v7", "gospel-walk-up", "cadential", "circle", "lament"};
     const std::vector<Preset>& all = allPresets();
     REQUIRE(all.size() == expected.size());
     std::set<std::string> ids;
@@ -57,9 +67,9 @@ TEST_CASE("presets: the 29 records of the plan, in table order, with unique ids"
         CHECK(std::string(all[i].id) == expected[i]);
         CHECK(ids.insert(all[i].id).second);
     }
-    CHECK(std::string(all.front().name) == "Axis");
-    CHECK(std::string(all.front().genre) == "Pop");
-    CHECK(all.front().tonality == Tonality::Major);
+    CHECK(std::string(all.front().name) == "Deep house");
+    CHECK(std::string(all.front().genre) == "House");
+    CHECK(all.front().tonality == Tonality::Minor);
     CHECK(std::string(all.back().name) == "Lament");
     CHECK(std::string(all.back().genre) == "Classical");
     CHECK(all.back().tonality == Tonality::Minor);
@@ -88,8 +98,29 @@ TEST_CASE("presets: every step is well formed for the store") {
     }
 }
 
+TEST_CASE("presets: genres are contiguous, names are unique and no two presets are the same progression") {
+    std::set<std::string> genres;
+    std::set<std::string> names;
+    std::set<std::pair<int, std::string>> progressions;
+    std::string genre;
+    for (const Preset& p : allPresets()) {
+        CAPTURE(std::string(p.id));
+        if (genre != p.genre) {
+            genre = p.genre;
+            CHECK(genres.insert(genre).second);  // a genre heading appears once
+        }
+        CHECK(names.insert(p.name).second);
+        std::string steps;
+        for (const PresetStep& s : p.steps) {
+            steps += std::to_string(s.degree) + "/" + std::to_string(s.alter) + s.typeId + "@" + std::to_string(s.beats) + " ";
+        }
+        CHECK(progressions.insert({static_cast<int>(p.tonality), steps}).second);
+    }
+}
+
 TEST_CASE("presets: lengths are four beats except the two-beat records") {
-    const std::set<std::string> twoBeat{"i-vi-ii-v", "iii-vi-ii-v", "edm-major"};
+    const std::set<std::string> twoBeat{"i-vi-ii-v", "iii-vi-ii-v", "edm-major",
+                                        "passing-diminished", "major-thirds-cycle", "gospel-walk-up"};
     for (const Preset& p : allPresets()) {
         CAPTURE(std::string(p.id));
         for (const PresetStep& s : p.steps) {
@@ -99,7 +130,7 @@ TEST_CASE("presets: lengths are four beats except the two-beat records") {
 }
 
 TEST_CASE("findPreset: known ids, unknown ids") {
-    CHECK(findPreset("axis") == &allPresets().front());
+    CHECK(findPreset("deep-house") == &allPresets().front());
     CHECK(findPreset("lament") == &allPresets().back());
     CHECK(findPreset("") == nullptr);
     CHECK(findPreset("Axis") == nullptr);
@@ -198,32 +229,96 @@ TEST_CASE("presetNumerals: the engine's spelling, C major for Major and Any, A m
     CHECK(blues == "I7 – I7 – I7 – I7 – IV7 – IV7 – I7 – I7 – V7 – IV7 – I7 – V7");
     // Every preset, pinned: the text the UI shows and the docs quote.
     const std::vector<std::pair<std::string, std::string>> pinned{
+        {"deep-house", "i9 – iv9"},
+        {"deep-elevens", "i11 – bVIΔ9 – iv9 – bVII13"},
+        {"dorian-house", "i7 – IV9"},
+        {"parallel-ninths", "i9 – biii9 – iv9 – biii9"},
+        {"sus-stabs", "I11 – bIII11 – bVII11 – IV11"},
+        {"chicago-house", "i7 – iv7 – v7 – iv7"},
+        {"late-night", "i9 – iv9 – iiø7 – V7#5#9"},
+        {"sunset-house", "bVIΔ9 – bVII6/9 – i11 – v7"},
+        {"organ-house", "i9 – bVII9 – bVIΔ7 – V7#9"},
+        {"piano-house", "vi7 – IVΔ9 – Iadd9 – V7sus4"},
+        {"filter-house", "IVΔ7 – iii7 – vi7 – IΔ7"},
+        {"soulful-house", "IVΔ9 – iii7 – vi9 – V11"},
+        {"gospel-house", "I6/9 – bVII9 – IVΔ9 – iv6"},
+        {"garage-lift", "ii9 – V13 – IΔ9 – vi7"},
+        {"jazz-house", "ii11 – V7b9 – IΔ13 – VI7b13"},
+        {"phrygian-techno", "i – bII"},
+        {"semitone-minor", "i – bii"},
+        {"tritone-pull", "i – #iv"},
+        {"dark-mediants", "i – biii – i – bvi"},
+        {"warehouse", "I5 – bII5 – I5 – bVII5"},
+        {"dub-techno", "i9 – i11"},
+        {"dub-shift", "i11 – bIIΔ7#11"},
+        {"detroit-stabs", "i7 – bvii7 – bvi7 – bvii7"},
+        {"detroit-strings", "i9 – bVIΔ9 – bVII6/9 – v7"},
+        {"hypnotic-line", "i – iadd9 – i6 – iadd9"},
+        {"diminished-tension", "i – i – vii°7 – vii°7"},
+        {"whole-tone-haze", "I+ – bVII+"},
+        {"rave-stabs", "i – bvi – iv – bvii"},
+        {"peak-time", "i – bVI – iv – V7b9"},
+        {"melodic-techno", "iadd9 – bVIΔ7 – bIIIadd9 – bVIIsus4"},
+        {"acid-sharp-nine", "I7#9 – I7#9 – bIII7#9 – bII7#9"},
+        {"edm-minor", "i – bVI – bIII – bVII"},
+        {"edm-major", "vi – IV – I – V"},
+        {"edm-minor-2", "i – bVII – bVI – bVII"},
+        {"trance", "bVI – bVII – i – i"},
+        {"future-bass", "IVΔ9 – V7sus4 – vi9 – iii7"},
+        {"drum-and-bass", "i9 – bIIIΔ9 – bVII13sus4 – iv11"},
+        {"ambient-sus", "Isus2 – IVadd9 – vi7 – Vsus4"},
+        {"ambient-thirteenths", "IΔ9 – IVΔ13"},
+        {"ambient-sixths", "I6/9 – IV6/9 – vi11 – IVΔ7#11"},
+        {"ambient-minor", "i11 – bVIΔ13"},
         {"axis", "I – V – vi – IV"},
         {"sensitive", "vi – IV – I – V"},
         {"doo-wop", "I – vi – IV – V"},
         {"three-chord", "I – IV – V – IV"},
         {"pachelbel", "I – V – vi – iii – IV – I – IV – V"},
+        {"royal-road", "IVΔ7 – V7 – iii7 – vi7"},
+        {"major-third-lift", "I – III – IV – iv"},
+        {"minor-plagal", "I – IΔ7 – IV – iv6"},
+        {"open-add9", "Iadd9 – Vsus4 – vi7 – IVadd9"},
         {"mixolydian-rock", "I – bVII – IV – IV"},
         {"classic-rock", "I – IV – bVII – IV"},
         {"power-ballad", "I – V – ii – IV"},
+        {"grunge", "I5 – IV5 – bIII5 – bVI5"},
+        {"sharp-nine-rock", "I7#9 – I7#9 – bIII – IV"},
         {"blues-12", "I7 – I7 – I7 – I7 – IV7 – IV7 – I7 – I7 – V7 – IV7 – I7 – V7"},
         {"blues-quick", "I7 – IV7 – I7 – I7 – IV7 – IV7 – I7 – I7 – V7 – IV7 – I7 – V7"},
+        {"minor-blues", "i7 – i7 – i7 – i7 – iv7 – iv7 – i7 – i7 – bVI7 – V7#9 – i7 – V7#9"},
+        {"jazz-blues", "I7 – IV7 – I7 – I7 – IV7 – #iv°7 – I7 – VI7b9 – ii7 – V13 – I7 – V7#5"},
         {"ii-v-i", "ii7 – V7 – IΔ7 – IΔ7"},
         {"i-vi-ii-v", "IΔ7 – vi7 – ii7 – V7"},
         {"iii-vi-ii-v", "iii7 – vi7 – ii7 – V7"},
         {"minor-ii-v-i", "iiø7 – V7 – i7 – i7"},
+        {"tritone-sub", "ii9 – bII7#11 – IΔ9 – IΔ9"},
+        {"backdoor", "ii7 – iv7 – bVII7 – IΔ7"},
+        {"thirteenth-ii-v-i", "ii11 – V13 – IΔ13 – IΔ13"},
+        {"altered-ii-v-i", "ii9 – V7#5#9 – I6/9 – I6/9"},
+        {"altered-minor-ii-v-i", "iiø7 – V7b9 – i6 – iΔ9"},
+        {"passing-diminished", "IΔ7 – bii°7 – ii7 – V7b9"},
+        {"modal-shift", "i11 – i11 – bii11 – i11"},
+        {"major-thirds-cycle", "IΔ7 – bIII7 – bVIΔ7 – VII7 – IIIΔ7 – V7 – IΔ7 – IΔ7"},
         {"folk-i-iv-i-v", "I – IV – I – V"},
         {"country", "I – I – IV – V"},
-        {"edm-minor", "i – bVI – bIII – bVII"},
-        {"edm-major", "vi – IV – I – V"},
-        {"edm-minor-2", "i – bVII – bVI – bVII"},
         {"neo-soul", "IΔ7 – iii7 – vi7 – IVΔ7"},
         {"rnb-ii-v", "ii9 – V7 – IΔ9 – vi7"},
-        {"epic-minor", "i – bVI – bIII – bVII"},
+        {"smooth-seven", "IVΔ7 – III7 – vi7 – I7"},
+        {"neo-soul-turn", "ii9 – V7#5#9 – IΔ9 – VI7b9"},
+        {"neo-soul-minor", "i11 – iv9 – bVII13 – bIIIΔ9"},
+        {"slow-jam", "IΔ9 – VI7b13 – ii9 – V11"},
+        {"funk-vamp", "I9 – I13"},
+        {"epic-minor", "i – bVI – iv – V"},
         {"andalusian", "i – bVII – bVI – V7"},
         {"film-minor-iv", "i – iv – bVII – bIII"},
+        {"heroic-lift", "bVI – bVII – I – I"},
+        {"lydian-float", "I – II"},
+        {"minor-mystery", "i – bvi"},
+        {"space-tritone", "I – #IV"},
         {"gospel-iii", "I – iii – IV – V"},
         {"gospel-v7", "I – IV – I – V7"},
+        {"gospel-walk-up", "IV – #iv°7 – I – VI7b9"},
         {"cadential", "I – IV – V – I"},
         {"circle", "I – IV – vii° – iii – vi – ii – V – I"},
         {"lament", "i – bVII – bVI – V"},

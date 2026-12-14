@@ -29,13 +29,15 @@ final class ChordSymbolTests: XCTestCase {
   }
 
   func testSpokenNameOfAnUnknownTypeReadsTheSuffix() {
-    XCTAssertEqual(ChordSymbol.spokenName(symbol: "C13", type: "13"), "C 13")
+    XCTAssertEqual(ChordSymbol.spokenName(symbol: "C15", type: "15"), "C 15")
     XCTAssertEqual(ChordSymbol.spokenName(symbol: "Ebx", type: "x"), "E flat x")
   }
 
   func testEveryDictionaryTypeHasASpokenQuality() {
     let types = ["5", "maj", "min", "dim", "aug", "sus2", "sus4", "6", "m6", "maj7", "7", "m7", "m7b5", "dim7",
-                 "mMaj7", "augMaj7", "add9", "madd9", "9", "maj9", "m9", "69", "7sus4"]
+                 "mMaj7", "augMaj7", "add9", "madd9", "9", "maj9", "m9", "69", "7sus4",
+                 "maj7#11", "mMaj9", "7#11", "11", "m11", "13", "maj13", "m13", "13sus4", "7b5", "7#5", "7b9", "7#9",
+                 "7b13", "7#5b9", "7#5#9"]
     for type in types {
       XCTAssertNotNil(ChordSymbol.spokenQualities[type], type)
     }

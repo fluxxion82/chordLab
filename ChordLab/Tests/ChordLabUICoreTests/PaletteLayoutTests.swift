@@ -16,16 +16,16 @@ final class PaletteLayoutTests: XCTestCase {
     PaletteJSON(tiers: tiers, cells: cells)
   }
 
-  /// Five tiers with one cell each in column 0, named after their tier.
+  /// Six tiers with one cell each in column 0, named after their tier.
   private var fiveTierPalette: PaletteJSON {
-    palette(tiers: 5, cells: (0..<5).map { cell(degree: 0, tier: $0, symbol: "t\($0)") })
+    palette(tiers: 6, cells: (0..<6).map { cell(degree: 0, tier: $0, symbol: "t\($0)") })
   }
 
   func testDiatonicRowsPutThePowerRowOnTopThenTiers4To1() {
     let rows = PaletteLayout.diatonicRows(fiveTierPalette)
-    XCTAssertEqual(rows.map(\.tier), [0, 4, 3, 2, 1])
-    XCTAssertEqual(rows.map(\.label), ["power", "colour", "7 / add9", "6 / 7", "triads"])
-    XCTAssertEqual(rows.map { $0.cells[0]?.symbol }, ["t0", "t4", "t3", "t2", "t1"], "each row holds its own tier")
+    XCTAssertEqual(rows.map(\.tier), [0, 5, 4, 3, 2, 1])
+    XCTAssertEqual(rows.map(\.label), ["power", "11 / 13", "colour", "7 / add9", "6 / 7", "triads"])
+    XCTAssertEqual(rows.map { $0.cells[0]?.symbol }, ["t0", "t5", "t4", "t3", "t2", "t1"], "each row holds its own tier")
   }
 
   func testDiatonicRowsCoverEveryTierBelowTheCount() {

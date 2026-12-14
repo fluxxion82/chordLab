@@ -8,7 +8,7 @@ struct PaletteRow: Equatable {
 }
 
 /// The palette's geometry and row order, pure so it is tested. Rows: the diatonic grid shows the power
-/// row (tier 0) on top, then tiers 4…1 so the triads are the bottom row as in Klimper; the applied grid
+/// row (tier 0) on top, then tiers 5…1 so the triads are the bottom row as in Klimper; the applied grid
 /// shows `V7/x` (tier 1) over `vii°7/x` (tier 0). Snapshot tier numbers are untouched: this is display
 /// order only. Each row is the label gutter, a gap, then the seven columns with a gap between them:
 /// `rowWidth`. Cell size: the largest square whose row fits the width and whose `rows` rows (with the
@@ -26,7 +26,8 @@ enum PaletteLayout {
     case 1: return "triads"
     case 2: return "6 / 7"
     case 3: return "7 / add9"
-    default: return "colour"
+    case 4: return "colour"
+    default: return "11 / 13"
     }
   }
 
