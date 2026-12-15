@@ -437,12 +437,13 @@ struct Scenario {
       h.observed["key held while following"] = state.isKeepingPreviewAlive
       state.recording = true
       let cell = state.snapshot?.palette.cells.first
-      if let cell { state.pressCell(cell) }
+      let followingToken = cell.flatMap { state.pressCell($0) }
       h.observed["held while following"] = state.heldCellId != nil
       h.observed["kept alive while following"] = state.isKeepingPreviewAlive
       state.applyLinkState(json: h.json("link-state-follower.json") { $0["following"] = NSNull() })
       h.observed["a start left while following"] = shell.sent.contains { Self.isPreviewStart($0) }
-      if let cell { state.releaseCell(cell, PressRelease(reason: .buttonUp, heldSeconds: 0.6)) }
+      h.observed["a token while following"] = followingToken != nil
+      if let cell { state.releaseCell(cell, PressRelease(reason: .buttonUp, heldSeconds: 0.6), token: followingToken ?? 1) }
       h.observed["held at the end"] = state.heldCellId != nil
       state.recording = false
       func starts(_ press: () -> Void) -> [[String: Any]] {
@@ -470,6 +471,7 @@ struct Scenario {
       h.check(h.observed["a start left while following"] == false, "no preview start left")
       h.check(r.shell.sent.contains { $0.tag == kMsgTagPanic }, "Panic left")
       h.check(h.observed["held while following"] == false, "the retained press held no cell")
+      h.check(h.observed["a token while following"] == false, "the press while following returned no token")
       h.check(h.observed["kept alive while following"] == false && h.observed["key held while following"] == false,
               "no keep-alive timer ran for a refused hold (a cell, a key, a roll note)")
       h.check(h.observed["held at the end"] == false, "nothing is held after the release")
@@ -681,6 +683,12 @@ struct Scenario {
     .custom(name: "generate-state", sizes: [ViewHarness.sizes[0]]) { h, _ in h.checkGenerateState() },
     // The editing shortcuts while text is edited (TextKeys.swift): both key routes, no render, one size.
     .custom(name: "text-keys", sizes: [ViewHarness.sizes[0]]) { h, _ in h.checkTextKeys() },
+    // Swapping the selected chord for a palette, applied or Home cell's (SwapChords.swift; swap plan D3, R2–R4): the
+    // ⌥-press, its release and Record, the target checks, the menu's Replace; no render, one size.
+    .custom(name: "swap-chords", sizes: [ViewHarness.sizes[0]]) { h, _ in h.checkSwapChords() },
+    // A real Home cell in the real editor, driven by window events through NSApp.sendEvent (the root's monitor, the
+    // press logic, the cell): a plain click, an ⌥-click, Record, a focus loss mid-press, the cell's menu.
+    .custom(name: "swap-hosted", sizes: [ViewHarness.sizes[0]]) { h, _ in h.checkSwapHostedCell() },
   ]
 }
 

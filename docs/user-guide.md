@@ -213,7 +213,8 @@ pulse (a beat in 4/4 and 3/4, a dotted quarter in 6/8, 9/8 and 12/8, an eighth i
 bar line, with the bar number beside it. The bars count from the start of the progression, whatever the
 chords' lengths.
 
-- Drop a palette or home cell anywhere on the bar to append the chord. A new chord lasts the new-chord
+- Drop a palette or home cell anywhere on the bar to append the chord. To swap a block's chord for another in
+  place, see **Swap a chord** under [Palette](#palette). A new chord lasts the new-chord
   length: one bar of the meter (4 beats in 4/4, 3 in 3/4 and 6/8, 3.5 in 7/8) unless you chose another
   with **Length**; the drag preview is that wide. The new chord
   is selected, so the suggestions and the palette relations read from it at once.
@@ -309,6 +310,17 @@ C harmonic minor. Its chords are for playing and dropping; the Next strip and th
   engine off), nothing ends and nothing sounds. A hold made by touch (a Sidecar screen, where macOS
   reports no mouse button) is kept alive for one minute at most; after that, release and press again.
 - Drag a cell to the sequence bar to append it.
+- **Swap a chord** for a cell's chord, in place: select the block in the sequence bar, then right-click (or ⌃-click) the
+  cell and choose **Replace Fm7** (the item names the selected chord), or ⌥-click the cell. An ⌥-click sounds the
+  cell as any press does and swaps when you release the mouse, so you can ⌥-click one cell after another to hear
+  each in the progression. The block keeps its place, length, velocity and section, and the notes on your tracks
+  stay as they are; its voicing goes back to automatic, since an inversion chosen for the old chord means nothing
+  for the new one. Each swap is one undo step. With several blocks selected, the swap acts on the anchor (the
+  brighter-ringed block) only. With no block selected, the menu item is greyed out and an ⌥-click only sounds the
+  cell. An ⌥-click never records, even with Record on. Swapping a block for the chord it already has changes nothing
+  and adds no undo step, so a voicing you set stays. Dragging a cell with ⌥ held still appends it, as any
+  drag does. Home-row cells and applied chords swap the same way. While a block is selected, a cell's tip ends with
+  "⌥-click or right-click: replace Fm7".
 - Rest the mouse on a cell for a tip with its notes, function, tension, any notes outside the project
   key, and its relation to the reference chord.
 - A filled circle is entirely in the project key; a ring borrows at least one note from outside it.
@@ -406,7 +418,7 @@ the set.
 
 ## Presets
 
-**Presets** in the transport row opens a list of 93 progressions (house, techno, EDM, ambient, pop,
+**Presets** in the transport row opens a list of 79 progressions (house, techno, EDM, ambient, pop,
 rock, blues, jazz, folk and country, R&B and neo-soul, film, gospel, classical). Each row shows the preset's name and its
 roman numerals.
 

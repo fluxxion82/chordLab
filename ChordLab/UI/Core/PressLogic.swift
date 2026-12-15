@@ -12,7 +12,8 @@ public struct PressRelease: Equatable {
     case dragged
     /// A newer press began before this one was released (its up was missed, or the events coalesced).
     case superseded
-    /// The view went away mid-press.
+    /// The view went away mid-press, or the press was cancelled (`MouseButton.pressCancelled`: the window resigned key
+    /// or the application resigned active), as a fit row's press ends then.
     case disappeared
   }
 
@@ -35,12 +36,14 @@ public struct PressRelease: Equatable {
 /// held time from the events' timestamps; a new press while one is still counted as held (its up was missed,
 /// the state's keep-alive has long released it) first releases that one as superseded; an earlier press's drag
 /// never touches a new press (`pressDragged` is per press). A release is also owed when the press turns into a
-/// drag, when the button is up, and on disappearance; when several apply in one update, a drag, a newer press
-/// or a disappearance wins over the button-up, so a press that became a drag never reads as a click.
-/// `release` never comes without a `press` before it, and never twice.
+/// drag, when it is cancelled (focus loss: `.disappeared`), when the button is up, and on disappearance; when several
+/// apply in one update, a drag, a cancel, a newer press or a disappearance wins over the button-up, so a press that
+/// became a drag or was cancelled never reads as a click.
+/// `release` never comes without a `press` before it, and never twice. A press carries the modifier keys its own down
+/// went with (`MouseButton.pressModifiers`, swap plan R2), so a coalesced down and up still say whether ⌥ was held.
 public struct PressLogic: Equatable {
   public enum Event: Equatable {
-    case press
+    case press(PressModifiers)
     case release(PressRelease)
   }
 
@@ -58,13 +61,16 @@ public struct PressLogic: Equatable {
       }
       if let point = new.pressLocation, region.contains(point) {
         pressed = true
-        events.append(.press)
+        events.append(.press(new.pressModifiers))
       }
     }
     // A press still held here is `new`'s latest press, so its timestamps are the ones to read.
     if pressed && new.pressDragged {
       pressed = false
       events.append(.release(PressRelease(reason: .dragged)))
+    } else if pressed && new.pressCancelled {
+      pressed = false
+      events.append(.release(PressRelease(reason: .disappeared)))
     } else if pressed && !new.isDown {
       pressed = false
       events.append(.release(PressRelease(reason: .buttonUp, heldSeconds: new.heldSeconds ?? 0)))

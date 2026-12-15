@@ -133,8 +133,12 @@ extension View {
     modifier(HoverTip(id: id, delay: delay, suppressed: suppressed, preferAbove: preferAbove, tip: tip))
   }
 
-  /// Draws the hover tips of this view tree (`TipHost`); applied once, at the editor's root.
-  func tipHost() -> some View { modifier(TipHost()) }
+  /// Draws the hover tips of this view tree (`TipHost`); applied once, at the editor's root. `onLeftMouseDown` is
+  /// called from each left-button down event in the window, before any view sees the press, with the button as it is
+  /// after that down (swap plan review finding 1: the editor takes what a cell press needs at the event itself).
+  func tipHost(onLeftMouseDown: (@MainActor (MouseButton) -> Void)? = nil) -> some View {
+    modifier(TipHost(onLeftMouseDown: onLeftMouseDown))
+  }
 }
 
 /// The editor's root: tracks the pointer in the root's space (`PointerTracker`) and draws the published
@@ -144,7 +148,10 @@ extension View {
 /// on a down, an up and the first move past the drag threshold, never per mouse move), with the root named
 /// `MouseButton.coordinateSpace` so a view can place the press against its own frame. Kept in a modifier
 /// of its own so that the pointer's state, which changes on every mouse move, re-renders only the overlay.
+/// When the window resigns key or the application resigns active mid-press, the press is cancelled
+/// (`MouseButton.cancel`), so the pressed view ends it then and an up delivered later commits nothing.
 struct TipHost: ViewModifier {
+  var onLeftMouseDown: (@MainActor (MouseButton) -> Void)? = nil
   @State private var pointer: CGPoint?
   @State private var button = MouseButton()
 
@@ -152,7 +159,7 @@ struct TipHost: ViewModifier {
     content
       .environment(\.mouseButton, button)
       .coordinateSpace(name: MouseButton.coordinateSpace)   // what `pressLocation` and a cell's frame are in
-      .background(PointerTracker(onPointer: { pointer = $0 }, onButton: { button = $0 }))
+      .background(PointerTracker(onPointer: { pointer = $0 }, onButton: { button = $0 }, onDown: onLeftMouseDown))
       .overlayPreferenceValue(TipPreferenceKey.self) { items in TipOverlay(items: items, pointer: pointer) }
   }
 }
@@ -163,22 +170,27 @@ struct TipHost: ViewModifier {
 /// (`onContinuousHover`) missed moves, and every move over the palette's and the strip's scroll views,
 /// in the harness. Nil when the pointer leaves, on any mouse-down in the window (every tip comes down), when
 /// the application resigns active and when the window resigns key. It also reports the left button
-/// (`MouseButton`: down and up with their event timestamps, and the press's first move past the drag threshold) from the same events,
-/// whenever that state changes. It takes no clicks and passes every event on.
+/// (`MouseButton`: down and up with their event timestamps, the keys the down went with (⌥, ⌃), and the press's
+/// first move past the drag threshold) from the same events, whenever that state changes. It takes no clicks and
+/// passes every event on. A left-button down is also handed to `onDown` at once, from the event; on window or
+/// application resignation a press in progress is cancelled.
 private struct PointerTracker: NSViewRepresentable {
   let onPointer: (CGPoint?) -> Void
   let onButton: (MouseButton) -> Void
+  let onDown: (@MainActor (MouseButton) -> Void)?
 
   func makeNSView(context: Context) -> PointerTrackingView {
     let view = PointerTrackingView()
     view.onPointer = onPointer
     view.onButton = onButton
+    view.onDown = onDown
     return view
   }
 
   func updateNSView(_ view: PointerTrackingView, context: Context) {
     view.onPointer = onPointer
     view.onButton = onButton
+    view.onDown = onDown
   }
 
   static func dismantleNSView(_ view: PointerTrackingView, coordinator: ()) { view.stop() }
@@ -187,6 +199,7 @@ private struct PointerTracker: NSViewRepresentable {
 private final class PointerTrackingView: NSView {
   var onPointer: ((CGPoint?) -> Void)?
   var onButton: ((MouseButton) -> Void)?
+  var onDown: (@MainActor (MouseButton) -> Void)?
   private var button = MouseButton()
   private var monitor: Any?
   private var observers: [NSObjectProtocol] = []
@@ -206,7 +219,12 @@ private final class PointerTrackingView: NSView {
       return event
     }
     let center = NotificationCenter.default
-    let forget: (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.onPointer?(nil) } }
+    let forget: (Notification) -> Void = { [weak self] _ in
+      MainActor.assumeIsolated {
+        self?.onPointer?(nil)
+        self?.cancelPress()
+      }
+    }
     observers = [center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main, using: forget),
                  center.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main, using: forget)]
   }
@@ -218,12 +236,27 @@ private final class PointerTrackingView: NSView {
     observers = []
   }
 
+  /// Focus loss mid-press (swap plan review finding 2): the press ends without its up (`MouseButton.cancel`), and an up
+  /// delivered to the window later belongs to no press.
+  private func cancelPress() {
+    let before = button
+    button.cancel()
+    if button != before { onButton?(button) }
+  }
+
   private func track(_ event: NSEvent) {
     guard let window, event.window === window else { return }
     let point = convert(event.locationInWindow, from: nil)
     let before = button
     switch event.type {
-    case .leftMouseDown: button.down(at: point, time: event.timestamp)
+    case .leftMouseDown:
+      // The keys held at this down, from the down's own flags (swap plan R2): a cell's press may be delivered after
+      // the button and the key are up, so the class's current `NSEvent.modifierFlags` would read the wrong moment.
+      var modifiers: PressModifiers = []
+      if event.modifierFlags.contains(.option) { modifiers.insert(.option) }
+      if event.modifierFlags.contains(.control) { modifiers.insert(.control) }
+      button.down(at: point, time: event.timestamp, modifiers: modifiers)
+      onDown?(button)   // before any view sees the press (swap plan review finding 1)
     case .leftMouseDragged: button.dragged(to: point)
     case .leftMouseUp: button.up(time: event.timestamp)
     default: break
