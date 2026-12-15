@@ -15,7 +15,11 @@ import Foundation
 /// can tell whether the press is its own. A down with the button already down (its up was missed)
 /// counts as a new press. `pressTime` and `releaseTime` are the latest press's down and up in the events' own
 /// clock (`NSEvent.timestamp`), so a press's duration (`heldSeconds`) does not depend on when, or in how many
-/// updates, SwiftUI delivers the change (strip editing design D9: Record).
+/// updates, SwiftUI delivers the change (strip editing design D9: Record). `pressModifiers` are the keys held at the
+/// latest press's down, read from that down event's own flags (swap plan R2): SwiftUI may deliver the change after the
+/// button (and the key) are back up, so a flag read later could belong to another moment. `pressCancelled` says the
+/// latest press was cancelled (`cancel()`: the window resigned key or the application resigned active mid-press), so a
+/// view ends it without a button-up and an up that arrives later belongs to no press.
 public struct MouseButton: Equatable {
   /// The name of the coordinate space `pressLocation` is in: the editor root's, which `TipHost` names
   /// and the root's event monitor reports in. A view reads its own frame `in: .named(coordinateSpace)`.
@@ -32,6 +36,10 @@ public struct MouseButton: Equatable {
   /// seconds since boot); `releaseTime` is nil while that press is held (and before any up).
   public private(set) var pressTime: TimeInterval = 0
   public private(set) var releaseTime: TimeInterval?
+  /// The modifier keys held when the latest press went down (per press, never carried into the next one).
+  public private(set) var pressModifiers: PressModifiers = []
+  /// Whether the latest press was cancelled before its up (per press, never carried into the next one).
+  public private(set) var pressCancelled = false
 
   /// The latest press's down-to-up time; nil while it is held, or before any press.
   public var heldSeconds: TimeInterval? { releaseTime.map { max(0, $0 - pressTime) } }
@@ -40,7 +48,7 @@ public struct MouseButton: Equatable {
 
   public init() {}
 
-  public mutating func down(at point: CGPoint, time: TimeInterval = 0) {
+  public mutating func down(at point: CGPoint, time: TimeInterval = 0, modifiers: PressModifiers = []) {
     isDown = true
     presses += 1
     pressDragged = false
@@ -48,6 +56,8 @@ public struct MouseButton: Equatable {
     origin = point
     pressTime = time
     releaseTime = nil
+    pressModifiers = modifiers
+    pressCancelled = false
   }
 
   public mutating func dragged(to point: CGPoint) {
@@ -60,9 +70,51 @@ public struct MouseButton: Equatable {
     }
   }
 
+  /// The press in progress ends without its up (swap plan review: focus loss): the button reads up, the press is marked
+  /// cancelled, and its later up records nothing. Nothing when no press is in progress.
+  public mutating func cancel() {
+    guard isDown else { return }
+    isDown = false
+    pressCancelled = true
+    origin = nil
+  }
+
+  /// The button came up at `time`. An up older than the latest down (`time < pressTime`) is a stale event of an earlier
+  /// press delivered after a newer down (swap plan review round 2, finding 2): it ends nothing, so it can never be read
+  /// as the newer press's button-up.
   public mutating func up(time: TimeInterval = 0) {
-    if isDown { releaseTime = time }   // an up with no down records nothing
+    guard isDown else {   // an up with no down records nothing
+      origin = nil
+      return
+    }
+    guard time >= pressTime else { return }
+    releaseTime = time
     isDown = false
     origin = nil
   }
+}
+
+/// How a press began, as a pressable view hands it on (`PressAction.onPress`): the keys its down went with and its
+/// `serial`, the window's press count (`MouseButton.presses`) at that down, which names the down so the state can find
+/// what it took at that very event (`ChordLabState.noteMouseDown`, swap plan review finding 1). `serial` nil: no window
+/// down to look up (a direct call), the state reads its current values.
+public struct PressStart: Equatable {
+  public let modifiers: PressModifiers
+  public let serial: Int?
+
+  public init(modifiers: PressModifiers = [], serial: Int? = nil) {
+    self.modifiers = modifiers
+    self.serial = serial
+  }
+}
+
+/// The modifier keys a press went down with (`MouseButton.pressModifiers`), only those a pressable view acts on: ⌥
+/// makes a palette or home-row press a replace of the selected chord (swap plan R2), and ⌃ makes a left-button down a
+/// secondary click, which opens the cell's menu rather than pressing it (`ChordSwap.pressKind`).
+public struct PressModifiers: OptionSet, Equatable {
+  public let rawValue: Int
+  public init(rawValue: Int) { self.rawValue = rawValue }
+
+  public static let option = PressModifiers(rawValue: 1 << 0)
+  public static let control = PressModifiers(rawValue: 1 << 1)
 }

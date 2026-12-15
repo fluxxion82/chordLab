@@ -94,4 +94,53 @@ final class MouseButtonTests: XCTestCase {
     stray.up(time: 3.0)
     XCTAssertNil(stray.releaseTime, "an up with no down records nothing")
   }
+
+  /// The keys a press went down with are that press's own (swap plan R2): kept through its up, so a down and its up
+  /// delivered together still carry them, and replaced by the next down's.
+  func testModifiersArePerPress() {
+    var button = MouseButton()
+    XCTAssertEqual(button.pressModifiers, [])
+    button.down(at: CGPoint(x: 10, y: 10), time: 1.0, modifiers: [.option])
+    XCTAssertEqual(button.pressModifiers, [.option])
+    button.up(time: 1.2)
+    XCTAssertEqual(button.pressModifiers, [.option], "kept after the up: ⌥ released before the up still counts")
+    button.down(at: CGPoint(x: 10, y: 10), time: 2.0)
+    XCTAssertEqual(button.pressModifiers, [], "a new press without ⌥ carries none")
+    button.down(at: CGPoint(x: 10, y: 10), time: 3.0, modifiers: [.option, .control])
+    XCTAssertEqual(button.pressModifiers, [.option, .control])
+  }
+
+  /// Focus loss mid-press (swap plan review finding 2): `cancel` ends the press without an up; an up delivered later
+  /// records nothing; the next down starts uncancelled; with no press in progress it does nothing.
+  func testCancelEndsThePressWithoutItsUp() {
+    var button = MouseButton()
+    button.cancel()
+    XCTAssertEqual(button, MouseButton(), "nothing to cancel")
+    button.down(at: CGPoint(x: 10, y: 10), time: 1.0, modifiers: [.option])
+    button.cancel()
+    XCTAssertFalse(button.isDown)
+    XCTAssertTrue(button.pressCancelled)
+    XCTAssertNil(button.heldSeconds)
+    let cancelled = button
+    button.up(time: 2.0)
+    XCTAssertEqual(button, cancelled, "the late up changes nothing")
+    button.down(at: CGPoint(x: 10, y: 10), time: 3.0)
+    XCTAssertFalse(button.pressCancelled)
+  }
+
+  /// An up older than the latest down is a stale event of an earlier press (review round 2, finding 2): it ends
+  /// nothing; the press's own up, at or after its down, ends it.
+  func testAnUpOlderThanTheLatestDownEndsNothing() {
+    var button = MouseButton()
+    button.down(at: CGPoint(x: 10, y: 10), time: 1.0)
+    button.down(at: CGPoint(x: 10, y: 10), time: 2.0)               // the first press's up was missed
+    let held = button
+    button.up(time: 1.5)                                              // that up, delivered late
+    XCTAssertEqual(button, held, "the stale up changes nothing")
+    XCTAssertTrue(button.isDown)
+    button.up(time: 2.4)
+    XCTAssertFalse(button.isDown)
+    XCTAssertEqual(button.heldSeconds ?? -1, 0.4, accuracy: 1e-9)
+  }
 }
+

@@ -149,6 +149,14 @@ struct PaletteView: View {
 /// `ChordDragPreview`. The one place these are wired, so the two can not drift apart; the relatedness
 /// look (`RelationStyle`) and the tip's relation line come with it, so home cells get them too. `heard`
 /// draws the heard ring (the grids set it on the cell matching the heard chord; the home row never does).
+///
+/// Swapping the selected chord for this one without a drag (swap plan D3, R2–R4; the decisions are `ChordSwap`'s): a
+/// right-click (or ⌃-click) opens a menu with one item, "Replace Fm7" for the anchor, "Replace selected chord" and
+/// disabled with nothing selected; an ⌥-press previews as any press, never records, and while a chord was selected at its
+/// down replaces it at its own button-up (`ChordLabState.pressCell` / `releaseCell`). Both send the root and type this
+/// cell shows when the menu is built or the press goes down, for the anchor taken then (for a press, at the down event
+/// itself: `ChordLabState.noteMouseDown`), and only while that anchor is still current. While a chord is selected the
+/// tip ends with "⌥-click or right-click: replace Fm7".
 struct PaletteCellControl: View {
   @EnvironmentObject var state: ChordLabState
   let cell: CellJSON
@@ -157,13 +165,20 @@ struct PaletteCellControl: View {
   var heard = false
 
   var body: some View {
+    let target = state.swapTarget   // the anchor as shown now: the menu's and the tip's (swap plan R3)
     PaletteCellView(cell: cell, size: size, labelMode: labelMode, isPressed: state.heldCellId == cell.id,
-                    isHeard: heard, reference: state.snapshot?.relationReference)
+                    isHeard: heard, reference: state.snapshot?.relationReference, swapLine: ChordSwap.tipLine(target))
       .pressAction(circular: true,                                  // the cell's `.contentShape(Circle())`
-                   onPress: { state.pressCell(cell) },
-                   onRelease: { state.releaseCell(cell, $0) })
+                   onPress: { state.pressCell(cell, start: $0) },
+                   onRelease: { state.releaseCell(cell, $0, token: $1) })
       .draggable(ChordRef(root: cell.root, type: cell.type)) {
         ChordDragPreview(cell: cell, labelMode: labelMode, beats: LengthOptions.newChordBeats(state.snapshot?.newChordBeats, meter: state.snapshot?.meter))
+      }
+      .contextMenu {
+        Button(ChordSwap.menuTitle(target)) {
+          if let target { state.replaceChord(target, root: cell.root, type: cell.type) }
+        }
+        .disabled(!ChordSwap.menuEnabled(target))
       }
   }
 }
@@ -185,7 +200,8 @@ struct PaletteCellControl: View {
 /// of each other across the 10-pt spacing; they never overlap. The palette's scroll view widens its
 /// horizontal clip so enlarged edge columns are not cut. A pressed cell is
 /// drawn at full opacity, so the pressed look always shows. `reference` (the snapshot's
-/// `relationReference`) names the chord in the tip's relation line.
+/// `relationReference`) names the chord in the tip's relation line. `swapLine` ends the tip while a chord is selected
+/// (`ChordSwap.tipLine`, swap plan D3).
 ///
 /// The heard chord (`isHeard`, design D15): a 2-pt ring in the accent colour (the switches' on colour),
 /// 2 pt inside the circle's edge, so it reads beside the pressed look's white edge ring rather than under it.
@@ -198,6 +214,7 @@ struct PaletteCellView: View {
   var isPressed = false
   var isHeard = false
   var reference: RelationReferenceJSON? = nil
+  var swapLine: String? = nil
 
   static let dotSize: CGFloat = 6
   /// The heard ring's width and its inset from the circle's edge.
@@ -270,7 +287,7 @@ struct PaletteCellView: View {
                         + (cell.relation.map { ", relation \($0)" } ?? "")
                         + (isHeard ? ", heard" : ""))
     .hoverTip(id: cell.id, suppressed: isPressed) {
-      ChordDetailView(cell: cell, reference: reference)
+      ChordDetailView(cell: cell, reference: reference, swapLine: swapLine)
     }
   }
 }
@@ -316,10 +333,12 @@ struct ChordDragPreview: View {
 /// (A cell carries no "borrowed from" key, only its out-of-key notes; the block tip, whose event has a
 /// `why`, names the key.) With a `relation` the tip ends with "Relation to G7 · 72" and the engine's
 /// `relationText` below it. The numeral is `PaletteViewMode.numeralText`; an applied chord adds "Leads to
-/// Dm (V7/ii)" under the header.
+/// Dm (V7/ii)" under the header. While a chord is selected the last line is `swapLine`, "⌥-click or right-click:
+/// replace Fm7" (swap plan D3).
 struct ChordDetailView: View {
   let cell: CellJSON
   var reference: RelationReferenceJSON? = nil
+  var swapLine: String? = nil
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
@@ -351,6 +370,9 @@ struct ChordDetailView: View {
           Text(HarmonyText.sentenceGlyphs(text)).font(.callout).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
         }
+      }
+      if let swapLine {
+        Text(swapLine).font(.callout).foregroundStyle(.secondary)
       }
     }
     .frame(minWidth: 160, maxWidth: 320, alignment: .leading)

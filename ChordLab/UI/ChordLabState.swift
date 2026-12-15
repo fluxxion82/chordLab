@@ -134,6 +134,16 @@ class ChordLabState: NSObject, ObservableObject {
   /// inserts its chord after the anchor (else at the end), as long as the cell was held. UI state: off whenever
   /// the window opens, never saved.
   @Published var recording = false
+  /// The ⌥ intent of the held cell press (swap plan R2): set when a palette or home-row press goes down with ⌥, tied to
+  /// that press's preview hold (`SwapPress.token`), with the anchor taken at its down when one was selected. Its own
+  /// button-up replaces that anchor; it never records; `syncHold` forgets it as soon as that hold ends any other way (a
+  /// newer press, Panic, the keep-alive's lost release), so a late release of it does nothing.
+  private var swapPress: SwapPress?
+  /// What was taken at the latest left-button down in the editor's window, from the down event itself
+  /// (`noteMouseDown`, swap plan review finding 1): its press count and the chord a cell would replace then. A cell's
+  /// press, which SwiftUI delivers later, reads its target from here (`ChordSwap.downTarget`), so a selection that
+  /// changes in between is not the one replaced.
+  private var swapDown: SwapDown?
   /// While a preview is held (a cell, the roll's note press, a keyboard key), an `extend` for it every
   /// `keepAliveInterval` from a main-run-loop timer in the common modes (so it fires during mouse tracking). The
   /// scheduler ends a preview four seconds of processed audio after its Start or its last applied Extend, so it ends a
@@ -222,24 +232,84 @@ class ChordLabState: NSObject, ObservableObject {
   /// same id (and the scheduler's 4 s watchdog ends a preview whose Stop never arrived; `extend`s every second keep a
   /// held one alive). While this instance follows another ChordLab nothing happens (`LinkGate.allowsHold`): a press the
   /// editor left outstanding holds no cell, runs no keep-alive and leaves nothing for its release or Record.
-  @MainActor func pressCell(_ cell: CellJSON) {
-    guard LinkGate.allowsHold(following: LinkKeys.isFollowing(linkState)) else { return }
+  ///
+  /// `start` is how the press began (`PressStart`, swap plan R2; `ChordSwap.pressKind`): the keys its own down went
+  /// with and the serial naming that down. ⌃ makes it a secondary click, which opens the cell's menu and presses
+  /// nothing; ⌥ previews as any press, never records, and remembers an intent for this hold (`swapPress`) with the
+  /// anchor taken at the down (`swapDown`, `ChordSwap.downTarget`: none when any cell's chord changed since the down,
+  /// so the cell's root and type, read now, are the ones the user clicked whenever there is a target).
+  ///
+  /// Returns the press's token, the id of the preview hold it started (unique per press, never reused), or nil when
+  /// it started nothing; the cell hands the token back with the release (`releaseCell`), so a late release of an
+  /// earlier press on the same cell never ends or commits this one (swap plan review finding 3).
+  @MainActor @discardableResult func pressCell(_ cell: CellJSON, start: PressStart = PressStart()) -> Int? {
+    guard LinkGate.allowsHold(following: LinkKeys.isFollowing(linkState)) else { return nil }
+    let kind = ChordSwap.pressKind(modifiers: start.modifiers,
+                                   target: ChordSwap.downTarget(start, taken: swapDown, now: swapTarget,
+                                                                shownNow: ChordSwap.shownChords(snapshot)))
+    if kind == .menu { return nil }
     targetChords()
-    route(previews.hold(.cell(cell.id), pitches: Array(cell.voicing.filter { (0...127).contains($0) }.prefix(8)),
-                        velocity: 100).outputs)
+    let held = previews.hold(.cell(cell.id), pitches: Array(cell.voicing.filter { (0...127).contains($0) }.prefix(8)),
+                             velocity: 100)
+    route(held.outputs)   // a newer hold: `syncHold` has forgotten any earlier press's intent
+    guard previews.held?.id == held.id else { return nil }
+    if case .optionPreview(let target) = kind {
+      swapPress = SwapPress(token: held.id, root: cell.root, type: cell.type, target: target)
+    }
+    return held.id
   }
 
-  /// Releases `cell` if it is the held one; a cell that was already released (by a press elsewhere, a cancelled
+  /// A left-button down in the editor's window, reported by the root's event monitor from the down event itself,
+  /// before any view sees the press (`TipHost`, swap plan review finding 1): takes the chord a cell would replace now
+  /// and every cell's chord now (`ChordSwap.shownChords`), under the down's press count (`MouseButton.presses`).
+  @MainActor func noteMouseDown(serial: Int) {
+    swapDown = SwapDown(serial: serial, target: swapTarget, shown: ChordSwap.shownChords(snapshot))
+  }
+
+  /// Releases `cell`'s press `token` if it is the held one (its own hold, not a later press of the same cell: swap plan
+  /// review finding 3); a cell that was already released (by a press elsewhere, a cancelled
   /// gesture or disappearance) is ignored, never released twice. `release` says why the press ended and how long
   /// it was held, from the window's event timestamps (`PressRelease`); with Record on, a press that ended with its
   /// own button-up also inserts its chord for that long (`RecordLength`), and a press that became a drag (the drop
   /// appends by itself), was superseded or disappeared records nothing.
-  @MainActor func releaseCell(_ cell: CellJSON, _ release: PressRelease) {
-    guard heldCellId == cell.id else { return }
+  ///
+  /// An ⌥-press (`swapPress`, swap plan R2; `ChordSwap.releaseAction`) never records: its own button-up replaces the
+  /// anchor taken at its down with the chord taken then, when that anchor is still current (swap plan R3: the same
+  /// event is the anchor of the same document, the chords lane is open), after targeting the chords as the block menu
+  /// does; any other end, or an ⌥-press made with nothing selected, sends nothing.
+  @MainActor func releaseCell(_ cell: CellJSON, _ release: PressRelease, token: Int) {
+    guard heldCellId == cell.id, previews.held?.id == token else { return }
+    let outcome = ChordSwap.releaseAction(release, press: swapPress, heldToken: token, now: swapTarget)
+    swapPress = nil
     action {
       releaseHeld()
-      record(cell, release)
+      switch outcome {
+      case .record:
+        record(cell, release)
+      case .replace(let target, let root, let type):
+        targetChords()
+        send(command: ChordSwap.command(target, root: root, type: type), lineage: target.lineage)
+      case .nothing:
+        break
+      }
     }
+  }
+
+  /// The chord a palette or home-row cell would replace now (`ChordSwap.target`, swap plan D3, R3): the anchor, while
+  /// the chords lane is open and this instance follows no other ChordLab; nil otherwise. The cells read it for their
+  /// menu and tip; a press reads it at its down.
+  var swapTarget: SwapTarget? {
+    ChordSwap.target(snapshot: snapshot, lineage: clipboardToken, openLane: openLane,
+                     following: LinkKeys.isFollowing(linkState))
+  }
+
+  /// The cell menu's Replace (swap plan D3, R3, R4): replaces `target`, taken when the menu was built, with `root` /
+  /// `type`, the cell's chord at that time; nothing when `target` is no longer current (`ChordSwap.isCurrent`: removed,
+  /// no longer the anchor, another document, another lane). Targets the chords first, as the block menu does.
+  @MainActor func replaceChord(_ target: SwapTarget, root: Int, type: String) {
+    guard ChordSwap.isCurrent(target, now: swapTarget) else { return }
+    targetChords()
+    send(command: ChordSwap.command(target, root: root, type: type), lineage: target.lineage)
   }
 
   /// Record's insert for a released cell (D9), or nothing (`RecordLength.recordedBeats`): the chord's root and
@@ -310,14 +380,15 @@ class ChordLabState: NSObject, ObservableObject {
     syncHold()
   }
 
-  /// After any change to the book: publishes the held cell, forgets a held fit row whose hold (its token, fit design
-  /// F11) is no longer the one held (another press, the same row pressed again, the keep-alive's lost release, the
-  /// editor closing, panic ended it, so its release does nothing), and runs the keep-alive for the held id (a new hold
-  /// samples the mouse button now) or stops it when nothing is held.
+  /// After any change to the book: publishes the held cell, forgets a cell's replace intent and a held fit row whose
+  /// hold (its token, swap plan R2, fit design F11) is no longer the one held (another press, the same row pressed
+  /// again, the keep-alive's lost release, the editor closing, panic ended it, so its release does nothing), and runs
+  /// the keep-alive for the held id (a new hold samples the mouse button now) or stops it when nothing is held.
   @MainActor private func syncHold() {
     let cell = previews.heldCellId
     if cell != heldCellId { heldCellId = cell }
     if let press = fitPress, press.token != previews.held?.id { fitPress = nil }
+    if let press = swapPress, press.token != previews.held?.id { swapPress = nil }   // swap plan R2
     guard let held = previews.held else {
       stopKeepAlive()
       return

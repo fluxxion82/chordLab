@@ -14,7 +14,7 @@ plug-ins send MIDI and make no sound of their own, so put an instrument after th
   chords, from power chords to thirteenths and altered dominants. Borrow chords from neighbouring keys and parallel modes, with
   out-of-key chords marked. An Applied view shows secondary dominants and leading-tone sevenths.
 - **Sequence.** Chord blocks over a beat ruler: reorder, resize, multi-select, copy and paste, undo. Palette presses
-  can be recorded as blocks. Named, coloured sections. 93 progression presets, transposed into your key.
+  can be recorded as blocks. Named, coloured sections. 79 progression presets, transposed into your key.
 - **Harmony, explained.** Function and tension for every chord, a tension curve, "why" tips on how each chord
   relates to the one before, ranked suggestions for the next chord, and palette cells sized by how related they
   are to the selected chord.

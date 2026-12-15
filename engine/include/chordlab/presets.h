@@ -46,7 +46,7 @@ struct Preset {
     std::vector<PresetStep> steps;
 };
 
-/// The library: the 93 preset records, grouped by
+/// The library: the 79 preset records, grouped by
 /// genre (House, Techno, EDM / Dance, Ambient, Pop, Rock, Blues, Jazz, Folk / Country, R&B / Neo-soul,
 /// Film / Epic, Gospel, Classical) in that order. Constant for a build; the vector and every record in it are stable until
 /// static destruction, so `findPreset`'s pointers into it never go stale.

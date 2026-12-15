@@ -262,7 +262,7 @@ struct SnapshotExtras {
 ///   under `blend` an applied chord better than the population's best is 100, one worse than its worst 0
 ///   (clamped). Their blend provenance is the project key's, as all scoring: an applied chord of the
 ///   browsed key that is not one of `appliedChords(projectKey)` scores as the chromatic chord it is there.
-/// - `presets` (additive, schema still 1; always present, 29 entries): the built-in progression library
+/// - `presets` (additive, schema still 1; always present, 79 entries): the built-in progression library
 ///   (presets.h), every record of `allPresets()` in table order (so grouped by genre), each
 ///   `{id, name, genre, tonality, numerals, fits}`: `id` the handle `loadPreset` takes, `name` and
 ///   `genre` display text (UTF-8: "ii–V–I", "R&B / Neo-soul"), `tonality` `tonalityName` ("Major",

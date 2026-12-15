@@ -113,8 +113,9 @@ struct ContentView: View {
       }
     }
     .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-    // Hover tips (`HoverTip`) are drawn here, over everything and inside the window, never as popovers.
-    .tipHost()
+    // Hover tips (`HoverTip`) are drawn here, over everything and inside the window, never as popovers. Each left-button
+    // down tells the state at once, so a cell's ⌥-press replaces the chord selected at that down (swap plan review).
+    .tipHost(onLeftMouseDown: { state.noteMouseDown(serial: $0.presses) })
     .edgesIgnoringSafeArea(.all)
     .onAppear { state.requestSnapshot() }
     .onDisappear { state.releaseHeld() }      // editor closed mid-press: never leave a note sounding
