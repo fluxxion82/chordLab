@@ -21,6 +21,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -2068,6 +2069,324 @@ TEST_CASE("appendProgression keeps every note; replaceProgression removes every 
     CHECK(store.noteSelection() == NoteSelection{});  // its notes are gone
     REQUIRE(store.undo());
     CHECK(store.doc().tracks == tracks);  // undo brings the notes back
+}
+
+// --- loadIntoSection (section presets D3) ------------------------------------------------
+
+namespace {
+
+using Load = std::vector<std::pair<Chord, double>>;
+
+/// Whether every track of `store` holds its notes in (derived start, pitch, id) order.
+bool notesSorted(const DocumentStore& store) {
+    const auto key = [&](const TrackNote& n) { return std::make_tuple(noteStart(store.doc(), n), n.pitch, n.id); };
+    for (const Track& t : store.doc().tracks) {
+        for (std::size_t i = 1; i < t.notes.size(); ++i) {
+            if (key(t.notes[i]) < key(t.notes[i - 1])) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/// Gives each of the first three chords of `store` a section: "A" (id 1), "B" (id 2), "C" (id 3).
+void sectionPerChord(DocumentStore& store) {
+    REQUIRE(store.addSection(0, "A") == 1);
+    REQUIRE(store.addSection(1, "B") == 2);
+    REQUIRE(store.addSection(2, "C") == 3);
+}
+
+/// Leaves one step on `store`'s redo stack, which a refusal must keep.
+void leaveRedoStep(DocumentStore& store) {
+    store.setVelocity(store.doc().events.front().id, 50);
+    REQUIRE(store.undo());
+}
+
+}  // namespace
+
+TEST_CASE("loadIntoSection Replace: the replaced chords' notes go, inactive ones too; the others keep chord and offset") {
+    DocumentStore store = threeChordsAndBass();
+    sectionPerChord(store);
+    REQUIRE(store.addTrack(TrackRole::Lead) == 2);
+    // Bass: note 1 on C, sounding into F; notes 2 and 3 on F, 3 on its last beat; notes 4 and 5 on G7, 5 on its last
+    // beat. Lead: note 6 on F, note 7 on G7.
+    REQUIRE(store.insertNotes(1, {ns(36, 100, kBar + 500), ns(38, kBar + 200, 480), ns(40, kBar + 3000, 480),
+                                  ns(43, 2 * kBar + 300, 480), ns(45, 2 * kBar + 3500, 200)}) ==
+            std::vector<int>{1, 2, 3, 4, 5});
+    REQUIRE(store.insertNotes(2, {ns(72, kBar, 480), ns(74, 2 * kBar, 480)}) == std::vector<int>{6, 7});
+    std::string refusal;
+    REQUIRE(store.setLength(2, 3.0, &refusal));  // note 3 (offset 3000 of 2880) goes inactive
+    REQUIRE(store.setLength(3, 3.0, &refusal));  // note 5 (offset 3500) too
+    REQUIRE_FALSE(noteActive(store.doc(), noteWithId(store, 3)));
+    REQUIRE_FALSE(noteActive(store.doc(), noteWithId(store, 5)));
+    store.setNoteSelection(1, {2, 4});
+    store.setFitTarget(1, 2);
+    REQUIRE(store.fitTarget() == FitTarget{1, 2});
+    const TrackNote one = noteWithId(store, 1);
+    const TrackNote four = noteWithId(store, 4);
+    const TrackNote five = noteWithId(store, 5);
+    const TrackNote seven = noteWithId(store, 7, 1);
+    const std::int64_t fourStart = noteStart(store.doc(), four);
+    const std::int64_t fiveStart = noteStart(store.doc(), five);
+    // F (three beats) becomes C, F and G7, five beats in all: G7 and its notes move two beats later.
+    const Load steps{{kC, 1.0}, {kF, 1.0}, {kG, 3.0}};
+    refusal = "stale";
+    checkOneStep(store, [&](DocumentStore& s) {
+        CHECK(s.loadIntoSection(2, SectionPlace::Replace, steps, "Axis", &refusal));
+        // Straight after the load, before checkOneStep's undo and redo drop anything themselves.
+        CHECK(s.noteSelection() == NoteSelection{1, {4}});
+        CHECK(s.fitTarget() == FitTarget{});
+    });
+    CHECK(refusal.empty());
+    CHECK(trackIdsOf(store) == std::vector<int>{1, 2});  // the tracks stay
+    CHECK(noteIdsOf(store, 0) == std::vector<int>{1, 4, 5});
+    CHECK(noteIdsOf(store, 1) == std::vector<int>{7});
+    CHECK(noteWithId(store, 1) == one);  // anchor, offset, length, pitch, velocity unchanged
+    CHECK(noteWithId(store, 4) == four);
+    CHECK(noteWithId(store, 5) == five);
+    CHECK(noteWithId(store, 7, 1) == seven);
+    CHECK(noteStart(store.doc(), noteWithId(store, 1)) == 100);  // still sounding into the new chords
+    CHECK(noteStart(store.doc(), noteWithId(store, 4)) == fourStart + 2 * kFeelTicksPerBeat);
+    CHECK(noteStart(store.doc(), noteWithId(store, 5)) == fiveStart + 2 * kFeelTicksPerBeat);
+    CHECK_FALSE(noteActive(store.doc(), noteWithId(store, 5)));  // still inactive
+    CHECK(notesSorted(store));
+    CHECK(store.noteSelection() == NoteSelection{1, {4}});  // note 2 went
+    CHECK(store.fitTarget() == FitTarget{});                // its chord went
+
+    // The first section, four beats of C, becomes two of F: note 1 goes, the rest move two beats earlier; a fit
+    // target on a chord that stays is kept.
+    store.setFitTarget(1, 3);
+    const Load shorter{{kF, 2.0}};
+    checkOneStep(store, [&](DocumentStore& s) {
+        CHECK(s.loadIntoSection(1, SectionPlace::Replace, shorter, "", &refusal));
+        CHECK(s.noteSelection() == NoteSelection{1, {4}});
+        CHECK(s.fitTarget() == FitTarget{1, 3});
+    });
+    CHECK(refusal.empty());
+    CHECK(noteIdsOf(store, 0) == std::vector<int>{4, 5});
+    CHECK(noteWithId(store, 4) == four);
+    CHECK(noteStart(store.doc(), noteWithId(store, 4)) == fourStart);
+    CHECK(notesSorted(store));
+    CHECK(store.noteSelection() == NoteSelection{1, {4}});
+    CHECK(store.fitTarget() == FitTarget{1, 3});
+    CHECK(store.doc().sections.front() == Section{1, "A", 0, 0});
+}
+
+TEST_CASE("loadIntoSection Replace: when every selected note goes, the note selection is cleared at once") {
+    DocumentStore store = oneNotePerChord();
+    sectionPerChord(store);
+    store.setNoteSelection(1, {2});
+    store.setFitTarget(1, 2);
+    std::string refusal = "stale";
+    checkOneStep(store, [&](DocumentStore& s) {
+        CHECK(s.loadIntoSection(2, SectionPlace::Replace, Load{{kF, 2.0}}, "", &refusal));
+        CHECK(s.noteSelection() == NoteSelection{});
+        CHECK(s.fitTarget() == FitTarget{});
+    });
+    CHECK(refusal.empty());
+    CHECK(noteIdsOf(store) == std::vector<int>{1, 3});
+    CHECK(store.noteSelection() == NoteSelection{});
+    CHECK(store.fitTarget() == FitTarget{});
+}
+
+TEST_CASE("loadIntoSection Replace: a section of several chords takes all their notes, whatever the ids") {
+    // Six chords of four beats, ids 1..6; sections 5 "Intro" (colour 3) on chords 1-2, 9 "Verse" (colour 6) on 3-5,
+    // 12 "Outro" (colour 1) on 6: no section id is the id of a chord it holds.
+    Document doc;
+    for (int i = 1; i <= 6; ++i) {
+        doc.events.push_back(ChordEvent{i, i % 2 == 0 ? kF : kC, 4.0, 100});
+    }
+    doc.sections = {Section{5, "Intro", 3, 0}, Section{9, "Verse", 6, 2}, Section{12, "Outro", 1, 5}};
+    DocumentStore store;
+    store.replace(doc, 7);
+    REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+    // Note 1 on chord 1; note 2 on chord 2, sounding into the Verse; notes 3, 4 and 5 on the Verse's first, middle
+    // (made inactive below) and last chords; note 6 on chord 6.
+    REQUIRE(store.insertNotes(1, {ns(36, 100, 480), ns(38, kBar + 100, kBar + 500), ns(40, 2 * kBar + 100, 480),
+                                  ns(41, 3 * kBar + 3000, 480), ns(43, 4 * kBar + 200, 480),
+                                  ns(45, 5 * kBar + 300, 480)}) == std::vector<int>{1, 2, 3, 4, 5, 6});
+    std::string refusal;
+    REQUIRE(store.setLength(4, 2.0, &refusal));  // note 4 (offset 3000 of 1920) goes inactive
+    REQUIRE_FALSE(noteActive(store.doc(), noteWithId(store, 4)));
+    store.setNoteSelection(1, {1, 3, 4, 5, 6});
+    const TrackNote one = noteWithId(store, 1);
+    const TrackNote two = noteWithId(store, 2);
+    const TrackNote six = noteWithId(store, 6);
+    // The Verse (4 + 2 + 4 beats) becomes two one-beat chords: chord 6 moves eight beats earlier.
+    const std::int64_t sixStart = noteStart(store.doc(), six);
+    checkOneStep(store, [&](DocumentStore& s) {
+        CHECK(s.loadIntoSection(9, SectionPlace::Replace, Load{{kC, 1.0}, {kF, 1.0}}, "", &refusal));
+        CHECK(s.noteSelection() == NoteSelection{1, {1, 6}});
+    });
+    CHECK(refusal.empty());
+    CHECK(noteIdsOf(store) == std::vector<int>{1, 2, 6});
+    CHECK(noteWithId(store, 1) == one);
+    CHECK(noteWithId(store, 2) == two);
+    CHECK(noteWithId(store, 6) == six);
+    CHECK(noteStart(store.doc(), noteWithId(store, 6)) == sixStart - 8 * kFeelTicksPerBeat);
+    CHECK(store.noteSelection() == NoteSelection{1, {1, 6}});
+    std::vector<int> ids;
+    for (const ChordEvent& e : store.doc().events) {
+        ids.push_back(e.id);
+    }
+    CHECK(ids == std::vector<int>{1, 2, 7, 8, 6});
+    CHECK(store.doc().sections ==
+          std::vector<Section>{{5, "Intro", 3, 0}, {9, "Verse", 6, 2}, {12, "Outro", 1, 4}});
+}
+
+TEST_CASE("loadIntoSection Replace: a later note that moves past an earlier inactive note is sorted after it") {
+    // C (id 1), a quarter-beat F (id 2), G7 (id 3), each its own section. Note 1 on C at offset 3000; C shortened to two
+    // beats leaves it inactive at tick 3000. Note 2 on G7 at offset 0, tick 2160, so before note 1 in the track.
+    DocumentStore store;
+    REQUIRE(store.appendChord(kC, 4.0) == 1);
+    REQUIRE(store.appendChord(kF, 0.25) == 2);
+    REQUIRE(store.appendChord(kG, 4.0) == 3);
+    REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+    REQUIRE(store.insertNotes(1, {ns(40, 3000, 480), ns(50, kBar + 240, 480)}) == std::vector<int>{1, 2});
+    std::string refusal;
+    REQUIRE(store.setLength(1, 2.0, &refusal));
+    REQUIRE_FALSE(noteActive(store.doc(), noteWithId(store, 1)));
+    sectionPerChord(store);
+    store.setNoteSelection(1, {1, 2});
+    REQUIRE(noteIdsOf(store) == std::vector<int>{2, 1});
+    REQUIRE(startsOf(store) == Starts{2160, 3000});
+    REQUIRE(store.noteSelection() == NoteSelection{1, {2, 1}});
+    const TrackNote one = noteWithId(store, 1);
+    const TrackNote two = noteWithId(store, 2);
+    // The quarter beat becomes two beats: G7 starts at 3840, past note 1.
+    checkOneStep(store, [&](DocumentStore& s) {
+        CHECK(s.loadIntoSection(2, SectionPlace::Replace, Load{{kF, 2.0}}, "", &refusal));
+        CHECK(noteIdsOf(s) == std::vector<int>{1, 2});
+        CHECK(s.noteSelection() == NoteSelection{1, {1, 2}});
+    });
+    CHECK(refusal.empty());
+    CHECK(noteIdsOf(store) == std::vector<int>{1, 2});
+    CHECK(startsOf(store) == Starts{3000, 3840});
+    CHECK(noteWithId(store, 1) == one);  // anchor and offset unchanged
+    CHECK(noteWithId(store, 2) == two);
+    CHECK_FALSE(noteActive(store.doc(), noteWithId(store, 1)));
+    CHECK(store.noteSelection() == NoteSelection{1, {1, 2}});
+}
+
+TEST_CASE("loadIntoSection Before / After: no note is removed; the notes after the insertion move with their chords") {
+    struct Case {
+        int sectionId;
+        SectionPlace place;
+        Starts starts;
+    };
+    const Case cases[] = {
+        {1, SectionPlace::Before, {1920 + 100, kBar + 1920 + 200, 2 * kBar + 1920 + 300}},
+        {2, SectionPlace::Before, {100, kBar + 1920 + 200, 2 * kBar + 1920 + 300}},
+        {2, SectionPlace::After, {100, kBar + 200, 2 * kBar + 1920 + 300}},
+        {3, SectionPlace::After, {100, kBar + 200, 2 * kBar + 300}},
+    };
+    const Load two{{kC, 2.0}};
+    for (const Case& c : cases) {
+        CAPTURE(c.sectionId);
+        CAPTURE(static_cast<int>(c.place));
+        DocumentStore store = oneNotePerChord();
+        sectionPerChord(store);
+        store.setNoteSelection(1, {1, 2, 3});
+        std::string refusal = "stale";
+        checkOneStep(store, [&](DocumentStore& s) {
+            CHECK(s.loadIntoSection(c.sectionId, c.place, two, "Fill", &refusal));
+            CHECK(s.noteSelection() == NoteSelection{1, {1, 2, 3}});
+        });
+        CHECK(refusal.empty());
+        CHECK(notesOf(store) == kOneNotePerChord);
+        CHECK(startsOf(store) == c.starts);
+        CHECK(store.noteSelection() == NoteSelection{1, {1, 2, 3}});
+    }
+}
+
+TEST_CASE("loadIntoSection: refused whole by the track invariant; history, counters, selections, fit target kept") {
+    std::string refusal;
+    SUBCASE("polyphony: the later chords' notes move up under an earlier chord's long notes") {
+        DocumentStore store = heldIntoTheSecondChord();
+        sectionPerChord(store);
+        leaveRedoStep(store);
+        store.setNoteSelection(1, {kMaxTrackPolyphony + 1});
+        store.setSelectedEvents({2, 3}, 2);
+        store.setFitTarget(1, 2);
+        const DocumentStore reference = store;
+        CHECK_FALSE(store.loadIntoSection(2, SectionPlace::Replace, Load{{kC, 1.0}}, "X", &refusal));
+        CHECK(refusal == kTimingPolyphony);
+        checkRefused(store, reference);
+        CHECK(store.fitTarget() == reference.fitTarget());
+        // 3120 ticks: G7's note starts after the held notes end at kBar + 3000.
+        CHECK(store.loadIntoSection(2, SectionPlace::Replace, Load{{kC, 3.25}}, "X", &refusal));
+        CHECK(refusal.empty());
+    }
+    SUBCASE("onsets: the later chord's notes move up into the beat of an earlier chord's tail") {
+        constexpr int cap = kMaxTrackOnsetsPerBeat;
+        constexpr int tail = cap / 2;
+        constexpr int head = cap - tail + 1;
+        constexpr std::int32_t step = kMinTrackNoteTicks;
+        static_assert((cap + 1) * step + kFeelTicksPerBeat / 4 < kFeelTicksPerBeat,
+                      "the packed run must fit in one beat");
+        DocumentStore store = threeChordsAndBass();
+        std::vector<NoteSpec> notes;
+        for (int j = 0; j < tail; ++j) {
+            notes.push_back(ns(60, kBar - (tail - j) * step, step));  // C's tail
+        }
+        for (int j = 0; j < head; ++j) {
+            notes.push_back(ns(62, 2 * kBar + j * step, step));  // G7's head
+        }
+        REQUIRE(store.insertNotes(1, notes).size() == notes.size());
+        sectionPerChord(store);
+        leaveRedoStep(store);
+        store.setNoteSelection(1, {1});
+        store.setFitTarget(1, 3);
+        const DocumentStore reference = store;
+        CHECK_FALSE(store.loadIntoSection(2, SectionPlace::Replace, Load{{kC, 0.25}}, "X", &refusal));
+        CHECK(refusal == kTimingOnsets);
+        checkRefused(store, reference);
+        CHECK(store.fitTarget() == reference.fitTarget());
+    }
+    SUBCASE("the note range: a longer section pushes a note past the end of what ChordLab can hold") {
+        DocumentStore store;
+        REQUIRE(store.appendChord(kC, kMaxLengthBeats - 1.0) == 1);
+        for (int i = 1; i < kMaxChords; ++i) {
+            REQUIRE(store.appendChord(kC, kMaxLengthBeats) != kNoEventId);
+        }
+        REQUIRE(store.addTrack(TrackRole::Lead) == 1);
+        REQUIRE(store.insertNotes(1, {ns(60, kMaxNoteTick - kFeelTicksPerBeat - 5, 480)}) == std::vector<int>{1});
+        REQUIRE(store.addSection(0, "First") == 1);
+        REQUIRE(store.addSection(1, "Rest") == 2);
+        leaveRedoStep(store);
+        const DocumentStore reference = store;
+        CHECK_FALSE(store.loadIntoSection(1, SectionPlace::Replace, Load{{kF, kMaxLengthBeats}}, "X", &refusal));
+        CHECK(refusal == kTimingDomain);
+        checkRefused(store, reference);
+    }
+    SUBCASE("a fractional chord pushed along gains a rounded tick and reactivates a note over the cap") {
+        // As the insertChords case: X, A, B of 0.2506 beats and C of four; note 1 on B's last tick, inactive once X
+        // is removed, with C's notes at the cap where it would sound again.
+        DocumentStore store;
+        const int x = store.appendChord(kC, 0.2506);
+        store.appendChord(kF, 0.2506);
+        const int b = store.appendChord(kG, 0.2506);
+        store.appendChord(kC, 4.0);
+        REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+        REQUIRE(store.insertNotes(1, {ns(36, 721, 480)}) == std::vector<int>{1});
+        REQUIRE(notesOf(store).at(0).anchorEventId == b);
+        REQUIRE(store.removeChord(x, &refusal));
+        REQUIRE_FALSE(noteActive(store.doc(), notesOf(store).at(0)));
+        std::vector<NoteSpec> onC;
+        for (int i = 0; i < kMaxTrackPolyphony; ++i) {
+            onC.push_back(ns(60 + i, 481, 480));
+        }
+        REQUIRE(store.insertNotes(1, onC).size() == static_cast<std::size_t>(kMaxTrackPolyphony));
+        REQUIRE(store.addSection(0, "S") == 1);
+        leaveRedoStep(store);
+        const DocumentStore reference = store;
+        CHECK_FALSE(store.loadIntoSection(1, SectionPlace::Before, Load{{kC, 0.2506}}, "X", &refusal));
+        CHECK(refusal == kTimingPolyphony);
+        checkRefused(store, reference);
+        CHECK(store.loadIntoSection(1, SectionPlace::Before, Load{{kC, 0.25}}, "X", &refusal));  // 240 ticks: no change
+        CHECK(refusal.empty());
+    }
 }
 
 // --- insertChords with notes (tracks design D21) -----------------------------------------

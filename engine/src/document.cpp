@@ -62,6 +62,25 @@ bool sectionsWellFormed(const Document& doc) {
     return true;
 }
 
+bool isDefaultSectionName(std::string_view name) {
+    constexpr std::string_view prefix = "Section ";
+    if (name.size() <= prefix.size() || name.substr(0, prefix.size()) != prefix) {
+        return false;
+    }
+    const std::string_view digits = name.substr(prefix.size());
+    if (digits.size() > 3 || digits.front() == '0') {  // 256 has three digits; no leading zero
+        return false;
+    }
+    int value = 0;
+    for (const char c : digits) {
+        if (c < '0' || c > '9') {
+            return false;
+        }
+        value = value * 10 + (c - '0');
+    }
+    return value <= kMaxChords;  // at least 1: no leading zero, so not 0
+}
+
 double snapNewChordBeats(double beats) {
     assert(std::isfinite(beats));
     return std::clamp(std::round(beats * 4.0) / 4.0, kMinLengthBeats, kMaxLengthBeats);
@@ -653,10 +672,10 @@ int sectionIdsForLoad(const Document& doc, ProgressionLoad how) {
     return how == ProgressionLoad::Append && !doc.events.empty() && doc.sections.empty() ? 2 : 1;
 }
 
-}  // namespace
-
-ProgressionRefusal DocumentStore::progressionRefusal(const std::vector<std::pair<Chord, double>>& steps,
-                                                     ProgressionLoad how) const {
+/// The one set of rules behind both `progressionRefusal`s, in their order: a load of `steps` into a document that
+/// keeps `keptChords` of its chords, needing `sectionIds` section ids, from the counters `nextId` and `nextSectionId`.
+ProgressionRefusal loadRefusal(const std::vector<std::pair<Chord, double>>& steps, std::size_t keptChords,
+                               int sectionIds, int nextId, int nextSectionId) {
     if (steps.empty()) {
         return ProgressionRefusal::Empty;
     }
@@ -665,18 +684,69 @@ ProgressionRefusal DocumentStore::progressionRefusal(const std::vector<std::pair
             return ProgressionRefusal::NonFiniteLength;
         }
     }
-    const std::size_t kept = how == ProgressionLoad::Append ? doc_.events.size() : 0;
-    if (steps.size() > static_cast<std::size_t>(kMaxChords) - kept) {
+    if (steps.size() > static_cast<std::size_t>(kMaxChords) - keptChords) {  // keptChords <= kMaxChords
         return ProgressionRefusal::DocumentFull;
     }
-    // Ids stop below INT_MAX (as `appendChord`'s do): the batch takes nextId_ .. nextId_ + n - 1.
-    if (nextId_ > INT_MAX - static_cast<int>(steps.size())) {  // n <= kMaxChords: no overflow
+    // Ids stop below INT_MAX (as `appendChord`'s do): the batch takes nextId .. nextId + n - 1.
+    if (nextId > INT_MAX - static_cast<int>(steps.size())) {  // n <= kMaxChords: no overflow
         return ProgressionRefusal::EventIdsExhausted;
     }
-    if (nextSectionId_ > INT_MAX - sectionIdsForLoad(doc_, how)) {
+    if (nextSectionId > INT_MAX - sectionIds) {
         return ProgressionRefusal::SectionIdsExhausted;
     }
     return ProgressionRefusal::None;
+}
+
+/// The chords of a progression load (`loadProgression`, `loadIntoSection`, P8): `steps` in order with fresh ids from
+/// `firstId`, velocity 100, root position in the default register, not manual, each length clamped. `steps` must have
+/// passed `loadRefusal` (finite lengths, ids to hand out) and hold valid chords.
+std::vector<ChordEvent> loadedChords(const std::vector<std::pair<Chord, double>>& steps, int firstId) {
+    std::vector<ChordEvent> events;
+    events.reserve(steps.size());
+    int id = firstId;
+    for (const auto& [chord, lengthBeats] : steps) {
+        assertValidChord(chord);
+        events.push_back(ChordEvent{id++, chord, clampLength(lengthBeats), 100});  // appendChord's defaults (P8)
+    }
+    return events;
+}
+
+/// The ids of `events`, in order: a load's selection once committed (D2).
+std::vector<int> idsOf(const std::vector<ChordEvent>& events) {
+    std::vector<int> ids;
+    ids.reserve(events.size());
+    for (const ChordEvent& e : events) {
+        ids.push_back(e.id);
+    }
+    return ids;
+}
+
+/// The chord indices [first, second) of the section at `s` in `doc.sections`: from its start to the next section's
+/// start, or to the end of the progression.
+std::pair<int, int> sectionSpan(const Document& doc, std::size_t s) {
+    const int begin = doc.sections[s].firstEventIndex;
+    const int end = s + 1 < doc.sections.size() ? doc.sections[s + 1].firstEventIndex
+                                                : static_cast<int>(doc.events.size());
+    return {begin, end};
+}
+
+}  // namespace
+
+ProgressionRefusal DocumentStore::progressionRefusal(const std::vector<std::pair<Chord, double>>& steps,
+                                                     ProgressionLoad how) const {
+    const std::size_t kept = how == ProgressionLoad::Append ? doc_.events.size() : 0;
+    return loadRefusal(steps, kept, sectionIdsForLoad(doc_, how), nextId_, nextSectionId_);
+}
+
+ProgressionRefusal DocumentStore::progressionRefusal(const std::vector<std::pair<Chord, double>>& steps, int sectionId,
+                                                     SectionPlace place) const {
+    std::size_t kept = doc_.events.size();
+    const int s = findSectionIndex(sectionId);
+    if (place == SectionPlace::Replace && s >= 0) {
+        const auto [begin, end] = sectionSpan(doc_, static_cast<std::size_t>(s));
+        kept -= static_cast<std::size_t>(end - begin);  // the section's chords are freed first
+    }
+    return loadRefusal(steps, kept, place == SectionPlace::Replace ? 0 : 1, nextId_, nextSectionId_);
 }
 
 bool DocumentStore::loadProgression(const std::vector<std::pair<Chord, double>>& steps, std::string sectionName,
@@ -697,15 +767,9 @@ bool DocumentStore::loadProgression(const std::vector<std::pair<Chord, double>>&
         }
     }
     const int join = static_cast<int>(next.events.size());
-    next.events.reserve(next.events.size() + steps.size());
-    int id = nextId_;
-    std::vector<int> selection;  // the loaded chords: the selection once committed (D2)
-    selection.reserve(steps.size());
-    for (const auto& [chord, lengthBeats] : steps) {
-        assertValidChord(chord);
-        selection.push_back(id);
-        next.events.push_back(ChordEvent{id++, chord, clampLength(lengthBeats), 100});  // appendChord's defaults (P8)
-    }
+    const std::vector<ChordEvent> loaded = loadedChords(steps, nextId_);
+    std::vector<int> selection = idsOf(loaded);  // the loaded chords: the selection once committed (D2)
+    next.events.insert(next.events.end(), loaded.begin(), loaded.end());
     int sectionId = nextSectionId_;
     if (sectionIds == 2) {
         next.sections.push_back(makeSection(sectionId++, defaultSectionName(next.sections), 0));  // the chords already there
@@ -731,6 +795,65 @@ bool DocumentStore::appendProgression(const std::vector<std::pair<Chord, double>
 bool DocumentStore::replaceProgression(const std::vector<std::pair<Chord, double>>& steps, std::string sectionName,
                                        std::string* refusal) {
     return loadProgression(steps, std::move(sectionName), ProgressionLoad::Replace, refusal);
+}
+
+bool DocumentStore::loadIntoSection(int sectionId, SectionPlace place,
+                                    const std::vector<std::pair<Chord, double>>& steps, std::string sectionName,
+                                    std::string* refusal) {
+    clearRefusal(refusal);
+    const int found = findSectionIndex(sectionId);
+    if (found < 0) {
+        refuse(refusal, "No section with id " + std::to_string(sectionId));
+        return false;
+    }
+    const ProgressionRefusal why = progressionRefusal(steps, sectionId, place);
+    if (why != ProgressionRefusal::None) {
+        refuse(refusal, progressionRefusalReason(why));
+        return false;
+    }
+    const auto s = static_cast<std::size_t>(found);
+    const auto [begin, end] = sectionSpan(doc_, s);
+    const int n = static_cast<int>(steps.size());
+    Document next = doc_;
+    const std::vector<ChordEvent> loaded = loadedChords(steps, nextId_);
+    std::vector<int> selection = idsOf(loaded);  // the loaded chords: the selection once committed (D2)
+    const int at = place == SectionPlace::After ? end : begin;
+    if (place == SectionPlace::Replace) {
+        // The section's chords give way, with every note they own (D3); its id, colour and start stay.
+        std::set<int> replacedIds;
+        for (int i = begin; i < end; ++i) {
+            replacedIds.insert(next.events[static_cast<std::size_t>(i)].id);
+        }
+        dropNotesOf(next, replacedIds);
+        next.events.erase(next.events.begin() + begin, next.events.begin() + end);
+        for (std::size_t j = s + 1; j < next.sections.size(); ++j) {
+            next.sections[j].firstEventIndex += n - (end - begin);
+        }
+        if (!sectionName.empty()) {
+            next.sections[s].name = boundedSectionName(std::move(sectionName));
+        }
+    } else {
+        // A new section on the first loaded chord, just before or just after the target in the order.
+        const std::size_t slot = place == SectionPlace::Before ? s : s + 1;
+        Section added = makeSection(nextSectionId_, sectionNameOr(std::move(sectionName), next.sections), at);
+        for (std::size_t j = slot; j < next.sections.size(); ++j) {
+            next.sections[j].firstEventIndex += n;
+        }
+        next.sections.insert(next.sections.begin() + static_cast<std::ptrdiff_t>(slot), std::move(added));
+    }
+    next.events.insert(next.events.begin() + at, loaded.begin(), loaded.end());
+    assert(sectionsWellFormed(next));
+    if (!commitTiming(std::move(next), refusal)) {
+        return false;  // fresh ids always make the sequence differ, so this is a refusal
+    }
+    // Only now: a throw above leaves both counters, like the rest of the store, untouched.
+    nextId_ += n;
+    if (place != SectionPlace::Replace) {
+        ++nextSectionId_;
+    }
+    anchorEventId_ = selection.back();  // live state, after the commit
+    selectedEventIds_.swap(selection);
+    return true;
 }
 
 bool DocumentStore::moveChord(int id, int newIndex, std::string* refusal) {

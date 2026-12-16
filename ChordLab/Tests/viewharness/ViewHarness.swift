@@ -689,6 +689,9 @@ struct Scenario {
     // A real Home cell in the real editor, driven by window events through NSApp.sendEvent (the root's monitor, the
     // press logic, the cell): a plain click, an ⌥-click, Record, a focus loss mid-press, the cell's menu.
     .custom(name: "swap-hosted", sizes: [ViewHarness.sizes[0]]) { h, _ in h.checkSwapHostedCell() },
+    // A section span's menu in the real editor (SectionMenu.swift; section presets D8, D9, R3, R11–R13): the three
+    // preset items, the deferred open, the command, stale targets, follower transitions, a late dismissal.
+    .custom(name: "section-menu-hosted", sizes: [ViewHarness.sizes[0]]) { h, _ in h.checkSectionMenuHosted() },
   ]
 }
 
@@ -1855,7 +1858,10 @@ extension Harness {
       if let scroll = frames["presets.scroll"] {
         check(abs(scroll.width - contentWidth) < 0.5, "\(c.name): the scroll view is exactly the content width")
       }
+      check(frames["presets.heading"] == nil, "\(c.name): the transport row's list has no section heading")
     }
+    // Opened from a section's menu (SectionMenu.swift; section presets Task 5).
+    checkSectionPresetsPopover()
   }
 
   /// The editor fed to `state`, at `size`.

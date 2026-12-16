@@ -55,6 +55,13 @@ const std::vector<Preset>& allPresets();
 /// The record whose `id` is exactly `id` (case-sensitive), or nullptr.
 const Preset* findPreset(std::string_view id);
 
+/// True when `name` is exactly (case-sensitive) the name of a record of `allPresets()`, or of one of the fourteen
+/// presets an earlier build had and this one retired ("Deep house", "Dorian house", "Phrygian techno", "Semitone
+/// minor", "Tritone pull", "Dub techno", "Dub shift", "Whole-tone haze", "Wide thirteenths", "Slow minor", "Funk
+/// vamp", "Lydian float", "Mystery", "Deep space"): projects saved before have sections named after them. Such a name
+/// counts as automatic when a preset replaces a section (json_api.h's `loadPresetAtSection`).
+bool isPresetName(std::string_view name);
+
 /// Whether `preset`'s tonality suits `key`'s mode (P3, see `Tonality`). `key.mode` must be a declared
 /// `Mode`; the tonic does not matter.
 bool presetFits(const Preset& preset, const Key& key);

@@ -18,6 +18,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -233,6 +234,19 @@ inline bool operator!=(const Document& a, const Document& b) noexcept {
 /// document from outside the process must check before calling it.
 bool sectionsWellFormed(const Document& doc);
 
+/// True when `name` has the form of a section name the store makes up (`addSection` and the progression loads
+/// without a name): exactly "Section " followed by a decimal number in 1..`kMaxChords` without a leading zero
+/// ("Section 1", "Section 256"; not "Section 0", "Section 01", "section 1" or "Section 1 "). The bound is the most
+/// sections a document can hold, so a typed "Section 300" is never taken for one. Section presets read it (json_api.h's
+/// `loadPresetAtSection`): a replaced section whose name is still such a default takes the preset's name. A name the
+/// user typed that happens to match counts as a default too; the store keeps no record of where a name came from.
+/// Recognition is bounded, generation is not: a default skips names already taken, so a default can come out above
+/// "Section 256" whenever the names below it are taken, by names the user typed or by defaults the store made earlier
+/// as sections came and went (remove a section and add one again without a name, more than once). This answers false
+/// for such a name ("Section 257"), and a preset replacing that section keeps it. That needs many sections and many
+/// removals, so it is rare, and accepted.
+bool isDefaultSectionName(std::string_view name);
+
 /// `beats` on the new-chord length's grid (D3): rounded to the nearest quarter beat (halves away from zero),
 /// then clamped to [kMinLengthBeats, kMaxLengthBeats]: 1.3 is 1.25, 1.375 is 1.5, 0.1 is 0.25, 100 is 64.
 /// `beats` must be finite. What `DocumentStore::setNewChordLength` and `loadStateJson` store.
@@ -267,6 +281,10 @@ enum class ProgressionLoad { Append, Replace };
 /// event id counter that cannot hand out one id per chord, or a section id counter that cannot hand out
 /// the one or two section ids the load needs.
 enum class ProgressionRefusal { None, Empty, NonFiniteLength, DocumentFull, EventIdsExhausted, SectionIdsExhausted };
+
+/// Where `DocumentStore::loadIntoSection` puts a batch of chords against a section: instead of the section's chords
+/// (`Replace`), or as a new section just before it (`Before`) or just after it (`After`).
+enum class SectionPlace { Replace, Before, After };
 
 /// Owns a `Document` and its undo/redo history.
 ///
@@ -311,24 +329,23 @@ enum class ProgressionRefusal { None, Empty, NonFiniteLength, DocumentFull, Even
 /// its own checks, and refuses with the validator's message when that fails (for example "At most 8 track notes
 /// can sound at once"); document and counters are then published together.
 ///
-/// The chord timing edits (`appendChord`, `insertChords`, `appendProgression`, `replaceProgression`, `moveChord`,
-/// `setLength`, `setLengths`, `removeChord`, `removeChords`) carry the notes (tracks design D3, ripple): a note
-/// stores its chord (`TrackNote::anchorEventId`) and its offset into it, so its position follows the chord and
-/// nothing about the note changes; a chord that gets shorter leaves the notes past its new end inactive (kept,
-/// neither played nor counted by the playback limits) and lengthening it makes them active again. A removed
-/// chord takes the notes it owns along, inactive ones included (ownership follows the start only, so an earlier
-/// chord's note sounding into it stays), and `replaceProgression` removes every note (the tracks stay). Each of
-/// them re-sorts every track's notes by (derived start, pitch, id) against the new boundaries, runs
-/// `validateTracks` on its candidate and, when that fails (moved or reactivated notes past
-/// `kMaxTrackPolyphony` or `kMaxTrackOnsetsPerBeat`, or past the note range, D10), refuses whole: no history, no
-/// counter consumed, no revision, the selections unchanged, and a refusal in chord terms (D17a): "That change
-/// would leave more than N track notes sounding at once" (N = `kMaxTrackPolyphony`), "That change would leave
-/// more than M track notes starting within one beat" (M = `kMaxTrackOnsetsPerBeat`) or "That change would move a
-/// track note past the end of what ChordLab can hold" (the note range); any other validator failure keeps the
-/// validator's text. The track edits and state loads keep the validator's per-note messages. They report
+/// The chord timing edits (`appendChord`, `insertChords`, `appendProgression`, `replaceProgression`, `loadIntoSection`,
+/// `moveChord`, `setLength`, `setLengths`, `removeChord`, `removeChords`) carry the notes (tracks design D3, ripple): a
+/// note stores its chord (`TrackNote::anchorEventId`) and its offset into it, so its position follows the chord and
+/// nothing about the note changes; a chord that gets shorter leaves the notes past its new end inactive (kept, neither
+/// played nor counted by the playback limits) and lengthening it makes them active again. A removed chord takes the
+/// notes it owns along, inactive ones included (ownership follows the start only, so an earlier chord's note sounding
+/// into it stays), and `replaceProgression` removes every note (the tracks stay). Each of them re-sorts every track's
+/// notes by (derived start, pitch, id) against the new boundaries, runs `validateTracks` on its candidate and, when
+/// that fails (moved or reactivated notes past `kMaxTrackPolyphony` or `kMaxTrackOnsetsPerBeat`, or past the note
+/// range, D10), refuses whole: no history, no counter consumed, no revision, the selections unchanged, and a refusal in
+/// chord terms (D17a): "That change would leave more than N track notes sounding at once" (N = `kMaxTrackPolyphony`),
+/// "That change would leave more than M track notes starting within one beat" (M = `kMaxTrackOnsetsPerBeat`) or "That
+/// change would move a track note past the end of what ChordLab can hold" (the note range); any other validator failure
+/// keeps the validator's text. The track edits and state loads keep the validator's per-note messages. They report
 /// through the same trailing `std::string* refusal` channel as the track edits: a refusal returns the failure value
-/// with a non-empty reason, a no-op the failure value with an empty one. Notes are never shortened or moved to make
-/// an edit fit.
+/// with a non-empty reason, a no-op the failure value with an empty one. Notes are never shortened or moved to make an
+/// edit fit.
 ///
 /// Sections follow the chords they start on, except that the first section is pinned to the start of the
 /// sequence: `moveChord` keeps every section on its start chord and re-sorts the list by the new indices,
@@ -409,6 +426,44 @@ public:
     /// reason without repeating the rules.
     ProgressionRefusal progressionRefusal(const std::vector<std::pair<Chord, double>>& steps,
                                           ProgressionLoad how) const;
+
+    /// Loads `steps` at section `sectionId`, as ONE undoable step (section presets, json_api.h's
+    /// `loadPresetAtSection`). The chords are made as `appendProgression` makes them (fresh ids in order, velocity
+    /// 100, root position, not manual, lengths clamped) and become the selection, the last of them the anchor. The
+    /// section runs from its start to the next section's start, or to the end of the progression.
+    /// - `Replace`: the section's chords give way to `steps`. The section keeps its id, its colour and its start
+    ///   (its place in the order); a non-empty `sectionName` becomes its name (cut to `kMaxSectionNameBytes` as
+    ///   `renameSection` cuts one), an empty one keeps the name it has. Every later section moves by the difference
+    ///   in chord count. Every note the replaced chords own goes with them, inactive ones included, from every track
+    ///   (as `removeChord`'s: ownership follows the start, so a note of an earlier chord sounding into the section
+    ///   stays); the tracks stay. No section id is used.
+    /// - `Before` / `After`: `steps` go in at the section's start / end, as a new section starting on the first of
+    ///   them, made as `addSection` makes one (the next section id, the id's turn in the colour cycle, `sectionName`
+    ///   or, empty, the default "Section <n>", a long one cut). It sits just before / after the target in the
+    ///   section order; the sections after it move by `steps.size()`. Before the first section, the new one becomes
+    ///   the first, at 0. No note is removed.
+    /// Either way the notes after the change keep their chords and offsets, so they move with them (D3), the tracks
+    /// are re-sorted, and the candidate is validated like every chord timing edit's (see the class comment).
+    /// Keys, the voice-leading mode and the live state are untouched; a fit target or a note selection whose chord
+    /// or notes went is dropped, as after any commit.
+    /// Returns false and changes nothing (no chord, no section, no history, no id consumed, no revision, both
+    /// selections and the fit target as they were) with a reason in `refusal`, checked in this order: an unknown
+    /// `sectionId` ("No section with id 9"); then `progressionRefusal(steps, sectionId, place)`'s reasons in
+    /// `appendProgression`'s words; then the track invariant (in chord terms, D17a). Every chord must satisfy the
+    /// `Chord` preconditions (chord.h). Both counters advance only once the load is committed.
+    bool loadIntoSection(int sectionId, SectionPlace place, const std::vector<std::pair<Chord, double>>& steps,
+                         std::string sectionName, std::string* refusal = nullptr);
+
+    /// Why `loadIntoSection(sectionId, place, steps, ...)` would refuse `steps` now for one of `progressionRefusal`'s
+    /// reasons, in its order: `Empty`; `NonFiniteLength`; `DocumentFull` when the result would hold more than
+    /// `kMaxChords` chords (the section's own chords are freed first by a `Replace`: the current count minus them plus
+    /// `steps`; the current count plus `steps` for an insert); `EventIdsExhausted`; `SectionIdsExhausted` when an
+    /// insert cannot have one more section id (a `Replace` needs none). An unknown `sectionId` is not among them:
+    /// `loadIntoSection` refuses it first, and for one this answers as for an empty section (a caller checks
+    /// `findSectionIndex`). `None` means only the track invariant can still refuse. Lets a caller word the reason
+    /// itself without repeating the rules.
+    ProgressionRefusal progressionRefusal(const std::vector<std::pair<Chord, double>>& steps, int sectionId,
+                                          SectionPlace place) const;
 
     /// Moves the event `id` so that it sits at `newIndex` in playback order; `newIndex` is clamped to
     /// 0..size-1. Every section keeps starting on the same chord as before (its index is recomputed from

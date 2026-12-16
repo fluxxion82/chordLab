@@ -8,6 +8,10 @@ final class FrameProbe {
   /// dropped.
   private(set) var frames: [String: CGRect] = [:]
 
+  /// The text a view marked `.probeFrame(name, text:)` showed last, by name (a heading the harness reads back); a
+  /// view that leaves the layout drops it with its frame.
+  private(set) var texts: [String: String] = [:]
+
   /// Which view reported each name last (one view's leaving never drops another's frame of the same name).
   private var owners: [String: UUID] = [:]
 
@@ -16,8 +20,13 @@ final class FrameProbe {
     owners[name] = owner
   }
 
+  func recordText(_ name: String, _ text: String) {
+    texts[name] = text
+  }
+
   func reset() {
     frames = [:]
+    texts = [:]
     owners = [:]
   }
 
@@ -26,6 +35,7 @@ final class FrameProbe {
   func remove(_ name: String, owner: UUID) {
     guard owners[name] == owner else { return }
     frames[name] = nil
+    texts[name] = nil
     owners[name] = nil
   }
 }
@@ -46,11 +56,13 @@ private struct ProbeFrame: ViewModifier {
   @Environment(\.frameProbe) private var probe
   @State private var owner = UUID()
   let name: String
+  let text: String?
 
   func body(content: Content) -> some View {
     if let probe {
       content
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { probe.record(name, $0, owner: owner) }
+        .onChange(of: text, initial: true) { _, now in if let now { probe.recordText(name, now) } }
         .onDisappear { probe.remove(name, owner: owner) }
     } else {
       content
@@ -59,8 +71,9 @@ private struct ProbeFrame: ViewModifier {
 }
 
 extension View {
-  /// Reports this view's frame under `name` to the harness's `FrameProbe`; nothing without one.
-  func probeFrame(_ name: String) -> some View {
-    modifier(ProbeFrame(name: name))
+  /// Reports this view's frame under `name` to the harness's `FrameProbe`, and `text` (what it shows, for the
+  /// harness to read back) when given; nothing without a probe.
+  func probeFrame(_ name: String, text: String? = nil) -> some View {
+    modifier(ProbeFrame(name: name, text: text))
   }
 }

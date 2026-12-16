@@ -312,6 +312,81 @@ class ChordLabState: NSObject, ObservableObject {
     send(command: ChordSwap.command(target, root: root, type: type), lineage: target.lineage)
   }
 
+  // MARK: - Section presets (section presets D8, D9, R3, R11–R13)
+
+  /// The section whose Presets list is open, with the place and the presentation (`SectionPresetsShown`); nil while
+  /// none is. Set on the main-queue turn after a section menu's choice (`openSectionPresets`), cleared by the list's
+  /// dismissal, a load (`lineageChanged`), a snapshot without that section (`applySnapshot`) and a follower
+  /// transition (`applyLinkState`). The span of that section presents the list.
+  @Published private(set) var sectionPresets: SectionPresetsShown?
+  /// The serial of the opening waiting for its main-queue turn (`openSectionPresets`); 0 for none. A load or a
+  /// follower transition clears it, so the deferred open then shows nothing.
+  private var pendingSectionPresets = 0
+  /// Counts openings: every one has its own serial, never reused.
+  private var sectionPresetsSerial = 0
+
+  /// What section `sectionId`'s menu offers for `place` now (`SectionPresets.target`): taken when the menu is built
+  /// (R3), nil while following or when the snapshot has no such section.
+  func sectionPresetTarget(_ sectionId: Int, place: SectionPlace) -> SectionPresetTarget? {
+    SectionPresets.target(sectionId: sectionId, place: place, snapshot: snapshot, lineage: clipboardToken,
+                          following: LinkKeys.isFollowing(linkState))
+  }
+
+  /// Whether `target` may still be loaded into (`SectionPresets.isCurrent`): this document, not following, the
+  /// section still there.
+  func isCurrent(_ target: SectionPresetTarget) -> Bool {
+    SectionPresets.isCurrent(target, snapshot: snapshot, lineage: clipboardToken,
+                             following: LinkKeys.isFollowing(linkState))
+  }
+
+  /// A section menu's preset item, with the target the menu was built with: the keys act on the chords from now on
+  /// (R13, as the strip's menu), and the list opens on the next main-queue turn, after the menu has closed (a popover
+  /// shown while a menu still tracks can fail to appear), provided the target is still current then and nothing
+  /// (a load, a follower transition, a newer choice) cancelled the opening meanwhile. A stale target opens nothing.
+  @MainActor func openSectionPresets(_ target: SectionPresetTarget) {
+    guard isCurrent(target) else { return }
+    targetChords()
+    sectionPresetsSerial += 1
+    let serial = sectionPresetsSerial
+    pendingSectionPresets = serial
+    DispatchQueue.main.async { [weak self] in
+      MainActor.assumeIsolated { self?.presentSectionPresets(target, serial: serial) }
+    }
+  }
+
+  @MainActor private func presentSectionPresets(_ target: SectionPresetTarget, serial: Int) {
+    guard pendingSectionPresets == serial else { return }
+    pendingSectionPresets = 0
+    guard isCurrent(target) else { return }
+    sectionPresets = SectionPresetsShown(target: target, serial: serial)
+  }
+
+  /// The targeted list's row click: preset `presetId` into `shown`'s section, provided `shown` is the presentation
+  /// still open and its target is current (R3, R11). Targets the chords first (R13), then sends `loadPresetAtSection`
+  /// with the target's lineage. Returns whether it was sent; a stale presentation sends nothing, and a stale target
+  /// also closes the list.
+  @MainActor @discardableResult func loadPresetAtSection(presetId: String, shown: SectionPresetsShown) -> Bool {
+    guard sectionPresets == shown else { return false }
+    guard isCurrent(shown.target) else {
+      sectionPresets = nil
+      return false
+    }
+    targetChords()
+    send(command: SectionPresets.command(shown.target, presetId: presetId), lineage: shown.target.lineage)
+    return true
+  }
+
+  /// Closes `shown` (Escape, a click outside, a load): only that presentation, never a later one (R11).
+  @MainActor func dismissSectionPresets(_ shown: SectionPresetsShown) {
+    if sectionPresets == shown { sectionPresets = nil }
+  }
+
+  /// Forgets the open list and any opening still waiting for its turn.
+  private func clearSectionPresets() {
+    pendingSectionPresets = 0
+    if sectionPresets != nil { sectionPresets = nil }
+  }
+
   /// Record's insert for a released cell (D9), or nothing (`RecordLength.recordedBeats`): the chord's root and
   /// type, the held time at the host tempo (`bpm`), after the anchor or at the end; the insert selects it, so
   /// presses chain.
@@ -573,8 +648,10 @@ class ChordLabState: NSObject, ObservableObject {
   /// bar (the hint and the moved note belong to the old document) go now, before the loaded snapshot is applied.
   /// Every track's refused takes are forgotten (`RollViewStates.resetRefusedTakes`): they were the old document's
   /// refusals (the loaded document's own takes and tick arrive in its snapshot). The Add sevenths switch is the
-  /// editor's, not the document's: it stays.
+  /// editor's, not the document's: it stays. A section's Presets list, open or about to open, belonged to the old
+  /// document: it closes (section presets D8).
   private func lineageChanged() {
+    clearSectionPresets()
     laneOpener.refused()
     pendingKeyChange = nil
     if keyRow != nil { keyRow = nil }
@@ -1388,6 +1465,10 @@ class ChordLabState: NSObject, ObservableObject {
       updateOpenLane(for: decoded)
       updateRolls(for: decoded)
       updateKeyRow(for: decoded)
+      // A section's Presets list closes once its section has gone (section presets D8).
+      if let shown = sectionPresets, SectionPresets.section(shown.target.sectionId, in: decoded) == nil {
+        sectionPresets = nil
+      }
       MainActor.assumeIsolated { updateFit(for: decoded) }   // last: after a lane change has closed Fit
     } catch {
       reportError("snapshot decode failed: \(error)")
@@ -1434,6 +1515,9 @@ class ChordLabState: NSObject, ObservableObject {
       syncFollowNotice()
       let startsFollowing = decoded.isFollowing && !LinkKeys.isFollowing(linkState)
       if startsFollowing { MainActor.assumeIsolated { closeFit() } }
+      // Following starting or stopping swaps the editor and the panel: a section's Presets list, open or about to
+      // open, closes (section presets R11).
+      if decoded.isFollowing != LinkKeys.isFollowing(linkState) { clearSectionPresets() }
       if decoded != linkState { linkState = decoded }
       // The panel replaces the editor: whatever the editor held (a cell, a key, a roll press) stops now, not when its
       // release would have come.

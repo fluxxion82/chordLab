@@ -396,9 +396,10 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 /// - `moveChord {id,index}`, `setLength {id,lengthBeats}`, `setVelocity {id,velocity}`,
 ///   `removeChord {id}`: the matching store call. An unknown id or a move to the current place is a valid no-op.
 /// - **Chord timing commands carry the notes** (tracks design D3): `appendChord`, `insertChords`, `loadPreset`,
-///   `moveChord`, `setLength`, `setLengths`, `removeChord` and `removeChords` move each note with its chord (a
-///   shorter chord leaves the notes past its end inactive, a longer one reactivates them), a removed chord takes
-///   its notes along and a "replace" preset removes every note, keeping the tracks (document.h). Each is refused
+///   `loadPresetAtSection`, `moveChord`, `setLength`, `setLengths`, `removeChord` and `removeChords` move each note
+///   with its chord (a shorter chord leaves the notes past its end inactive, a longer one reactivates them), a removed
+///   chord takes its notes along (so does a replaced section's), and a "replace" preset removes every note, keeping
+///   the tracks (document.h). Each is refused
 ///   (false, no change, no history, `documentChanged` false) when the result would break the track invariant,
 ///   with the store's reason in the error: `"<command>" refused: <reason>`, in chord terms (D17a), for example
 ///   `"setLength" refused: That change would leave more than 8 track notes sounding at once`, `... would leave
@@ -480,6 +481,24 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 ///   document.h): the result would hold more than `kMaxChords` chords, or the event or section id
 ///   counter cannot hand out the ids the load needs; and by the track invariant (above). "append" keeps every
 ///   note, "replace" removes every note of every track (the tracks stay).
+/// - `loadPresetAtSection {id, sectionId, place}` (section presets D5, D6): `id` a preset id as for `loadPreset`,
+///   `sectionId` an integer that fits an `int`, `place` "replace", "before" or "after" (anything else, or none, is
+///   rejected with an error listing all three); read in that order. The preset is resolved in the project key and
+///   meter, as `loadPreset` resolves it, and loaded at that section as ONE undoable step (`loadIntoSection`,
+///   document.h): "replace" puts its chords in place of the section's, and the section keeps its id, colour and
+///   place; "before" and "after" put them in a new section just before or just after it, named after the preset, in
+///   the next id's colour, and move the sections after it. A replaced section takes the preset's name when its own is
+///   still automatic: a default "Section <n>" (`isDefaultSectionName`, n in 1..256) or a preset's name, retired presets
+///   included (`isPresetName`, presets.h); any other name stays. A replace removes every note the section's chords own,
+///   inactive ones included, from every track; a note of an earlier chord that sounds into the section stays, and the
+///   notes after the section move with their chords. An insert removes no note. Either way the loaded chords become the
+///   selection, the last of them the anchor. Refused (false, no change, no id consumed, `documentChanged` false) for a
+///   section id the document does not have (`"loadPresetAtSection" refused: No section with id 9`), for the store's
+///   reasons in `loadPreset`'s words under this name (`"loadPresetAtSection" refused: the document would hold more
+///   than 256 chords`, the count for a replace freeing the section's own chords first; `... not enough event ids left`;
+///   `... not enough section ids left`, an insert needing one section id and a replace none), and by the track
+///   invariant (above). The snapshot is unchanged: a UI tells whether a section's chords own notes from `events`,
+///   `sections` and each track's `notes[].anchor`, inactive notes included.
 /// - **Tracks and notes** (tracks design D4, D5, D21; tracks.h, document.h). Integers: `trackId`, `id`, `index`,
 ///   `pitch`, `velocity` and the entries of `ids` and `scope` are JSON integers that must fit an `int` (2147483648 is
 ///   an error, not a wrapped value); the tick fields `start`, `length` and `offset` are read at 64 bits and may be any JSON
