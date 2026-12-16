@@ -292,15 +292,30 @@ extension Harness {
 
   // MARK: - A real cell in the real editor, driven by window events (review finding 4)
 
+  /// The context menu a right-click at `point` (the window's top-left coordinates) asks for: `NSView.menu(for:)` of the
+  /// view `host` hit-tests there, else of its nearest ancestor that answers. `hitTest` takes a point in the superview's
+  /// coordinates (unflipped for a window's content view), not the host's own flipped ones, so the window point is
+  /// converted to the superview's.
+  func contextMenu(at point: CGPoint, in window: NSWindow, host: NSView) -> NSMenu? {
+    let rightDown = mouseEvent(.rightMouseDown, at: point, in: window)
+    var candidate = host.hitTest(host.superview?.convert(rightDown.locationInWindow, from: nil)
+                                 ?? rightDown.locationInWindow)
+    while let current = candidate {
+      if let menu = current.menu(for: rightDown) { return menu }
+      candidate = current.superview
+    }
+    return nil
+  }
+
   /// A mouse event at `point` (the window's top-left coordinates) for `window`, stamped now.
   /// `timestamp` nil: now.
   func mouseEvent(_ type: NSEvent.EventType, at point: CGPoint, in window: NSWindow,
-                  flags: NSEvent.ModifierFlags = [], timestamp: TimeInterval? = nil) -> NSEvent {
+                  flags: NSEvent.ModifierFlags = [], timestamp: TimeInterval? = nil, clickCount: Int = 1) -> NSEvent {
     let height = window.contentView?.bounds.height ?? 0
     return NSEvent.mouseEvent(with: type, location: CGPoint(x: point.x, y: height - point.y), modifierFlags: flags,
                               timestamp: timestamp ?? ProcessInfo.processInfo.systemUptime,
                               windowNumber: window.windowNumber,
-                              context: nil, eventNumber: 0, clickCount: 1,
+                              context: nil, eventNumber: 0, clickCount: clickCount,
                               pressure: type == .leftMouseUp || type == .rightMouseUp ? 0 : 1)!
   }
 
@@ -446,15 +461,7 @@ extension Harness {
 
     // The menu under the cell, as a right-click asks for it (required, review round 2 finding 3): one item naming the
     // anchor, enabled; performed, it replaces; with nothing selected, one disabled "Replace selected chord".
-    func cellMenu() -> NSMenu? {
-      let rightDown = mouseEvent(.rightMouseDown, at: point, in: window)
-      var candidate = host.hitTest(host.convert(rightDown.locationInWindow, from: nil))
-      while let current = candidate {
-        if let menu = current.menu(for: rightDown) { return menu }
-        candidate = current.superview
-      }
-      return nil
-    }
+    func cellMenu() -> NSMenu? { contextMenu(at: point, in: window, host: host) }
     guard let menu = cellMenu() else {
       return check(false, "hosted: a view under Home C answers menu(for:) with the cell's context menu")
     }

@@ -8,16 +8,29 @@ import SwiftUI
 /// name and the numerals (read against the project key once loaded; the engine's spelling, wrapping to two lines).
 /// A preset that does not fit still loads.
 ///
-/// Clicking a row sends `loadPreset {id, mode}` and remembers the snapshot and error serial it saw
-/// (`PresetLoadWatch`): the next snapshot means it loaded, and the popover closes; an error instead means
+/// Clicking a row (`PresetListLoads.load`) sends `loadPreset {id, mode}` and remembers the snapshot and error serial it
+/// saw (`PresetLoadWatch`): the next snapshot means it loaded, and the popover closes; an error instead means
 /// the engine refused it, and the popover stays open while the status line shows why. Escape closes it.
+///
+/// Opened from a section's menu (section presets D9) it has a `target`: a heading says what a click does ("Replace
+/// Verse", "Replace Verse and its notes", "Insert before Verse", "Insert after Verse": the section as the snapshot shows
+/// it now) in place of the Add to end / Replace choice, the popover is 360 pt wide, and a row sends
+/// `loadPresetAtSection` through the state (`ChordLabState.loadPresetAtSection`, which checks the presentation and its
+/// target first).
 struct PresetsPopoverView: View {
   @EnvironmentObject var state: ChordLabState
   @AppStorage(PresetLoadMode.storageKey) private var mode = PresetLoadMode.defaultMode
-  /// Closes the popover (the transport row's presentation flag).
+  /// The section presentation this list loads into; nil for the transport row's list.
+  let target: SectionPresetsShown?
+  /// Closes the popover (the transport row's presentation flag, or the section presentation's dismissal).
   let dismiss: () -> Void
-  /// Set from a click until its answer arrives.
-  @State private var watch: PresetLoadWatch<Snapshot>?
+
+  init(target: SectionPresetsShown? = nil, dismiss: @escaping () -> Void) {
+    self.target = target
+    self.dismiss = dismiss
+  }
+  /// The rows' clicks and their answers (`PresetListLoads`), kept across redraws.
+  @State private var loads = PresetListLoads()
 
   static let maxListHeight: CGFloat = 440
   /// The padding around the content.
@@ -29,18 +42,29 @@ struct PresetsPopoverView: View {
   }
   /// Whether any track has notes: Replace then reads "Replace progression and notes" and the popover widens to fit it.
   private var tracksHaveNotes: Bool { PresetStyle.tracksHaveNotes(state.snapshot?.tracks) }
+  /// The popover's width: 360 pt for a section's list (no picker), else `PresetStyle.popoverWidth`.
+  private var width: CGFloat { Self.width(targeted: target != nil, tracksHaveNotes: tracksHaveNotes) }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
-      Picker("Load as", selection: $mode) {
-        ForEach(PresetLoadMode.allCases) {
-          Text($0.title(tracksHaveNotes: tracksHaveNotes)).tag($0)
+      if let target {
+        let heading = SectionPresets.heading(for: target.target, in: state.snapshot) ?? SectionPresets.goneText
+        Text(heading)
+          .font(.headline)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityAddTraits(.isHeader)
+          .probeFrame("presets.heading", text: heading)
+      } else {
+        Picker("Load as", selection: $mode) {
+          ForEach(PresetLoadMode.allCases) {
+            Text($0.title(tracksHaveNotes: tracksHaveNotes)).tag($0)
+          }
         }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .accessibilityLabel("How a preset is loaded")
+        .probeFrame("presets.picker")
       }
-      .pickerStyle(.segmented)
-      .labelsHidden()
-      .accessibilityLabel("How a preset is loaded")
-      .probeFrame("presets.picker")
       if let key = state.snapshot?.projectKey {
         Text("Numerals play in \(KeyNames.displayName(key)), the project key.")
           .font(.caption).foregroundStyle(.secondary)
@@ -71,7 +95,8 @@ struct PresetsPopoverView: View {
                     .padding(.horizontal, 6)
                     .accessibilityAddTraits(.isHeader)
                   ForEach(group.presets) { preset in
-                    PresetRowView(preset: preset) { load(preset) }
+                    PresetRowView(preset: preset, action: rowAction(preset.id, mode: mode, state: state,
+                                                                    loads: loads))
                       .probeFrame("presets.row.\(preset.id)")
                   }
                 }
@@ -83,30 +108,68 @@ struct PresetsPopoverView: View {
       }
       // A definite width: the scroll view must not report its widest row's one-line width (seen in Live, where the
       // rows then came out wider than the popover and were cut on both sides); the rows wrap to it.
-      .frame(width: Self.contentWidth(tracksHaveNotes: tracksHaveNotes))
+      .frame(width: width - 2 * Self.padding)
       .frame(maxHeight: Self.maxListHeight)
       .probeFrame("presets.scroll")
     }
     .padding(Self.padding)
-    .frame(width: PresetStyle.popoverWidth(tracksHaveNotes: tracksHaveNotes))
-    .onChange(of: state.snapshot) { _, _ in checkAnswer() }
-    .onChange(of: state.errorSerial) { _, _ in checkAnswer() }
+    .frame(width: width)
+    .onChange(of: state.snapshot) { _, _ in loads.checkAnswer(state: state, dismiss: dismiss) }
+    .onChange(of: state.errorSerial) { _, _ in loads.checkAnswer(state: state, dismiss: dismiss) }
     .onExitCommand(perform: dismiss)
   }
 
+  /// What a click on preset `presetId`'s row does, as the row's Button calls it: `loads.load` with this list's own
+  /// target and dismissal, the remembered `mode` and `state`. The view passes its environment object, its
+  /// `@AppStorage` mode and its `@State` loads; the harness gets the action from a list built as the span builds it
+  /// (`SectionsHeaderView.presetsList`), so the target and the dismissal are the list's.
+  func rowAction(_ presetId: String, mode: PresetLoadMode, state: ChordLabState,
+                 loads: PresetListLoads) -> () -> Void {
+    let target = target
+    let dismiss = dismiss
+    return { MainActor.assumeIsolated { loads.load(presetId, target: target, mode: mode, state: state, dismiss: dismiss) } }
+  }
+
+  /// The popover's width: a section's list (`targeted`) is `SectionPresets.popoverWidth`, the transport row's
+  /// `PresetStyle.popoverWidth`.
+  static func width(targeted: Bool, tracksHaveNotes: Bool) -> CGFloat {
+    targeted ? SectionPresets.popoverWidth : PresetStyle.popoverWidth(tracksHaveNotes: tracksHaveNotes)
+  }
+
   /// The width of the content inside the padding.
-  static func contentWidth(tracksHaveNotes: Bool) -> CGFloat {
-    PresetStyle.popoverWidth(tracksHaveNotes: tracksHaveNotes) - 2 * padding
+  static func contentWidth(targeted: Bool = false, tracksHaveNotes: Bool) -> CGFloat {
+    width(targeted: targeted, tracksHaveNotes: tracksHaveNotes) - 2 * padding
   }
+}
 
-  private func load(_ preset: PresetJSON) {
+/// A Presets list's row clicks and their answers (plan P7, section presets D9): what every row's Button calls
+/// (`load`) and what the list's snapshot and error watchers call (`checkAnswer`), outside the view so the harness drives
+/// exactly this path. A click remembers the snapshot and error serial it saw (`PresetLoadWatch`): the next snapshot
+/// means it loaded and the list is dismissed; an error instead means the engine refused it and the list stays.
+final class PresetListLoads {
+  /// Set from a click until its answer arrives.
+  private(set) var watch: PresetLoadWatch<Snapshot>?
+
+  /// A row click: preset `presetId` into the section opening `target` (`ChordLabState.loadPresetAtSection`, which sends
+  /// nothing for an opening that is no longer the open one or whose section or document has gone; `mode` is not read),
+  /// else `loadPreset` in `mode`. The plug-in usually answers inside the send, so the answer is checked at once.
+  @MainActor func load(_ presetId: String, target: SectionPresetsShown?, mode: PresetLoadMode, state: ChordLabState,
+                       dismiss: () -> Void) {
     watch = PresetLoadWatch(snapshot: state.snapshot, errorSerial: state.errorSerial)
-    state.send(command: PresetStyle.loadCommand(id: preset.id, mode: mode))
-    checkAnswer()   // the plug-in usually answers inside `send`, before any onChange
+    if let target {
+      guard state.loadPresetAtSection(presetId: presetId, shown: target) else {
+        watch = nil
+        return
+      }
+    } else {
+      state.send(command: PresetStyle.loadCommand(id: presetId, mode: mode))
+    }
+    checkAnswer(state: state, dismiss: dismiss)
   }
 
-  private func checkAnswer() {
-    guard let watch = watch else { return }
+  /// The answer to the click in flight, if it has come: a load dismisses the list, a refusal keeps it.
+  @MainActor func checkAnswer(state: ChordLabState, dismiss: () -> Void) {
+    guard let watch else { return }
     switch watch.outcome(snapshot: state.snapshot, errorSerial: state.errorSerial) {
     case .pending: break
     case .loaded:

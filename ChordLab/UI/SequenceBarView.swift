@@ -155,6 +155,7 @@ struct SequenceBarView: View {
               HStack(spacing: 0) {
                 ForEach(Array(events.enumerated()), id: \.element.id) { index, event in
                   block(event, frame: layout.frames[index])
+                    .probeFrame("block.\(event.id)")
                 }
               }
               ForEach(sections.filter { $0.firstEventIndex > 0 && layout.frames.indices.contains($0.firstEventIndex) }) { section in

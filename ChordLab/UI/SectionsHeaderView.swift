@@ -7,7 +7,9 @@ import SwiftUI
 /// - double-click a span → rename it in place (`renameSection`, the name kept within the engine's 64
 ///   UTF-8 bytes); Return commits, Escape cancels, and losing focus commits (a click elsewhere in the
 ///   window takes it: `EditorKeyRouter` resigns the field editor);
-/// - right-click → Rename…, the Colour submenu (`setSectionColour`) and Remove section (`removeSection`);
+/// - right-click → Replace “Verse” with a preset…, Insert a preset before / after “Verse”… (the Presets list with a
+///   heading, attached to the span: `loadPresetAtSection`, section presets D9), then Rename…, the Colour submenu
+///   (`setSectionColour`) and Remove section (`removeSection`);
 /// - drag a span's left edge → `moveSectionStart` to the nearest block boundary when the drag ends (the
 ///   edge follows the mouse meanwhile; the first section is pinned to the start and has no edge handle);
 /// - drag the "♫" at a span's right end onto a MIDI track → that section of the OPEN lane as a .mid clip
@@ -46,9 +48,15 @@ struct SectionsHeaderView: View {
       ForEach(Array(sections.enumerated()), id: \.element.id) { i, section in
         let frame = displayedSpan(section, spans[i])
         if frame.width > 0 {
+          // Placed by leading padding, not an offset, so the span's own frame (its probe, the Presets list's anchor)
+          // is where it is drawn (section presets R12).
           span(section, frame: frame)
             .frame(width: frame.width, height: Self.height)
-            .offset(x: frame.x)
+            .probeFrame("section.span.\(section.id)")
+            .popover(item: Self.presentation(section.id, state: state), arrowEdge: .bottom) { shown in
+              Self.presetsList(shown, state: state).id(shown.serial)
+            }
+            .padding(.leading, frame.x)
         }
       }
     }
@@ -116,6 +124,7 @@ struct SectionsHeaderView: View {
       .frame(width: 3, height: Self.height - 8)
       .padding(.horizontal, (Self.edgeWidth - 3) / 2)
       .contentShape(Rectangle())
+      .probeFrame("section.edge.\(section.id)")
       .gesture(
         DragGesture(minimumDistance: 2, coordinateSpace: .named(Self.coordinateSpace))
           .onChanged { value in edgeDrag = EdgeDrag(id: section.id, dx: value.translation.width) }
@@ -145,6 +154,7 @@ struct SectionsHeaderView: View {
       .foregroundStyle(.white.opacity(text.enabled ? 0.8 : 0.3))
       .padding(.horizontal, 3)
       .contentShape(Rectangle())
+      .probeFrame("section.export.\(section.id)")
       .exportDragSource(enabled: text.enabled) { state.dragExport(grip).provider }
       .help(text.help)
       .accessibilityLabel(text.label)
@@ -153,6 +163,15 @@ struct SectionsHeaderView: View {
   // MARK: - Context menu
 
   @ViewBuilder private func menu(_ section: SectionJSON) -> some View {
+    // The preset items (section presets D9, R3): each target is taken now, as the menu is built, and checked again
+    // when the list opens and when a row is clicked.
+    let targets = SectionPlace.allCases.compactMap { state.sectionPresetTarget(section.id, place: $0) }
+    if !targets.isEmpty {
+      ForEach(targets, id: \.place) { target in
+        Button(SectionPresets.menuTitle(target.place, name: target.name)) { state.openSectionPresets(target) }
+      }
+      Divider()
+    }
     Button("Rename…") { beginRename(section) }
     Menu("Colour") {
       ForEach(0..<SectionStyle.colors.count, id: \.self) { index in
@@ -163,6 +182,26 @@ struct SectionsHeaderView: View {
     }
     Divider()
     Button("Remove section") { state.send(command: ["cmd": "removeSection", "id": section.id]) }
+  }
+
+  // MARK: - Section presets
+
+  /// The presentation of section `sectionId`'s Presets list (`ChordLabState.sectionPresets` while it is that
+  /// section's), as the span's popover binds it: the popover presents one opening (`SectionPresetsShown`, identified by
+  /// its serial) and hands it to its content, so the content always belongs to the opening shown. Closing it (Escape, a
+  /// click outside) dismisses only the opening this binding was drawn for, never a later one (R11, R12; as the voicing
+  /// popover's binding, `SequenceBarView.voicingPresented`). Static so the harness binds exactly this.
+  static func presentation(_ sectionId: Int, state: ChordLabState) -> Binding<SectionPresetsShown?> {
+    let drawn = state.sectionPresets.flatMap { $0.target.sectionId == sectionId ? $0 : nil }
+    return Binding(get: { state.sectionPresets.flatMap { $0.target.sectionId == sectionId ? $0 : nil } },
+                   set: { if $0 == nil, let drawn { MainActor.assumeIsolated { state.dismissSectionPresets(drawn) } } })
+  }
+
+  /// The list of the opening `shown`: its rows load into `shown` only while it is the open opening
+  /// (`ChordLabState.loadPresetAtSection`), and its dismissal closes only `shown`. Static so the harness drives exactly
+  /// this content.
+  static func presetsList(_ shown: SectionPresetsShown, state: ChordLabState) -> PresetsPopoverView {
+    PresetsPopoverView(target: shown) { MainActor.assumeIsolated { state.dismissSectionPresets(shown) } }
   }
 
   // MARK: - Rename
@@ -183,6 +222,7 @@ struct SectionsHeaderView: View {
         if !focused { commitRename(section) }
       }
       .onDisappear { cancelRename() }
+      .probeFrame("section.rename.\(section.id)")
       .accessibilityLabel("Section name")
   }
 

@@ -263,9 +263,10 @@ starts on removes that section;
 the first section instead moves to the new first chord, unless that chord already starts a section or no
 chord remains. In the sections header: double-click a span to rename it (Return commits, Escape cancels,
 and a click elsewhere in the ChordLab window also finishes it);
-right-click for *Rename…*, *Colour* and *Remove section*; drag a span's left edge to move where it
-starts (the first section always starts at the first chord); drag its **♫** to a MIDI track to export
-just that section.
+right-click for *Replace “Verse” with a preset…*, *Insert a preset before “Verse”…* and *Insert a preset
+after “Verse”…* (see [Presets](#presets)), then *Rename…*, *Colour* and *Remove section*; drag a span's left
+edge to move where it starts (the first section always starts at the first chord); drag its **♫** to a MIDI
+track to export just that section.
 
 **Clipboard and Record.** ⌘C copies the selected chords, with their lengths, velocities and voicings, the
 track notes that start in them (see [Notes follow their chords](#notes-follow-their-chords)), and their names
@@ -444,6 +445,32 @@ the end of a progression that has no sections yet also puts the chords before it
 own. The list closes once the preset is in; if ChordLab refuses it (the progression would grow past its
 chord limit), the list stays open and the status line says why. A click outside the list closes it; in Live,
 Escape closes the whole ChordLab window.
+
+**Into one section.** To change one section, or to put a preset between two, right-click the section's
+span in the sections header and choose *Replace “Verse” with a preset…*, *Insert a preset before
+“Verse”…* or *Insert a preset after “Verse”…*. The same list opens under the span, with a heading that
+says what a click will do ("Replace Verse", "Insert before Verse", "Insert after Verse") in place of the Add
+to end / Replace choice, which keeps its setting for the Presets button.
+
+- **Replace** puts the preset's chords where the section's were. The section keeps its place and its
+  colour. Its name is replaced by the preset's only when it is exactly "Section 1" to "Section 256"
+  (written that way, with no leading zero) or exactly the name of a preset, including the presets earlier
+  versions had (Deep house, Dorian house, Phrygian techno, Semitone minor, Tritone pull, Dub techno, Dub
+  shift, Whole-tone haze, Wide thirteenths, Slow minor, Funk vamp, Lydian float, Mystery, Deep space). Any
+  other name stays, "Breakdown" or "Section 257" alike, and a name you typed that happens to match one of
+  those is renamed. Every note that belongs to one of the replaced chords goes with them, on every track
+  (Bass, Lead and Other alike). That includes a dashed note shown past a shortened chord's end, even where
+  it sits under a later section's chords: it still belongs to its own chord (see [Notes follow their
+  chords](#notes-follow-their-chords)). The heading reads "Replace Verse and its notes" when there are any.
+  A note that belongs to an earlier chord stays, even where it sounds on into the section, and the notes
+  after the section move with their chords.
+- **Insert before** and **Insert after** put the preset in a new section of its own, named after the
+  preset, just before or just after the one you clicked. Everything after it moves right with its notes.
+
+Either way it is one undo step, and the new chords end up selected, so Generate offers to write notes for
+just them. A replace frees the section's own chords first, so replacing four chords with eight needs room
+for four more within the 256-chord limit. If ChordLab refuses the load, the list stays open and the status
+line says why; once it is in, the list closes.
 
 ## Feel
 
