@@ -230,6 +230,18 @@ const Preset* findPreset(std::string_view id) {
     return nullptr;
 }
 
+bool isPresetName(std::string_view name) {
+    // The names of the presets step 1 of the editing roadmap removed (de0f051): saved projects still hold sections
+    // named after them.
+    static constexpr std::array<std::string_view, 14> kRetired{{
+        "Deep house", "Dorian house", "Phrygian techno", "Semitone minor", "Tritone pull", "Dub techno", "Dub shift",
+        "Whole-tone haze", "Wide thirteenths", "Slow minor", "Funk vamp", "Lydian float", "Mystery", "Deep space",
+    }};
+    const auto& presets = allPresets();
+    return std::any_of(presets.begin(), presets.end(), [name](const Preset& p) { return name == p.name; }) ||
+           std::find(kRetired.begin(), kRetired.end(), name) != kRetired.end();
+}
+
 bool presetFits(const Preset& preset, const Key& key) {
     assert(static_cast<int>(key.mode) >= 0 && static_cast<int>(key.mode) < kNumModes);
     if (preset.tonality == Tonality::Any) {

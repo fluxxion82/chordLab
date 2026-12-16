@@ -3444,6 +3444,431 @@ TEST_CASE("loadPreset: refusals by the store are reported with its reason and ch
     }
 }
 
+namespace {
+
+/// What `applyCommandJson` answered: accepted, its error and its `documentChanged` flag.
+struct Reply {
+    bool ok;
+    std::string error;
+    bool changed;
+};
+
+/// Sends `cmd`, adding `"schema": 1`, and returns the whole answer.
+Reply send(DocumentStore& store, json cmd) {
+    cmd["schema"] = kJsonSchema;
+    Reply reply{false, {}, true};  // the call must set the flag either way
+    reply.ok = applyCommandJson(store, cmd.dump(), reply.error, &reply.changed);
+    return reply;
+}
+
+json atSection(const char* presetId, int sectionId, const char* place) {
+    return {{"cmd", "loadPresetAtSection"}, {"id", presetId}, {"sectionId", sectionId}, {"place", place}};
+}
+
+json sectionJson(int id, const char* name, int colourIndex, int firstEventIndex) {
+    return {{"id", id}, {"name", name}, {"colourIndex", colourIndex}, {"firstEventIndex", firstEventIndex}};
+}
+
+std::vector<std::string> snapshotSymbols(const json& snap) {
+    std::vector<std::string> symbols;
+    for (const json& e : snap.at("events")) {
+        symbols.push_back(e.at("symbol").get<std::string>());
+    }
+    return symbols;
+}
+
+/// A document of `n` one-beat chords (ids 1..n) in two sections, "Head" (id 1) and "Tail" (id 2) on the last
+/// `tail`, loaded with the counters `nextId` and `nextSectionId` (0: derived).
+DocumentStore twoSectionStore(int n, int tail, int nextId = 0, int nextSectionId = 0) {
+    Document doc;
+    for (int i = 1; i <= n; ++i) {
+        doc.events.push_back(ChordEvent{i, kC, 1.0, 100});
+    }
+    doc.sections = {Section{1, "Head", 0, 0}, Section{2, "Tail", 1, n - tail}};
+    DocumentStore store;
+    store.replace(doc, nextId == 0 ? n + 1 : nextId, nextSectionId);
+    return store;
+}
+
+}  // namespace
+
+TEST_CASE("loadPresetAtSection replace: a typed name stays; a default or preset name becomes the preset's") {
+    struct Case {
+        const char* name;
+        const char* expected;
+    };
+    for (const Case& c : {Case{"Breakdown", "Breakdown"}, Case{"Section 2", "Axis"}, Case{"Section 256", "Axis"},
+                          Case{"Andalusian", "Axis"}, Case{"Deep house", "Axis"}, Case{"Section 300", "Section 300"},
+                          Case{"deep house", "deep house"}, Case{"Axis", "Axis"}}) {
+        CAPTURE(c.name);
+        DocumentStore store = threeChords();
+        store.setProjectKey(key('G', 0, Mode::Ionian));
+        REQUIRE(store.addSection(0, "Intro") == 1);
+        REQUIRE(store.addSection(1, c.name) == 2);
+        REQUIRE(store.addSection(2, "Outro") == 3);
+        store.setSelectedEvent(2);
+        const Document before = store.doc();
+        const Reply r = send(store, atSection("axis", 2, "replace"));
+        REQUIRE_MESSAGE(r.ok, r.error);
+        CHECK(r.changed);
+        const json snap = snapshot(store);
+        CHECK(snapshotIds(snap) == std::vector<int>{1, 4, 5, 6, 7, 3});
+        CHECK(snapshotSymbols(snap) == std::vector<std::string>{"C", "G", "D", "Em", "C", "G7"});
+        CHECK(snap.at("sections") ==
+              json::array(
+                  {sectionJson(1, "Intro", 0, 0), sectionJson(2, c.expected, 1, 1), sectionJson(3, "Outro", 2, 5)}));
+        CHECK(store.selectedEventIds() == std::vector<int>{4, 5, 6, 7});
+        CHECK(store.selectedEventId() == 7);
+        applyOk(store, {{"cmd", "undo"}});  // one step
+        CHECK(store.doc() == before);
+    }
+}
+
+TEST_CASE("loadPresetAtSection before / after: a new section named after the preset, resolved in the project key") {
+    struct Case {
+        const char* place;
+        std::vector<std::string> symbols;
+        json sections;
+    };
+    const Case cases[] = {
+        {"before", {"C", "D", "A", "Bm", "G", "F", "G7"},
+         json::array({sectionJson(1, "Intro", 0, 0), sectionJson(3, "Axis", 2, 1), sectionJson(2, "Verse", 1, 5)})},
+        {"after", {"C", "F", "G7", "D", "A", "Bm", "G"},
+         json::array({sectionJson(1, "Intro", 0, 0), sectionJson(2, "Verse", 1, 1), sectionJson(3, "Axis", 2, 3)})},
+    };
+    for (const Case& c : cases) {
+        CAPTURE(c.place);
+        DocumentStore store = threeChords();
+        store.setProjectKey(key('D', 0, Mode::Ionian));
+        REQUIRE(store.addSection(0, "Intro") == 1);
+        REQUIRE(store.addSection(1, "Verse") == 2);  // F and G7
+        const Document before = store.doc();
+        const Reply r = send(store, atSection("axis", 2, c.place));
+        REQUIRE_MESSAGE(r.ok, r.error);
+        CHECK(r.changed);
+        const json snap = snapshot(store);
+        CHECK(snapshotSymbols(snap) == c.symbols);
+        CHECK(snap.at("sections") == c.sections);
+        CHECK(store.selectedEventIds() == std::vector<int>{4, 5, 6, 7});
+        CHECK(store.selectedEventId() == 7);
+        applyOk(store, {{"cmd", "undo"}});
+        CHECK(store.doc() == before);
+    }
+}
+
+TEST_CASE("loadPresetAtSection: one-bar steps follow the meter in every place") {
+    for (const char* place : {"replace", "before", "after"}) {
+        CAPTURE(place);
+        DocumentStore store;
+        applyOk(store, {{"cmd", "setMeter"}, {"num", 3}, {"den", 4}});
+        applyOk(store, {{"cmd", "loadPreset"}, {"id", "axis"}, {"mode", "append"}});  // section 1, 4 chords of 3 beats
+        applyOk(store, atSection("andalusian", 1, place));
+        for (int id = 5; id <= 8; ++id) {
+            CAPTURE(id);
+            const int at = store.findIndex(id);
+            REQUIRE(at >= 0);
+            CHECK(store.doc().events[static_cast<std::size_t>(at)].lengthBeats == 3.0);
+        }
+        CHECK(store.doc().endBeat() == (std::string(place) == "replace" ? 12.0 : 24.0));
+        CHECK(store.doc().meter == Meter{3, 4});
+        // The only section: where the chords and sections went.
+        const json snap = snapshot(store);
+        if (std::string(place) == "replace") {
+            CHECK(snapshotIds(snap) == std::vector<int>{5, 6, 7, 8});
+            CHECK(snap.at("sections") == json::array({sectionJson(1, "Andalusian", 0, 0)}));  // "Axis" was automatic
+        } else if (std::string(place) == "before") {
+            CHECK(snapshotIds(snap) == std::vector<int>{5, 6, 7, 8, 1, 2, 3, 4});
+            CHECK(snap.at("sections") ==
+                  json::array({sectionJson(2, "Andalusian", 1, 0), sectionJson(1, "Axis", 0, 4)}));
+        } else {
+            CHECK(snapshotIds(snap) == std::vector<int>{1, 2, 3, 4, 5, 6, 7, 8});
+            CHECK(snap.at("sections") ==
+                  json::array({sectionJson(1, "Axis", 0, 0), sectionJson(2, "Andalusian", 1, 4)}));
+        }
+        CHECK(store.selectedEventIds() == std::vector<int>{5, 6, 7, 8});
+        CHECK(store.selectedEventId() == 8);
+    }
+}
+
+TEST_CASE("loadPresetAtSection: resolved in the project key, not the browsed one, in every place") {
+    // Andalusian in A Aeolian is Am, G, F, E7; the palette is browsing E Ionian meanwhile.
+    const std::vector<Chord> expected{chord(9, "min"), chord(7, "maj"), chord(5, "maj"), chord(4, "7")};
+    for (const char* place : {"replace", "before", "after"}) {
+        CAPTURE(place);
+        DocumentStore store = threeChords();
+        store.setProjectKey(key('A', 0, Mode::Aeolian));
+        store.setBrowsedKey(key('E', 0, Mode::Ionian));
+        REQUIRE(store.doc().browsedKey != store.doc().projectKey);
+        REQUIRE(store.addSection(0, "Intro") == 1);
+        REQUIRE(store.addSection(1, "Section 2") == 2);
+        applyOk(store, atSection("andalusian", 2, place));
+        std::vector<Chord> loaded;
+        for (int id = 4; id <= 7; ++id) {
+            const int at = store.findIndex(id);
+            REQUIRE(at >= 0);
+            loaded.push_back(store.doc().events[static_cast<std::size_t>(at)].chord);
+        }
+        CHECK(loaded == expected);
+        const int section = std::string(place) == "replace" ? store.findSectionIndex(2) : store.findSectionIndex(3);
+        REQUIRE(section >= 0);
+        CHECK(store.doc().sections[static_cast<std::size_t>(section)].name == "Andalusian");
+        CHECK(store.doc().browsedKey == key('E', 0, Mode::Ionian));  // the browse is left alone
+    }
+}
+
+TEST_CASE("loadPresetAtSection replace: a saved section with a retired preset's name, its own id and colour") {
+    // A saved state, as a v1.1.0 project holds it: "Dub techno" (retired in step 1) on id 17 in colour 5, and a typed
+    // "Bridge" on id 23 in colour 7. A replace renames only the first, and keeps every id, colour and start.
+    DocumentStore saved = threeChords();
+    json state = json::parse(stateJson(saved));
+    state["sections"] = json::array({sectionJson(17, "Dub techno", 5, 0), sectionJson(23, "Bridge", 7, 2)});
+    state["nextSectionId"] = 24;
+    DocumentStore store;
+    std::string error;
+    REQUIRE_MESSAGE(loadStateJson(store, state.dump(), error), error);
+    REQUIRE(store.doc().sections.size() == 2);
+    REQUIRE(store.doc().sections[0] == Section{17, "Dub techno", 5, 0});
+    applyOk(store, atSection("axis", 17, "replace"));
+    CHECK(snapshotIds(snapshot(store)) == std::vector<int>{4, 5, 6, 7, 3});
+    CHECK(store.doc().sections == std::vector<Section>{{17, "Axis", 5, 0}, {23, "Bridge", 7, 4}});
+    applyOk(store, atSection("lament", 23, "replace"));
+    CHECK(snapshotIds(snapshot(store)) == std::vector<int>{4, 5, 6, 7, 8, 9, 10, 11});
+    CHECK(store.doc().sections == std::vector<Section>{{17, "Axis", 5, 0}, {23, "Bridge", 7, 4}});
+    CHECK(store.nextSectionId() == 24);
+}
+
+TEST_CASE("loadPresetAtSection replace: a default past the recognised range is kept (\"Section 257\")") {
+    // 256 chords; the first section typed as "Section 256", so with 255 sections the next default steps past it.
+    DocumentStore store;
+    for (int i = 0; i < kMaxChords; ++i) {
+        REQUIRE(store.appendChord(kC, 1.0) == i + 1);
+    }
+    REQUIRE(store.addSection(0, "Section 256") == 1);
+    for (int i = 1; i < kMaxChords; ++i) {
+        REQUIRE(store.addSection(i) == i + 1);
+    }
+    REQUIRE(store.doc().sections.size() == static_cast<std::size_t>(kMaxChords));
+    REQUIRE(store.doc().sections[254].name == "Section 255");
+    REQUIRE(store.doc().sections[255].name == "Section 257");  // made by the store, yet outside the bound
+    CHECK(isDefaultSectionName("Section 255"));
+    CHECK_FALSE(isDefaultSectionName("Section 257"));
+    // Room for the presets: chords 2..201 go, with the sections on them.
+    std::vector<int> ids;
+    for (int id = 2; id <= 201; ++id) {
+        ids.push_back(id);
+    }
+    REQUIRE(store.removeChords(ids));
+    REQUIRE(store.nextId() == 257);
+    REQUIRE(store.findIndex(256) == 55);  // the last of 56 chords, alone in section 256
+    Reply r = send(store, atSection("axis", 256, "replace"));
+    REQUIRE_MESSAGE(r.ok, r.error);
+    CHECK(r.changed);
+    CHECK(store.findIndex(256) < 0);  // replaced
+    CHECK(store.selectedEventIds() == std::vector<int>{257, 258, 259, 260});
+    CHECK(store.findIndex(257) == 55);
+    int at = store.findSectionIndex(256);
+    REQUIRE(at >= 0);
+    CHECK(store.doc().sections[static_cast<std::size_t>(at)] == Section{256, "Section 257", 255 % 8, 55});
+    r = send(store, atSection("axis", 255, "replace"));
+    REQUIRE_MESSAGE(r.ok, r.error);
+    CHECK(r.changed);
+    CHECK(store.findIndex(255) < 0);
+    CHECK(store.selectedEventIds() == std::vector<int>{261, 262, 263, 264});
+    at = store.findSectionIndex(255);
+    REQUIRE(at >= 0);
+    CHECK(store.doc().sections[static_cast<std::size_t>(at)].name == "Axis");
+
+    // The same collision with no typed name: 256 default sections, one removed and added again without a name.
+    DocumentStore defaults;
+    for (int i = 0; i < kMaxChords; ++i) {
+        REQUIRE(defaults.appendChord(kC, 1.0) == i + 1);
+    }
+    for (int i = 0; i < kMaxChords; ++i) {
+        REQUIRE(defaults.addSection(i) == i + 1);
+    }
+    REQUIRE(defaults.doc().sections.back().name == "Section 256");
+    defaults.removeSection(2);
+    REQUIRE(defaults.addSection(1) == kMaxChords + 1);
+    CHECK(defaults.doc().sections[1].name == "Section 257");
+    CHECK_FALSE(isDefaultSectionName(defaults.doc().sections[1].name));
+}
+
+TEST_CASE("loadPresetAtSection: a missing or malformed field is rejected, naming it") {
+    DocumentStore store = threeChords();
+    REQUIRE(store.addSection(0, "Intro") == 1);
+    const auto rejected = [&](json cmd, const std::vector<std::string>& mentions) {
+        CAPTURE(cmd.dump());
+        checkRejected(store, cmd);
+        std::string error;
+        CHECK_FALSE(apply(store, cmd, error));
+        for (const std::string& m : mentions) {
+            CHECK_MESSAGE(error.find(m) != std::string::npos, error << " lacks " << m);
+        }
+    };
+    const json ok = atSection("axis", 1, "replace");
+    json cmd = ok;
+    cmd.erase("id");
+    rejected(cmd, {"\"id\""});
+    for (const json& id : {json("nope"), json("Axis"), json("")}) {
+        cmd = ok;
+        cmd["id"] = id;
+        rejected(cmd, {"\"id\"", "\"" + id.get<std::string>() + "\" is not a preset"});
+    }
+    cmd = ok;
+    cmd["id"] = 3;
+    rejected(cmd, {"\"id\""});
+    cmd = ok;
+    cmd.erase("sectionId");
+    rejected(cmd, {"\"sectionId\""});
+    for (const json& sectionId :
+         {json("1"), json(1.5), json(nullptr), json(2147483648LL), json(-2147483649LL), json(true)}) {
+        cmd = ok;
+        cmd["sectionId"] = sectionId;
+        rejected(cmd, {"\"sectionId\""});
+    }
+    cmd = ok;
+    cmd.erase("place");
+    rejected(cmd, {"\"place\"", "\"replace\"", "\"before\"", "\"after\""});
+    for (const json& place : {json("Replace"), json("insert"), json("append"), json(""), json(1), json(nullptr)}) {
+        cmd = ok;
+        cmd["place"] = place;
+        rejected(cmd, {"\"place\"", "\"replace\"", "\"before\"", "\"after\""});
+    }
+    CHECK(store.doc().events.size() == 3);
+}
+
+TEST_CASE("loadPresetAtSection: refusals name the command, change nothing and report no change") {
+    SUBCASE("an unknown section") {
+        DocumentStore store = threeChords();
+        REQUIRE(store.addSection(0, "Intro") == 1);
+        const Document before = store.doc();
+        for (const char* place : {"replace", "before", "after"}) {
+            const Reply r = send(store, atSection("axis", 9, place));
+            CHECK_FALSE(r.ok);
+            CHECK(r.error == "\"loadPresetAtSection\" refused: No section with id 9");
+            CHECK_FALSE(r.changed);
+            CHECK(store.doc() == before);
+        }
+        DocumentStore unsectioned = threeChords();
+        const Reply r = send(unsectioned, atSection("axis", 1, "replace"));
+        CHECK_FALSE(r.ok);
+        CHECK(r.error == "\"loadPresetAtSection\" refused: No section with id 1");
+        CHECK_FALSE(r.changed);
+    }
+    SUBCASE("a full document; a replace frees the section's chords first") {
+        DocumentStore store = twoSectionStore(kMaxChords - 2, 4);  // 254 chords
+        const Document before = store.doc();
+        const int nextId = store.nextId();
+        for (const char* place : {"before", "after"}) {
+            const Reply r = send(store, atSection("axis", 2, place));
+            CHECK_FALSE(r.ok);
+            CHECK(r.error ==
+                  "\"loadPresetAtSection\" refused: the document would hold more than " + std::to_string(kMaxChords) +
+                      " chords");
+            CHECK_FALSE(r.changed);
+            CHECK(store.doc() == before);
+            CHECK(store.nextId() == nextId);
+        }
+        const Reply r = send(store, atSection("axis", 2, "replace"));
+        REQUIRE_MESSAGE(r.ok, r.error);
+        CHECK(store.doc().events.size() == static_cast<std::size_t>(kMaxChords - 2));
+    }
+    SUBCASE("event ids") {
+        DocumentStore store = twoSectionStore(3, 1, INT_MAX - 3);  // three ids left, axis needs four
+        const Document before = store.doc();
+        for (const char* place : {"replace", "before", "after"}) {
+            const Reply r = send(store, atSection("axis", 2, place));
+            CHECK_FALSE(r.ok);
+            CHECK(r.error == "\"loadPresetAtSection\" refused: not enough event ids left");
+            CHECK_FALSE(r.changed);
+            CHECK(store.doc() == before);
+        }
+    }
+    SUBCASE("several reasons at once: the unknown section, then capacity, then event ids, then section ids") {
+        // 254 chords, three event ids and no section id left.
+        DocumentStore store = twoSectionStore(kMaxChords - 2, 4, INT_MAX - 3, INT_MAX);
+        const Document before = store.doc();
+        const std::string prefix = "\"loadPresetAtSection\" refused: ";
+        Reply r = send(store, atSection("axis", 9, "before"));
+        CHECK_FALSE(r.ok);
+        CHECK(r.error == prefix + "No section with id 9");
+        for (const char* place : {"before", "after"}) {
+            r = send(store, atSection("axis", 2, place));  // full, out of event ids and of section ids
+            CHECK_FALSE(r.ok);
+            CHECK(r.error == prefix + "the document would hold more than " + std::to_string(kMaxChords) + " chords");
+        }
+        r = send(store, atSection("axis", 2, "replace"));  // fits, but needs four event ids
+        CHECK_FALSE(r.ok);
+        CHECK(r.error == prefix + "not enough event ids left");
+        CHECK_FALSE(r.changed);
+        CHECK(store.doc() == before);
+        DocumentStore ids = twoSectionStore(3, 1, INT_MAX - 3, INT_MAX);  // out of event ids and of section ids
+        r = send(ids, atSection("axis", 2, "after"));
+        CHECK_FALSE(r.ok);
+        CHECK(r.error == prefix + "not enough event ids left");
+    }
+    SUBCASE("section ids: an insert needs one, a replace none") {
+        DocumentStore store = twoSectionStore(3, 1, 0, INT_MAX);
+        const Document before = store.doc();
+        for (const char* place : {"before", "after"}) {
+            const Reply r = send(store, atSection("axis", 2, place));
+            CHECK_FALSE(r.ok);
+            CHECK(r.error == "\"loadPresetAtSection\" refused: not enough section ids left");
+            CHECK_FALSE(r.changed);
+            CHECK(store.doc() == before);
+        }
+        const Reply r = send(store, atSection("axis", 2, "replace"));
+        REQUIRE_MESSAGE(r.ok, r.error);
+        CHECK(r.changed);
+    }
+    SUBCASE("the track invariant: the store's reason, in chord terms") {
+        // C, F and G7 of four beats in sections of their own; eight notes of C held to 4 beats + 3000 ticks, one note
+        // on G7. In 1/8 Axis loads four chords of half a beat: F's four beats become two, and G7's note moves under the
+        // held ones.
+        DocumentStore store;
+        store.setMeter(Meter{1, 8});
+        REQUIRE(store.appendChord(kC, 4.0) == 1);
+        REQUIRE(store.appendChord(kF, 4.0) == 2);
+        REQUIRE(store.appendChord(kG7, 4.0) == 3);
+        REQUIRE(store.addSection(0, "A") == 1);
+        REQUIRE(store.addSection(1, "B") == 2);
+        REQUIRE(store.addSection(2, "C") == 3);
+        REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+        std::vector<NoteSpec> held;
+        for (int i = 0; i < kMaxTrackPolyphony; ++i) {
+            held.push_back(NoteSpec{40 + i, 0, 4 * kFeelTicksPerBeat + 3000});
+        }
+        REQUIRE(store.insertNotes(1, held).size() == static_cast<std::size_t>(kMaxTrackPolyphony));
+        REQUIRE(store.insertNotes(1, {NoteSpec{70, 8 * kFeelTicksPerBeat, 480}}).size() == 1);
+        const Document before = store.doc();
+        const Reply r = send(store, atSection("axis", 2, "replace"));
+        CHECK_FALSE(r.ok);
+        CHECK(r.error == "\"loadPresetAtSection\" refused: That change would leave more than " +
+                             std::to_string(kMaxTrackPolyphony) + " track notes sounding at once");
+        CHECK_FALSE(r.changed);
+        CHECK(store.doc() == before);
+    }
+}
+
+TEST_CASE("loadPresetAtSection: a lineage member is ignored") {
+    for (const char* place : {"replace", "before", "after"}) {
+        CAPTURE(place);
+        DocumentStore plain = threeChords();
+        REQUIRE(plain.addSection(0, "Intro") == 1);
+        REQUIRE(plain.addSection(1, "Verse") == 2);
+        DocumentStore marked = plain;
+        json stamped = atSection("axis", 2, place);
+        stamped["lineage"] = "6F1C2A9E-0B7D-4E52-9C1A-3D8E5F7A1B20";
+        const Reply a = send(plain, atSection("axis", 2, place));
+        const Reply b = send(marked, stamped);
+        REQUIRE_MESSAGE(a.ok, a.error);
+        CHECK(b.ok);
+        CHECK(b.changed == a.changed);
+        CHECK(marked.doc() == plain.doc());
+        CHECK(marked.revision() == plain.revision());
+    }
+}
+
 TEST_CASE("snapshot presets: every record in table order, constant but for fits") {
     DocumentStore store;
     const json snap = snapshot(store);

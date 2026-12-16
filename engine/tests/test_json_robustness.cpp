@@ -413,9 +413,9 @@ std::string readFixture(const char* name) {
     return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
 
-/// One valid message for every command name of json_api.h (three for browseKey, two each for selectEvent,
-/// selectEvents, setNewChordLength, loadPreset, setFeel and setMeter), against ids 1..4 and section ids 1..2 of
-/// `prefilledStore`.
+/// One valid message for every command name of json_api.h (three each for browseKey and loadPresetAtSection, two each
+/// for selectEvent, selectEvents, setNewChordLength, loadPreset, setFeel and setMeter), against ids 1..4 and section
+/// ids 1..2 of `prefilledStore`.
 std::vector<std::string> commandCorpus() {
     const std::vector<json> bodies = {
         {{"cmd", "setKey"}, {"letter", "D"}, {"alter", -1}, {"mode", "Dorian"}},
@@ -450,6 +450,9 @@ std::vector<std::string> commandCorpus() {
         {{"cmd", "setRelationMode"}, {"mode", "voiceLeading"}},
         {{"cmd", "loadPreset"}, {"id", "andalusian"}, {"mode", "append"}},
         {{"cmd", "loadPreset"}, {"id", "blues-12"}, {"mode", "replace"}},
+        {{"cmd", "loadPresetAtSection"}, {"id", "axis"}, {"sectionId", 2}, {"place", "replace"}},
+        {{"cmd", "loadPresetAtSection"}, {"id", "deep-elevens"}, {"sectionId", 1}, {"place", "before"}},
+        {{"cmd", "loadPresetAtSection"}, {"id", "lament"}, {"sectionId", 1}, {"place", "after"}},
         {{"cmd", "setFeel"}, {"rhythm", "lowThenUpper"}, {"strum", "downUp"}, {"strumSpeed", "loose"}, {"humanise", "heavy"}},
         {{"cmd", "setFeel"}, {"rhythm", "block"}, {"strum", "off"}, {"strumSpeed", "medium"}, {"humanise", "off"}},
         {{"cmd", "setMeter"}, {"num", 6}, {"den", 8}},
@@ -898,7 +901,8 @@ TEST_CASE("json robustness: a top-level lineage member changes nothing for any c
     }
     MESSAGE("lineage member: " << compared << " comparisons, " << refused << " of them refusals");
     CHECK(refused > 0);  // the stale baseRevision refusals, at least
-    for (const char* name : {"removeChords", "setLength", "insertNotes", "updateNotes", "generateBass", "generateLead", "undo", "redo",
+    for (const char* name : {"removeChords", "setLength", "insertNotes", "updateNotes", "generateBass", "generateLead",
+                             "loadPresetAtSection", "undo", "redo",
                              "selectEvents", "selectNotes", "setTrackMute", "setChordsMute"}) {
         CHECK_MESSAGE(names.count(name) == 1, name << " is not in the corpora");
     }

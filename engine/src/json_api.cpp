@@ -35,6 +35,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
@@ -883,6 +884,31 @@ bool parseProgressionLoadField(Fields& fields, ProgressionLoad& out) {
     return true;
 }
 
+/// Wire names of `SectionPlace`, in enum order: what `loadPresetAtSection`'s `place` accepts.
+constexpr const char* kSectionPlaceNames[] = {"replace", "before", "after"};
+
+/// Reads `loadPresetAtSection`'s `place`: "replace", "before" or "after". Missing, mistyped and unknown values alike
+/// get a message that lists all three.
+bool parseSectionPlaceField(Fields& fields, SectionPlace& out) {
+    const std::string expected = std::string("must be one of \"") + kSectionPlaceNames[0] + "\", \"" +
+                                 kSectionPlaceNames[1] + "\", \"" + kSectionPlaceNames[2] + "\"";
+    const json* v = fields.find("place");
+    if (v == nullptr) {
+        return fields.fail("place", "is missing; it " + expected);
+    }
+    if (!v->is_string()) {
+        return fields.fail("place", expected);
+    }
+    const std::string text = v->get<std::string>();
+    for (std::size_t i = 0; i < std::size(kSectionPlaceNames); ++i) {
+        if (text == kSectionPlaceNames[i]) {
+            out = static_cast<SectionPlace>(i);
+            return true;
+        }
+    }
+    return fields.fail("place", expected + " (got \"" + text + "\")");
+}
+
 // --- Feel and meter wire names ---------------------------------------------------------
 
 /// Wire names of the feel enums, each in enum order (`feel.h`).
@@ -1050,6 +1076,7 @@ struct Command {
         SetNewChordLength,
         SetRelationMode,
         LoadPreset,
+        LoadPresetAtSection,
         AddTrack,
         RemoveTrack,
         PatchTrack,
@@ -1095,8 +1122,10 @@ struct Command {
     int octave = 0;            // SetOctave
     int colourIndex = 0;       // SetSectionColour
     RelationMode relationMode = RelationMode::Blend;  // SetRelationMode
-    const Preset* preset = nullptr;                   // LoadPreset: a record of allPresets(), never null once parsed
+    const Preset* preset = nullptr;                   // LoadPreset, LoadPresetAtSection: never null once parsed
     ProgressionLoad load = ProgressionLoad::Append;   // LoadPreset
+    int sectionId = 0;                                // LoadPresetAtSection
+    SectionPlace place = SectionPlace::Replace;       // LoadPresetAtSection
     TrackRole role = TrackRole::Other;                // AddTrack, PatchTrack (when `hasRole`)
     bool hasRole = false;                             // PatchTrack: `role` was given
     bool hasName = false;                             // AddTrack, PatchTrack: a `name` was given (it travels in `name`)
@@ -1844,18 +1873,31 @@ bool parseSetNewChordLength(Fields& fields, Command& out) {
     return fields.getNumber("lengthBeats", out.lengthBeats);
 }
 
-/// `loadPreset {id, mode}`: `id` names a record of `allPresets()`, `mode` is "append" or "replace".
-bool parseLoadPreset(Fields& fields, Command& out) {
-    out.kind = Command::Kind::LoadPreset;
+/// The `id` of `loadPreset` and `loadPresetAtSection`: a record of `allPresets()`.
+bool parsePresetId(Fields& fields, const Preset*& out) {
     std::string id;
     if (!fields.getString("id", id)) {
         return false;
     }
-    out.preset = findPreset(id);
-    if (out.preset == nullptr) {
+    out = findPreset(id);
+    if (out == nullptr) {
         return fields.fail("id", "\"" + id + "\" is not a preset");
     }
-    return parseProgressionLoadField(fields, out.load);
+    return true;
+}
+
+/// `loadPreset {id, mode}`: `id` names a record of `allPresets()`, `mode` is "append" or "replace".
+bool parseLoadPreset(Fields& fields, Command& out) {
+    out.kind = Command::Kind::LoadPreset;
+    return parsePresetId(fields, out.preset) && parseProgressionLoadField(fields, out.load);
+}
+
+/// `loadPresetAtSection {id, sectionId, place}`: `id` as `loadPreset`'s, `sectionId` an integer that fits an `int`,
+/// `place` "replace", "before" or "after", read in that order.
+bool parseLoadPresetAtSection(Fields& fields, Command& out) {
+    out.kind = Command::Kind::LoadPresetAtSection;
+    return parsePresetId(fields, out.preset) && fields.getInt("sectionId", out.sectionId) &&
+           parseSectionPlaceField(fields, out.place);
 }
 
 // --- Readers ---------------------------------------------------------------------------
@@ -1989,6 +2031,9 @@ bool parseCommand(std::string_view text, Command& out, std::string& name, Comman
     if (cmd == "loadPreset") {
         return parseLoadPreset(fields, out);
     }
+    if (cmd == "loadPresetAtSection") {
+        return parseLoadPresetAtSection(fields, out);
+    }
     if (cmd == "addTrack") {
         return parseAddTrack(fields, out, name);
     }
@@ -2065,7 +2110,7 @@ enum class Refusal {
     Store  ///< the store (or the command, for a stale `baseRevision` or an unknown track of a live flag) refused and gave its reason
 };
 
-/// The wire name of a command that `Refusal::Store` can refuse, for its error message.
+/// The wire name of a command that `Refusal::Store` or a `Preset...` refusal can refuse, for its error message.
 const char* commandWireName(Command::Kind kind) {
     switch (kind) {
         case Command::Kind::AppendChord:
@@ -2084,6 +2129,8 @@ const char* commandWireName(Command::Kind kind) {
             return "removeChords";
         case Command::Kind::LoadPreset:
             return "loadPreset";
+        case Command::Kind::LoadPresetAtSection:
+            return "loadPresetAtSection";
         case Command::Kind::AddTrack:
             return "addTrack";
         case Command::Kind::RemoveTrack:
@@ -2157,6 +2204,43 @@ Refusal applyLoadPreset(DocumentStore& store, const Preset& preset, ProgressionL
     // The pre-checks passed, so only the track invariant can have refused (the notes of an append stay put and a
     // replace removes them all, so it never does); kept total.
     return reason.empty() ? Refusal::PresetInvalid : Refusal::Store;
+}
+
+/// `loadPresetAtSection` (section presets D5, D6): resolves the preset in the project key and meter and hands it to
+/// `loadIntoSection`. A replaced section whose name is still automatic (`isDefaultSectionName` or `isPresetName`) takes
+/// the preset's name, a name the user gave it stays; an inserted section is named after the preset. An unknown section
+/// is the store's own refusal (`Refusal::Store`, "No section with id 9"); for a known one the batch is classified
+/// before the call, as `applyLoadPreset` classifies it, so that the wording is the preset commands' own; what is left
+/// is the track invariant's (`Refusal::Store`, the store's message in `reason`).
+Refusal applyLoadPresetAtSection(DocumentStore& store, const Preset& preset, int sectionId, SectionPlace place,
+                                 std::string& reason) {
+    const Document& doc = store.doc();
+    const std::vector<std::pair<Chord, double>> steps = resolvePreset(preset, doc.projectKey, doc.meter);
+    const int s = store.findSectionIndex(sectionId);
+    std::string name = preset.name;
+    if (s >= 0) {
+        switch (store.progressionRefusal(steps, sectionId, place)) {
+            case ProgressionRefusal::None:
+                break;
+            case ProgressionRefusal::DocumentFull:
+                return Refusal::PresetDocumentFull;
+            case ProgressionRefusal::EventIdsExhausted:
+                return Refusal::PresetIdsExhausted;
+            case ProgressionRefusal::SectionIdsExhausted:
+                return Refusal::PresetSectionIdsExhausted;
+            case ProgressionRefusal::Empty:
+            case ProgressionRefusal::NonFiniteLength:
+                return Refusal::PresetInvalid;  // not in the table (test_presets.cpp), kept total
+        }
+        const std::string& current = doc.sections[static_cast<std::size_t>(s)].name;
+        if (place == SectionPlace::Replace && !isDefaultSectionName(current) && !isPresetName(current)) {
+            name.clear();  // a name the user gave the section stays
+        }
+    }
+    if (store.loadIntoSection(sectionId, place, steps, std::move(name), &reason)) {
+        return Refusal::None;
+    }
+    return reason.empty() ? Refusal::PresetInvalid : Refusal::Store;  // a refusal always has a reason; kept total
 }
 
 /// True when `index` is a chord position of `doc` at which no section starts: the one case in which the
@@ -2313,6 +2397,8 @@ Refusal applyCommand(DocumentStore& store, const Command& command, std::string& 
             return Refusal::None;
         case Command::Kind::LoadPreset:
             return applyLoadPreset(store, *command.preset, command.load, reason);
+        case Command::Kind::LoadPresetAtSection:
+            return applyLoadPresetAtSection(store, *command.preset, command.sectionId, command.place, reason);
         case Command::Kind::AddTrack:
             return store.addTrack(command.role, command.hasName ? std::optional<std::string>(std::move(name)) : std::nullopt,
                                   &reason) != kNoTrackId
@@ -3453,18 +3539,19 @@ bool applyCommandJson(DocumentStore& store, std::string_view text, std::string& 
             case Refusal::InsertIdsExhausted:
                 error = "\"insertChords\" refused: not enough event ids left";
                 return false;
-            case Refusal::PresetDocumentFull:
-                error = "\"loadPreset\" refused: the document would hold more than " + std::to_string(kMaxChords) +
-                        " chords";
+            case Refusal::PresetDocumentFull:  // loadPreset, loadPresetAtSection
+                error = std::string("\"") + commandWireName(command.kind) +
+                        "\" refused: the document would hold more than " + std::to_string(kMaxChords) + " chords";
                 return false;
             case Refusal::PresetIdsExhausted:
-                error = "\"loadPreset\" refused: not enough event ids left";
+                error = std::string("\"") + commandWireName(command.kind) + "\" refused: not enough event ids left";
                 return false;
             case Refusal::PresetSectionIdsExhausted:
-                error = "\"loadPreset\" refused: not enough section ids left";
+                error = std::string("\"") + commandWireName(command.kind) + "\" refused: not enough section ids left";
                 return false;
             case Refusal::PresetInvalid:
-                error = "\"loadPreset\" refused: the preset has no loadable steps";
+                error = std::string("\"") + commandWireName(command.kind) +
+                        "\" refused: the preset has no loadable steps";
                 return false;
             case Refusal::Store:
                 error = std::string("\"") + commandWireName(command.kind) + "\" refused: " + reason;
