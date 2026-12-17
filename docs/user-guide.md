@@ -263,10 +263,15 @@ starts on removes that section;
 the first section instead moves to the new first chord, unless that chord already starts a section or no
 chord remains. In the sections header: double-click a span to rename it (Return commits, Escape cancels,
 and a click elsewhere in the ChordLab window also finishes it);
-right-click for *Replace “Verse” with a preset…*, *Insert a preset before “Verse”…* and *Insert a preset
+right-click for a greyed line with its bars, *Replace “Verse” with a preset…*, *Insert a preset before “Verse”…* and *Insert a preset
 after “Verse”…* (see [Presets](#presets)), then *Rename…*, *Colour* and *Remove section*; drag a span's left
 edge to move where it starts (the first section always starts at the first chord); drag its **♫** to a MIDI
 track to export just that section.
+The first line of a span's menu, and the tip when you rest the mouse on the span, give the bars the section covers
+("Chorus · bars 9–16"). In Live, put the start marker on its first bar to start playing there, or set the loop
+brace to those bars to repeat them. ChordLab's bar 1 is Live's bar 1 while ChordLab's meter matches Live's time
+signature; with Loop on, the progression starts again after its last chord. A section that starts or ends inside a
+bar shares that bar with its neighbours, so the brace plays a little of them too.
 
 **Clipboard and Record.** ⌘C copies the selected chords, with their lengths, velocities and voicings, the
 track notes that start in them (see [Notes follow their chords](#notes-follow-their-chords)), and their names

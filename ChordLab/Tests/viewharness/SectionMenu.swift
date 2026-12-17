@@ -189,8 +189,9 @@ extension Harness {
     func perform(_ menu: NSMenu, _ index: Int) {
       if menu.items.indices.contains(index) { menu.performActionForItem(at: index) }
     }
-    /// Opens Chorus's list through its menu's item `index` and returns the opening; nil (a failed check) otherwise.
-    func open(_ index: Int = 0, _ what: String) -> SectionPresetsShown? {
+    /// Opens Chorus's list through its menu's item `index` (the preset items are 2 to 4, after the bars line and its
+    /// separator) and returns the opening; nil (a failed check) otherwise.
+    func open(_ index: Int = 2, _ what: String) -> SectionPresetsShown? {
       guard let menu = spanMenu() else {
         check(false, "hosted menu (\(what)): the Chorus span answers menu(for:)")
         return nil
@@ -220,8 +221,9 @@ extension Harness {
       check(false, "hosted menu: Chorus's span, edge handle and export handle were laid out")
     }
 
-    // 2. The titles with Lead open and its notes 4 and 5 selected: three preset items, a separator, then Rename…,
-    // Colour, a separator, Remove section; Verse, under Chorus's leading padding, answers with its own.
+    // 2. The titles with Lead open and its notes 4 and 5 selected: the bars line (greyed) and a separator, three
+    // preset items, a separator, then Rename…, Colour, a separator, Remove section; Verse, under Chorus's leading
+    // padding, answers with its own.
     state.openLane = .track(2)
     state.keyTarget = .notes(trackId: 2)
     settled()
@@ -229,21 +231,32 @@ extension Harness {
       return check(false, "hosted menu: a view under the Chorus span answers menu(for:) with the section's menu")
     }
     let titles = menu.items.map { $0.isSeparatorItem ? "—" : $0.title }
-    let expected = ["Replace “Chorus” with a preset…", "Insert a preset before “Chorus”…",
+    let expected = ["Chorus · bars 3–4", "—", "Replace “Chorus” with a preset…", "Insert a preset before “Chorus”…",
                     "Insert a preset after “Chorus”…", "—", "Rename…", "Colour", "—", "Remove section"]
     check(titles == expected, "hosted menu: the Chorus menu reads \(expected) (\(titles))")
-    let verseTitles = spanMenu(1)?.items.prefix(3).map(\.title) ?? []
-    check(verseTitles == ["Replace “Verse” with a preset…", "Insert a preset before “Verse”…",
+    let verseTitles = spanMenu(1)?.items.prefix(5).map { $0.isSeparatorItem ? "—" : $0.title } ?? []
+    check(verseTitles == ["Verse · bars 1–2", "—", "Replace “Verse” with a preset…", "Insert a preset before “Verse”…",
                           "Insert a preset after “Verse”…"],
           "hosted menu: the Verse span answers with its own items (\(verseTitles))")
+    // The bars line is greyed and does nothing (section playback D17); the menu's titles are printed for the record.
+    check(menu.items.first?.isEnabled == false, "hosted menu: the bars line is disabled")
+    for index in 2...4 {
+      check(menu.items.indices.contains(index) && menu.items[index].isEnabled,
+            "hosted menu: item \(index) (\(menu.items.indices.contains(index) ? menu.items[index].title : "missing")) is enabled")
+    }
+    print("section menu titles: \(titles)")
+    let barsLine = commands(shell) { perform(menu, 0); settled() }
+    check(barsLine.isEmpty && state.sectionPresets == nil, "hosted menu: choosing the bars line sends and opens nothing")
+    checkBarsLine(state: state, host: host, window: window, probe: probe, settled: settled, reload: reload,
+                  spanMenu: spanMenu)
 
-    // 3. Item 0 opens nothing at once and the target on the next main-queue turn; the keys target the chords (R13).
+    // 3. Item 2 (Replace) opens nothing at once and the target on the next main-queue turn; the keys target the chords (R13).
     let chosen = commands(shell) {
-      perform(menu, 0)
+      perform(menu, 2)
       check(state.sectionPresets == nil, "hosted menu: the choice opens nothing while the menu is still closing")
       settled()
     }
-    guard let shown = state.sectionPresets else { return check(false, "hosted menu: item 0 opened the list") }
+    guard let shown = state.sectionPresets else { return check(false, "hosted menu: item 2 opened the list") }
     check(shown.target == SectionPresetTarget(sectionId: 2, place: .replace, name: "Chorus", lineage: "doc-1"),
           "hosted menu: once the main queue drains the target is Chorus, replace, doc-1 (\(shown.target))")
     check(chosen.isEmpty && state.keyTarget == .chords,
@@ -317,11 +330,11 @@ extension Harness {
     reload()
 
     // 5. The span's binding closes its opening; each insert item opens its own place.
-    if let again = open(0, "binding") {
+    if let again = open(2, "binding") {
       SectionsHeaderView.presentation(2, state: state).wrappedValue = nil
       check(state.sectionPresets == nil && again.target.place == .replace, "hosted menu: the span's binding closes it")
     }
-    for (index, place) in [(1, SectionPlace.before), (2, .after)] {
+    for (index, place) in [(3, SectionPlace.before), (4, .after)] {
       guard let opened = open(index, place.rawValue) else { continue }
       check(opened.target.place == place && opened.target.sectionId == 2,
             "hosted menu: item \(index) opens \(place.rawValue) on Chorus")
@@ -340,7 +353,7 @@ extension Harness {
     // document still opens when chosen.
     if let built = spanMenu() {
       reload("doc-1")
-      perform(built, 0)
+      perform(built, 2)
       settled()
       check(state.sectionPresets?.target.lineage == "doc-1",
             "hosted menu: a menu built before a re-render of the same document still opens when chosen")
@@ -351,7 +364,7 @@ extension Harness {
     // Built for doc-1, chosen in doc-2 (which has a section 2 of its own).
     if let built = spanMenu() {
       reload("doc-2")
-      let sent = commands(shell) { perform(built, 0); settled() }
+      let sent = commands(shell) { perform(built, 2); settled() }
       check(state.sectionPresets == nil && sent.isEmpty,
             "hosted menu: a menu built for doc-1, chosen in doc-2: nothing opens, nothing sent")
       reload("doc-1")
@@ -361,7 +374,7 @@ extension Harness {
     // Chosen, then Chorus removed in the same document before the deferred open runs: only its check stops it.
     if let built = spanMenu() {
       let sent = commands(shell) {
-        perform(built, 0)
+        perform(built, 2)
         state.applySnapshot(json: removeChorus)                     // same lineage, before the main queue drains
         settled()
       }
@@ -375,7 +388,7 @@ extension Harness {
     // Chosen, then a load before the deferred open runs.
     if let built = spanMenu() {
       let sent = commands(shell) {
-        perform(built, 0)
+        perform(built, 2)
         state.clipboardToken = "doc-2"
         state.applySnapshot(json: data("snapshot-tracks.json"))
         settled()
@@ -387,7 +400,7 @@ extension Harness {
       check(false, "hosted menu: the menu for the load-before-open case")
     }
     // Open, then a load: the list closes, and its row (through its own action) sends nothing in the new document.
-    if let open = open(0, "load after open") {
+    if let open = open(2, "load after open") {
       reload("doc-2")
       check(state.sectionPresets == nil, "hosted menu: a load closes the open list at once")
       let list = SectionsHeaderView.presetsList(open, state: state)
@@ -396,7 +409,7 @@ extension Harness {
       reload("doc-1")
     }
     // Open, then a snapshot without Chorus: the list closes, and its row sends nothing.
-    if let open = open(0, "section removed after open") {
+    if let open = open(2, "section removed after open") {
       state.applySnapshot(json: removeChorus)
       check(state.sectionPresets == nil, "hosted menu: a snapshot without Chorus closes the list at once")
       settled()
@@ -442,10 +455,10 @@ extension Harness {
 
     // 8. Across a reopen (R11): the first opening's binding, drawn while it was open, and its list's content (its
     // dismissal and its row) leave the second opening open and send nothing; the second's own row sends.
-    if let first = open(0, "first of a reopen") {
+    if let first = open(2, "first of a reopen") {
       let firstBinding = SectionsHeaderView.presentation(2, state: state)
       firstBinding.wrappedValue = nil
-      if let second = open(0, "second of a reopen") {
+      if let second = open(2, "second of a reopen") {
         // The first opening's content built only now, while the second is open (as SwiftUI may evaluate a closing
         // popover's content late): it must still be the first opening's.
         let firstList = SectionsHeaderView.presetsList(first, state: state)
@@ -487,7 +500,7 @@ extension Harness {
       let moved = probe.frames["section.span.2"].map { chorusBefore.minX - $0.minX } ?? 0
       check(abs(moved - 150) < 0.5, "hosted menu: the strip scrolled 150 pt (Chorus moved \(moved) pt)")
       checkSpansOverBlocks(probe, "hosted menu, scrolled")
-      let scrolledTitle = spanMenu()?.items.first?.title
+      let scrolledTitle = spanMenu()?.items.dropFirst(2).first?.title
       check(scrolledTitle == "Replace “Chorus” with a preset…",
             "hosted menu, scrolled: the menu under Chorus is Chorus's (\(scrolledTitle ?? "none"))")
     } else {
@@ -500,6 +513,37 @@ extension Harness {
                      spanMenu: { spanMenu() }, perform: perform)
 
     check(window.isVisible == false, "hosted menu: the window was never on screen")
+  }
+
+  /// The bars line after a rename and on another meter (section playback D17): a renamed Chorus updates the line in its
+  /// menu, the line follows the meter, and the span's tooltip is the same text.
+  private func checkBarsLine(state: ChordLabState, host: NSView, window: NSWindow, probe: FrameProbe,
+                             settled: () -> Void, reload: (String, Data?) -> Void, spanMenu: (Int) -> NSMenu?) {
+    func line(_ sectionId: Int = 2) -> String? {
+      spanMenu(sectionId)?.items.first.map { $0.title }
+    }
+    // The tooltip: a span's `.help` is not readable here (no accessibility tree without a client, and SwiftUI adds no
+    // NSView tooltip offscreen), so the text both the tooltip and the menu's first line take, `SectionsHeaderView.tip`,
+    // is checked to be the menu's line, and the tooltip itself is a Live look.
+    func tipsMatchLines(_ what: String) {
+      for section in state.snapshot?.sections ?? [] {
+        let tip = SectionsHeaderView.tip(section, in: state.snapshot)
+        check(tip == line(section.id), "bars line (\(what)): \(section.name)'s tooltip text equals its menu line "
+                + "(\(tip) vs \(line(section.id) ?? "none"))")
+      }
+    }
+    tipsMatchLines("fixture")
+    reload("doc-1", json("snapshot-tracks.json") { object in
+      var sections = object["sections"] as! [[String: Any]]
+      sections[1]["name"] = "Bridge"
+      object["sections"] = sections
+    })
+    check(line() == "Bridge · bars 3–4", "bars line: a renamed Chorus updates the line (\(line() ?? "none"))")
+    tipsMatchLines("renamed")
+    reload("doc-1", json("snapshot-tracks.json") { $0["meter"] = ["num": 3, "den": 4] })
+    check(line(1) == "Verse · bars 1–3" && line() == "Chorus · bars 3–5",
+          "bars line: in 3/4 Verse covers bars 1–3 and Chorus bars 3–5 (\(line(1) ?? "none"), \(line() ?? "none"))")
+    reload("doc-1", nil)
   }
 
   /// Each section span's edges at its own blocks' edges, all probed: Verse from block 1's left edge to block 3's, Chorus

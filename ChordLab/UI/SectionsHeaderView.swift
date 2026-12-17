@@ -7,9 +7,10 @@ import SwiftUI
 /// - double-click a span → rename it in place (`renameSection`, the name kept within the engine's 64
 ///   UTF-8 bytes); Return commits, Escape cancels, and losing focus commits (a click elsewhere in the
 ///   window takes it: `EditorKeyRouter` resigns the field editor);
-/// - right-click → Replace “Verse” with a preset…, Insert a preset before / after “Verse”… (the Presets list with a
-///   heading, attached to the span: `loadPresetAtSection`, section presets D9), then Rename…, the Colour submenu
-///   (`setSectionColour`) and Remove section (`removeSection`);
+/// - right-click → a greyed first line with the bars the section covers ("Chorus · bars 3–4", `SectionBars`; the
+///   span's tooltip says the same), a divider, Replace “Verse” with a preset…, Insert a preset before / after
+///   “Verse”… (the Presets list with a heading, attached to the span: `loadPresetAtSection`, section presets D9),
+///   then Rename…, the Colour submenu (`setSectionColour`) and Remove section (`removeSection`);
 /// - drag a span's left edge → `moveSectionStart` to the nearest block boundary when the drag ends (the
 ///   edge follows the mouse meanwhile; the first section is pinned to the start and has no edge handle);
 /// - drag the "♫" at a span's right end onto a MIDI track → that section of the OPEN lane as a .mid clip
@@ -85,7 +86,7 @@ struct SectionsHeaderView: View {
       // The name's help sits on the span's background and name, not around the whole span, so the export handle's
       // own help (which says why it is inert when it is) is not overridden by it.
       RoundedRectangle(cornerRadius: Self.cornerRadius).fill(color.opacity(dragging ? 0.55 : 0.35))
-        .help(section.name)
+        .help(Self.tip(section, in: state.snapshot))
       RoundedRectangle(cornerRadius: Self.cornerRadius).strokeBorder(color.opacity(0.9), lineWidth: 1)
       HStack(spacing: 4) {
         if renamingId == section.id {
@@ -96,7 +97,7 @@ struct SectionsHeaderView: View {
             .foregroundStyle(.white)
             .lineLimit(1)
             .truncationMode(.tail)
-            .help(section.name)
+            .help(Self.tip(section, in: state.snapshot))
         }
         Spacer(minLength: 0)
         exportHandle(section)
@@ -162,7 +163,19 @@ struct SectionsHeaderView: View {
 
   // MARK: - Context menu
 
+  /// The span's tooltip and the menu's first line: "Chorus · bars 3–4"; just the name when the snapshot cannot say
+  /// the bars (no such section there, or no chord). Static so the harness reads exactly this.
+  static func tip(_ section: SectionJSON, in snapshot: Snapshot?) -> String {
+    snapshot.flatMap { SectionBars.title(sectionId: section.id, in: $0) } ?? section.name
+  }
+
   @ViewBuilder private func menu(_ section: SectionJSON) -> some View {
+    // The bars the section covers, greyed, then a divider (section playback D17); both left out when the snapshot
+    // cannot say them.
+    if let snapshot = state.snapshot, let title = SectionBars.title(sectionId: section.id, in: snapshot) {
+      Button(title) {}.disabled(true)
+      Divider()
+    }
     // The preset items (section presets D9, R3): each target is taken now, as the menu is built, and checked again
     // when the list opens and when a row is clicked.
     let targets = SectionPlace.allCases.compactMap { state.sectionPresetTarget(section.id, place: $0) }
