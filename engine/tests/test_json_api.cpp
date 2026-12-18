@@ -103,6 +103,18 @@ json snapshot(const DocumentStore& store) {
     return json::parse(snapshotJson(d, buildPalette(d.browsedKey, d.projectKey)));
 }
 
+/// A snapshot's sections with the core members only (`id`, `name`, `colourIndex`, `firstEventIndex`): the section
+/// variation members (`variations`, `variation`) are asserted by test_variation_json.cpp.
+json sectionsCore(const json& sections) {
+    json out = json::array();
+    for (json section : sections) {
+        section.erase("variations");
+        section.erase("variation");
+        out.push_back(std::move(section));
+    }
+    return out;
+}
+
 /// Symbols of every palette cell on `tier` in the snapshot, in degree order.
 std::vector<std::string> tierSymbols(const json& snap, int tier) {
     std::vector<std::string> out;
@@ -631,7 +643,7 @@ TEST_CASE("snapshot: sections are listed in order with their ids, names, colours
     REQUIRE(store.addSection(0, "Verse") == 1);
     REQUIRE(store.addSection(2) == 2);
     store.setSectionColour(2, 5);
-    const json sections = snapshot(store).at("sections");
+    const json sections = sectionsCore(snapshot(store).at("sections"));
     REQUIRE(sections.size() == 2);
     CHECK(sections[0] == json({{"id", 1}, {"name", "Verse"}, {"colourIndex", 0}, {"firstEventIndex", 0}}));
     CHECK(sections[1] == json({{"id", 2}, {"name", "Section 2"}, {"colourIndex", 5}, {"firstEventIndex", 2}}));
@@ -2144,41 +2156,41 @@ TEST_CASE("setAutoVoiceLead: undoable, and the compiled voicings follow it") {
 TEST_CASE("section commands: add, rename, colour, move and remove, in the snapshot's sections list") {
     DocumentStore store = cG7Am();
     applyOk(store, {{"cmd", "addSection"}, {"index", 0}, {"name", "Verse"}});
-    json sections = snapshot(store).at("sections");
+    json sections = sectionsCore(snapshot(store).at("sections"));
     REQUIRE(sections.size() == 1);
     CHECK(sections[0] == json({{"id", 1}, {"name", "Verse"}, {"colourIndex", 0}, {"firstEventIndex", 0}}));
 
     applyOk(store, {{"cmd", "addSection"}, {"index", 2}});  // name optional: the store's default
-    sections = snapshot(store).at("sections");
+    sections = sectionsCore(snapshot(store).at("sections"));
     REQUIRE(sections.size() == 2);
     CHECK(sections[1] == json({{"id", 2}, {"name", "Section 2"}, {"colourIndex", 1}, {"firstEventIndex", 2}}));
 
     applyOk(store, {{"cmd", "renameSection"}, {"id", 2}, {"name", "Chorus"}});
     applyOk(store, {{"cmd", "setSectionColour"}, {"id", 2}, {"colourIndex", 99}});  // clamped by the store
     applyOk(store, {{"cmd", "moveSectionStart"}, {"id", 2}, {"index", 1}});
-    sections = snapshot(store).at("sections");
+    sections = sectionsCore(snapshot(store).at("sections"));
     CHECK(sections[1] == json({{"id", 2}, {"name", "Chorus"}, {"colourIndex", kNumSectionColours - 1}, {"firstEventIndex", 1}}));
     applyOk(store, {{"cmd", "setSectionColour"}, {"id", 2}, {"colourIndex", -4}});
-    CHECK(snapshot(store).at("sections")[1].at("colourIndex") == 0);
+    CHECK(sectionsCore(snapshot(store).at("sections"))[1].at("colourIndex") == 0);
 
     applyOk(store, {{"cmd", "removeSection"}, {"id", 1}});  // the first: the next takes index 0
-    sections = snapshot(store).at("sections");
+    sections = sectionsCore(snapshot(store).at("sections"));
     REQUIRE(sections.size() == 1);
     CHECK(sections[0].at("id") == 2);
     CHECK(sections[0].at("firstEventIndex") == 0);
 
     // Each one undoable.
     applyOk(store, {{"cmd", "undo"}});
-    CHECK(snapshot(store).at("sections").size() == 2);
+    CHECK(sectionsCore(snapshot(store).at("sections")).size() == 2);
     applyOk(store, {{"cmd", "undo"}});  // the colour -4
     applyOk(store, {{"cmd", "undo"}});  // the move
-    CHECK(snapshot(store).at("sections")[1].at("firstEventIndex") == 2);
+    CHECK(sectionsCore(snapshot(store).at("sections"))[1].at("firstEventIndex") == 2);
 }
 
 TEST_CASE("addSection: the first section at an inner chord gets a leading section, as the store does") {
     DocumentStore store = cG7Am();
     applyOk(store, {{"cmd", "addSection"}, {"index", 1}, {"name", "B"}});
-    const json sections = snapshot(store).at("sections");
+    const json sections = sectionsCore(snapshot(store).at("sections"));
     REQUIRE(sections.size() == 2);
     CHECK(sections[0] == json({{"id", 1}, {"name", "Section 1"}, {"colourIndex", 0}, {"firstEventIndex", 0}}));
     CHECK(sections[1] == json({{"id", 2}, {"name", "B"}, {"colourIndex", 1}, {"firstEventIndex", 1}}));
@@ -3206,7 +3218,11 @@ DocumentStore worstCaseStore() {
     }
     for (int i = 0; i < kMaxChords; ++i) {
         doc.events.push_back(ChordEvent{INT_MAX - kMaxChords + i, chord(11, "maj7#11"), kWidestLengthBeats, 127, 0, -1, false});
-        doc.sections.push_back(Section{INT_MAX - kMaxChords + i, name, 0, i});
+        // Every section a variation (section variations plan D4) with the longest record: a ten-letter kind, take 5
+        // and a ten-digit source, the next section's id (the last's names the first).
+        const int source = INT_MAX - kMaxChords + (i + 1) % kMaxChords;
+        doc.sections.push_back(
+            Section{INT_MAX - kMaxChords + i, name, 0, i, SectionVariation{VariationKind::SecondHalf, 5, source}});
     }
     std::string trackName;
     for (int i = 0; i < kMaxTrackNameBytes; ++i) {
@@ -3273,8 +3289,10 @@ DocumentStore worstCaseStore() {
 /// 576036 before `recent`. Its eight largest entries are Root-fifth-seventh takes 0 through 7, 55 bytes each.
 /// `,"recent":[` and `]` add 12 bytes, and the seven commas between entries add 7. That gives
 /// 8 x 55 + 12 + 7 = 459 bytes per track, or 1836 across four tracks. The 26 bytes for the Contrary
-/// member, minus one for the old flag now writing true, bring the total to 577897.
-constexpr std::size_t kWorstCaseStateBytes = 577897;
+/// member, minus one for the old flag now writing true, bring the total to 577897. Section variations (plan D4) put a
+/// record on every section: `,"variation":{"kind":"secondHalf","source":2147483391,"take":5}` is 63 bytes, 16128 over
+/// 256 sections, giving 594025.
+constexpr std::size_t kWorstCaseStateBytes = 594025;
 
 }  // namespace
 
@@ -3305,6 +3323,9 @@ TEST_CASE("capacity: the largest possible state is under kMaxJsonBytes and round
     CHECK(loaded.doc().tracks.back().name.size() == static_cast<std::size_t>(kMaxTrackNameBytes));
     REQUIRE(loaded.doc().tracks.back().generated.has_value());
     CHECK(loaded.doc().tracks.back().generated->chordIds.size() == static_cast<std::size_t>(kMaxChords));
+    for (const Section& s : loaded.doc().sections) {
+        REQUIRE(s.variation.has_value());  // no record dropped
+    }
     CHECK(stateJson(loaded) == text);
 }
 
@@ -3332,10 +3353,10 @@ TEST_CASE("loadPreset append: the preset resolved in the project key, after the 
     CHECK(snap.at("events").at(3).at("roman") == "I");
     CHECK(snap.at("events").at(5).at("velocity") == 100);
     CHECK(snap.at("endBeat") == 28.0);
-    REQUIRE(snap.at("sections").size() == 2);
-    CHECK(snap.at("sections").at(0) ==
+    REQUIRE(sectionsCore(snap.at("sections")).size() == 2);
+    CHECK(sectionsCore(snap.at("sections")).at(0) ==
           json({{"id", 1}, {"name", "Section 1"}, {"colourIndex", 0}, {"firstEventIndex", 0}}));
-    CHECK(snap.at("sections").at(1) == json({{"id", 2}, {"name", "Axis"}, {"colourIndex", 1}, {"firstEventIndex", 3}}));
+    CHECK(sectionsCore(snap.at("sections")).at(1) == json({{"id", 2}, {"name", "Axis"}, {"colourIndex", 1}, {"firstEventIndex", 3}}));
     CHECK(store.selectedEventIds() == std::vector<int>{4, 5, 6, 7});  // the preset's chords, the last the anchor
     CHECK(store.selectedEventId() == 7);
     applyOk(store, {{"cmd", "undo"}});
@@ -3514,7 +3535,7 @@ TEST_CASE("loadPresetAtSection replace: a typed name stays; a default or preset 
         const json snap = snapshot(store);
         CHECK(snapshotIds(snap) == std::vector<int>{1, 4, 5, 6, 7, 3});
         CHECK(snapshotSymbols(snap) == std::vector<std::string>{"C", "G", "D", "Em", "C", "G7"});
-        CHECK(snap.at("sections") ==
+        CHECK(sectionsCore(snap.at("sections")) ==
               json::array(
                   {sectionJson(1, "Intro", 0, 0), sectionJson(2, c.expected, 1, 1), sectionJson(3, "Outro", 2, 5)}));
         CHECK(store.selectedEventIds() == std::vector<int>{4, 5, 6, 7});
@@ -3548,7 +3569,7 @@ TEST_CASE("loadPresetAtSection before / after: a new section named after the pre
         CHECK(r.changed);
         const json snap = snapshot(store);
         CHECK(snapshotSymbols(snap) == c.symbols);
-        CHECK(snap.at("sections") == c.sections);
+        CHECK(sectionsCore(snap.at("sections")) == c.sections);
         CHECK(store.selectedEventIds() == std::vector<int>{4, 5, 6, 7});
         CHECK(store.selectedEventId() == 7);
         applyOk(store, {{"cmd", "undo"}});
@@ -3575,14 +3596,14 @@ TEST_CASE("loadPresetAtSection: one-bar steps follow the meter in every place") 
         const json snap = snapshot(store);
         if (std::string(place) == "replace") {
             CHECK(snapshotIds(snap) == std::vector<int>{5, 6, 7, 8});
-            CHECK(snap.at("sections") == json::array({sectionJson(1, "Andalusian", 0, 0)}));  // "Axis" was automatic
+            CHECK(sectionsCore(snap.at("sections")) == json::array({sectionJson(1, "Andalusian", 0, 0)}));  // "Axis" was automatic
         } else if (std::string(place) == "before") {
             CHECK(snapshotIds(snap) == std::vector<int>{5, 6, 7, 8, 1, 2, 3, 4});
-            CHECK(snap.at("sections") ==
+            CHECK(sectionsCore(snap.at("sections")) ==
                   json::array({sectionJson(2, "Andalusian", 1, 0), sectionJson(1, "Axis", 0, 4)}));
         } else {
             CHECK(snapshotIds(snap) == std::vector<int>{1, 2, 3, 4, 5, 6, 7, 8});
-            CHECK(snap.at("sections") ==
+            CHECK(sectionsCore(snap.at("sections")) ==
                   json::array({sectionJson(1, "Axis", 0, 0), sectionJson(2, "Andalusian", 1, 4)}));
         }
         CHECK(store.selectedEventIds() == std::vector<int>{5, 6, 7, 8});
@@ -4320,7 +4341,7 @@ TEST_CASE("loadPreset append: the leading default section is named by count afte
     applyOk(store, {{"cmd", "removeSection"}, {"id", 1}});
     REQUIRE(store.doc().sections.empty());
     applyOk(store, {{"cmd", "loadPreset"}, {"id", "axis"}, {"mode", "append"}});
-    const json sections = snapshot(store).at("sections");
+    const json sections = sectionsCore(snapshot(store).at("sections"));
     REQUIRE(sections.size() == 2);
     CHECK(sections[0] == json({{"id", 3}, {"name", "Section 1"}, {"colourIndex", 2}, {"firstEventIndex", 0}}));
     CHECK(sections[1].at("name") == "Axis");
@@ -7600,8 +7621,9 @@ InstanceState worstCaseInstance() {
 /// `stateJson` of `worstCaseStore()` with `worstCaseInstance()` at the default editor size, measured; pinned beside
 /// `kWorstCaseStateBytes` so that a change to the block's shape shows up here against `kMaxJsonBytes`. 681219 before
 /// the generated record, takes, recent list and Contrary setting, plus the same 14273 bytes as
-/// `kWorstCaseStateBytes` (577897 - 563624), including 4 x 459 = 1836 for `recent`. This gives 695492 bytes in all.
-constexpr std::size_t kWorstCaseStateWithInstanceBytes = 695492;
+/// `kWorstCaseStateBytes` (577897 - 563624), including 4 x 459 = 1836 for `recent`. This gives 695492 bytes, and the
+/// 16128 bytes of section variation records (see `kWorstCaseStateBytes`) 711620 in all.
+constexpr std::size_t kWorstCaseStateWithInstanceBytes = 711620;
 
 }  // namespace
 

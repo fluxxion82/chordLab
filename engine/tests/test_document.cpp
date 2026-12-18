@@ -3124,3 +3124,214 @@ TEST_CASE("store: historyTrackIds lists every track id an undo or redo snapshot 
     store.replace(store.doc(), store.nextId(), store.nextSectionId(), store.nextTrackId(), store.nextNoteId());
     CHECK(store.historyTrackIds().empty());
 }
+
+// --- Section variation records (section variations plan D1-D3) ---------------------------
+
+namespace {
+
+/// Seven chords (ids 1..7, four beats each) in three sections: "Chorus" (id 1) on chords 1-3, "Chorus 2" (id 2) on
+/// 4-6, a Different ending of section 1 at take 3, and "Outro" (id 3) on chord 7. Counters derived.
+DocumentStore withVariation() {
+    Document doc;
+    for (int i = 0; i < 7; ++i) {
+        doc.events.push_back(ChordEvent{i + 1, chord(i, "maj"), 4.0, 100});
+    }
+    doc.sections.push_back(Section{1, "Chorus", 0, 0});
+    doc.sections.push_back(Section{2, "Chorus 2", 1, 3, SectionVariation{VariationKind::Ending, 3, 1}});
+    doc.sections.push_back(Section{3, "Outro", 2, 6});
+    DocumentStore store;
+    store.replace(std::move(doc), 8);
+    return store;
+}
+
+const SectionVariation kEnding3{VariationKind::Ending, 3, 1};
+
+const Section& sectionById(const DocumentStore& store, int id) {
+    const int s = store.findSectionIndex(id);
+    REQUIRE(s >= 0);
+    return store.doc().sections[static_cast<std::size_t>(s)];
+}
+
+}  // namespace
+
+TEST_CASE("section variation: a record compares, and sectionsWellFormed checks take and source") {
+    DocumentStore store = withVariation();
+    CHECK(sectionsWellFormed(store.doc()));
+    CHECK(sectionById(store, 2).variation == kEnding3);
+    Document doc = store.doc();
+    Section plain = doc.sections[1];
+    plain.variation.reset();
+    CHECK(plain != doc.sections[1]);
+    Section otherTake = doc.sections[1];
+    otherTake.variation->take = 4;
+    CHECK(otherTake != doc.sections[1]);
+    SUBCASE("a take outside 0..5") {
+        doc.sections[1].variation->take = 6;
+        CHECK_FALSE(sectionsWellFormed(doc));
+        doc.sections[1].variation->take = -1;
+        CHECK_FALSE(sectionsWellFormed(doc));
+        doc.sections[1].variation->take = 5;
+        CHECK(sectionsWellFormed(doc));
+    }
+    SUBCASE("a kind outside the six") {
+        doc.sections[1].variation->kind = static_cast<VariationKind>(kNumVariationKinds);
+        CHECK_FALSE(sectionsWellFormed(doc));
+        doc.sections[1].variation->kind = static_cast<VariationKind>(-1);
+        CHECK_FALSE(sectionsWellFormed(doc));
+        doc.sections[1].variation->kind = static_cast<VariationKind>(kNumVariationKinds - 1);
+        CHECK(sectionsWellFormed(doc));
+    }
+    SUBCASE("a source outside 1..INT_MAX-1") {
+        doc.sections[1].variation->sourceSectionId = 0;
+        CHECK_FALSE(sectionsWellFormed(doc));
+        doc.sections[1].variation->sourceSectionId = INT_MAX;
+        CHECK_FALSE(sectionsWellFormed(doc));
+        doc.sections[1].variation->sourceSectionId = INT_MAX - 1;  // missing, but a possible id
+        CHECK(sectionsWellFormed(doc));
+    }
+    SUBCASE("the section's own id as source") {
+        doc.sections[1].variation->sourceSectionId = 2;
+        CHECK_FALSE(sectionsWellFormed(doc));
+    }
+}
+
+TEST_CASE("section variation: a derived section counter skips record sources (D2)") {
+    Document doc;
+    doc.events.push_back(ChordEvent{1, kC, 4.0, 100});
+    doc.events.push_back(ChordEvent{2, kF, 4.0, 100});
+    doc.sections.push_back(Section{1, "Chorus", 0, 0});
+    doc.sections.push_back(Section{2, "Chorus 2", 1, 1, SectionVariation{VariationKind::Colour, 0, 9}});
+    DocumentStore store;
+    store.replace(doc, 3);  // counter 0: derived
+    CHECK(store.nextSectionId() == 10);
+    CHECK(store.addSection(0) == kNoSectionId);  // a section starts there already
+    store.removeSection(2);
+    CHECK(store.addSection(1) == 10);  // never 9: the record named it
+    REQUIRE(store.undo());
+    REQUIRE(store.undo());
+    CHECK(sectionById(store, 2).variation == SectionVariation{VariationKind::Colour, 0, 9});
+    REQUIRE(store.redo());
+    REQUIRE(store.redo());
+    CHECK(store.findSectionIndex(9) < 0);
+    CHECK(store.findSectionIndex(10) >= 0);
+}
+
+TEST_CASE("section variation: undo and redo restore the record") {
+    DocumentStore store = withVariation();
+    const Document before = store.doc();
+    store.removeSection(2);
+    CHECK(store.findSectionIndex(2) < 0);  // removing the section drops its record with it
+    REQUIRE(store.undo());
+    CHECK(store.doc() == before);
+    CHECK(sectionById(store, 2).variation == kEnding3);
+    REQUIRE(store.redo());
+    CHECK(store.findSectionIndex(2) < 0);
+}
+
+TEST_CASE("section variation: rename, colour and moving the start keep the record") {
+    DocumentStore store = withVariation();
+    store.renameSection(2, "Big chorus");
+    CHECK(sectionById(store, 2).variation == kEnding3);
+    store.setSectionColour(2, 5);
+    CHECK(sectionById(store, 2).variation == kEnding3);
+    store.moveSectionStart(2, 4);
+    CHECK(sectionById(store, 2).firstEventIndex == 4);
+    CHECK(sectionById(store, 2).variation == kEnding3);
+    SUBCASE("a reorder past the next section") {
+        store.moveSectionStart(3, 2);  // Outro now starts before the variation
+        REQUIRE(store.doc().sections[1].id == 3);
+        CHECK(store.doc().sections[2].variation == kEnding3);
+        CHECK(store.doc().sections[1].variation == std::nullopt);
+    }
+}
+
+TEST_CASE("section variation: the source removed, or replaced by a preset, keeps the record") {
+    DocumentStore store = withVariation();
+    SUBCASE("source removed") {
+        store.removeSection(1);  // the first section's chords join the variation, which moves to 0
+        CHECK(sectionById(store, 2).firstEventIndex == 0);
+        CHECK(sectionById(store, 2).variation == kEnding3);
+    }
+    SUBCASE("source replaced by a preset") {
+        REQUIRE(store.loadIntoSection(1, SectionPlace::Replace, {{kC, 4.0}, {kF, 4.0}}, "Axis"));
+        CHECK(sectionById(store, 1).variation == std::nullopt);
+        CHECK(sectionById(store, 2).variation == kEnding3);  // still names section 1, which kept its id
+    }
+}
+
+TEST_CASE("section variation: chord removals take the record with the section, pinned-first excepted") {
+    SUBCASE("removing the variation's start chord drops the section and its record") {
+        DocumentStore store = withVariation();
+        REQUIRE(store.removeChord(4));
+        CHECK(store.findSectionIndex(2) < 0);
+        CHECK(sectionsWellFormed(store.doc()));
+    }
+    SUBCASE("a variation first in the document stays on the new first chord") {
+        Document doc;
+        doc.events.push_back(ChordEvent{1, kC, 4.0, 100});
+        doc.events.push_back(ChordEvent{2, kF, 4.0, 100});
+        doc.events.push_back(ChordEvent{3, kG, 4.0, 100});
+        doc.sections.push_back(Section{4, "Chorus 2", 0, 0, SectionVariation{VariationKind::Turnaround, 1, 1}});
+        doc.sections.push_back(Section{5, "Outro", 1, 2});
+        DocumentStore store;
+        store.replace(doc, 4);
+        REQUIRE(store.removeChord(1));
+        REQUIRE(store.doc().sections.size() == 2);
+        CHECK(store.doc().sections[0].id == 4);
+        CHECK(store.doc().sections[0].firstEventIndex == 0);
+        CHECK(store.doc().sections[0].variation == SectionVariation{VariationKind::Turnaround, 1, 1});
+    }
+    SUBCASE("removing the first section moves its chords to the next, the variation") {
+        DocumentStore store = withVariation();
+        store.removeSection(1);
+        CHECK(store.doc().sections.front().id == 2);
+        CHECK(store.doc().sections.front().variation == kEnding3);
+    }
+}
+
+TEST_CASE("section variation: a paste at a non-zero start moves the sections with their records") {
+    DocumentStore store = withVariation();
+    REQUIRE(store.insertChords(1, {spec(kC, 4.0), spec(kF, 4.0)}).size() == 2);
+    CHECK(sectionById(store, 2).firstEventIndex == 5);
+    CHECK(sectionById(store, 2).variation == kEnding3);
+    CHECK(sectionById(store, 3).firstEventIndex == 8);
+}
+
+TEST_CASE("section variation: preset Before and After beside a variation leave it alone") {
+    DocumentStore store = withVariation();
+    REQUIRE(store.loadIntoSection(2, SectionPlace::Before, {{kC, 4.0}}, "Axis"));
+    REQUIRE(store.loadIntoSection(2, SectionPlace::After, {{kF, 4.0}}, "Axis"));
+    CHECK(sectionById(store, 2).variation == kEnding3);
+    CHECK(sectionById(store, 2).firstEventIndex == 4);
+    for (const Section& s : store.doc().sections) {
+        if (s.id != 2) {
+            CHECK(s.variation == std::nullopt);
+        }
+    }
+}
+
+TEST_CASE("section variation: a preset Replace on the variation itself clears its record (Q4)") {
+    DocumentStore store = withVariation();
+    const int track = store.addTrack(TrackRole::Bass);
+    REQUIRE(store.insertNotes(track, {NoteSpec{40, 3 * 3840 + 120, 240}}).size() == 1);  // on chord 4, the variation's
+    const Document before = store.doc();
+    REQUIRE(store.loadIntoSection(2, SectionPlace::Replace, {{kC, 4.0}, {kF, 4.0}}, "Axis"));
+    const Document after = store.doc();
+    CHECK(sectionById(store, 2).variation == std::nullopt);
+    CHECK(store.doc().tracks.front().notes.empty());
+    REQUIRE(store.undo());
+    CHECK(store.doc() == before);
+    CHECK(sectionById(store, 2).variation == kEnding3);
+    CHECK(store.doc().tracks.front().notes.size() == 1);
+    REQUIRE(store.redo());
+    CHECK(store.doc() == after);
+    CHECK(sectionById(store, 2).variation == std::nullopt);
+}
+
+TEST_CASE("section variation: addSection inside a variation keeps the record on its first part only") {
+    DocumentStore store = withVariation();
+    const int added = store.addSection(4, "Bridge");
+    REQUIRE(added == 4);
+    CHECK(sectionById(store, 2).variation == kEnding3);
+    CHECK(sectionById(store, added).variation == std::nullopt);
+}
