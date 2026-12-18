@@ -264,10 +264,21 @@ the first section instead moves to the new first chord, unless that chord alread
 chord remains. In the sections header: double-click a span to rename it (Return commits, Escape cancels,
 and a click elsewhere in the ChordLab window also finishes it);
 right-click for a greyed line with its bars, *Replace “Verse” with a preset…*, *Insert a preset before “Verse”…* and *Insert a preset
-after “Verse”…* (see [Presets](#presets)), then *Rename…*, *Colour* and *Remove section*; drag a span's left
+after “Verse”…* (see [Presets](#presets)), the *Variation of “Verse”* submenu, then *Rename…*, *Colour* and
+*Remove section*; drag a span's left
 edge to move where it starts (the first section always starts at the first chord); drag its **♫** to a MIDI
 track to export just that section.
-The first line of a span's menu, and the tip when you rest the mouse on the span, give the bars the section covers
+The *Variation* submenu adds a new section right after the one you clicked, built from it one of six ways: *Different
+ending*, *Turnaround* (new chords leading into what comes next), *New second half*, *New colour* (the same roots as
+sevenths, add9, sus and so on), *Half time* and *Double time*. A kind that cannot apply is greyed and says why ("needs two
+chords"). The new section is named after its source ("Chorus 2", then "Chorus 3"; a source with an automatic name like
+"Section 2" gives the next automatic one), the chords that changed are selected (Half time and Double time select every
+chord), and the chords that stayed keep their notes from every track, which Half time and Double time stretch or squeeze
+with their chords; one undo takes it out. On such a section *Another take*
+is the first item of its menu: it swaps in the next of up to six takes, read from the source section as it is now
+(hand edits to the take go; Undo brings them back), and wraps round. A preset loaded into it makes it an ordinary
+section again; Half time and Double time have one take and no *Another take*.
+The first line of a span's menu (after *Another take*, on a variation), and the tip when you rest the mouse on the span, give the bars the section covers
 ("Chorus · bars 9–16"). In Live, put the start marker on its first bar to start playing there, or set the loop
 brace to those bars to repeat them. ChordLab's bar 1 is Live's bar 1 while ChordLab's meter matches Live's time
 signature; with Loop on, the progression starts again after its last chord. A section that starts or ends inside a
