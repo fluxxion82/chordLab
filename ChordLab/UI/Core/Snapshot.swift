@@ -164,6 +164,12 @@ struct SectionJSON: Codable, Equatable, Identifiable {
   let name: String
   let colourIndex: Int
   let firstEventIndex: Int
+  /// The six variation kinds with the reason each cannot apply, and the section's own variation record (section
+  /// variations plan D18, D21; `SectionVariations.swift`). Defaulted `var`s: absent from an older plug-in's snapshot
+  /// (and from the state's sections, which write another `variation`), they decode as nil, and the memberwise
+  /// initialiser every existing caller uses still compiles.
+  var variations: [SectionVariationItemJSON]? = nil
+  var variation: SectionVariationJSON? = nil
 }
 
 /// One next-chord suggestion (P2-D3) for the selected (else the last) chord: the chord as the engine

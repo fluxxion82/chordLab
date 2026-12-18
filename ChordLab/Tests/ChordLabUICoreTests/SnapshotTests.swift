@@ -708,7 +708,41 @@ final class SnapshotTests: XCTestCase {
     let transposeWithKey: Bool?
     let keyHintSeen: Bool?
     let events: [Event]
-    let sections: [SectionJSON]?
+    /// A saved state's section: the four core members and, only for a variation, `{kind, take, source}` (section
+    /// variations plan D4), which is not the snapshot's `variation` (`SectionVariationJSON`).
+    struct Section: Decodable {
+      let id: Int
+      let name: String
+      let colourIndex: Int
+      let firstEventIndex: Int
+      let variation: Variation?
+      /// The core members as the snapshot's `SectionJSON`, to compare against it.
+      var core: SectionJSON { SectionJSON(id: id, name: name, colourIndex: colourIndex, firstEventIndex: firstEventIndex) }
+    }
+    struct Variation: Decodable, Equatable {
+      let kind: String
+      let take: Int
+      let source: Int
+    }
+    let sections: [Section]?
+  }
+
+  /// A saved state with a variation record (`{kind, take, source}` only, section variations plan D4): the state's sections
+  /// have their own shape, not the snapshot's `SectionJSON`, whose record also needs `label` and `takeCount`.
+  func testAStateWithAVariationRecordDecodesThroughTheStatesOwnSectionMirror() throws {
+    let inline = """
+      {"schema":1,"projectKey":{"tonic":{"letter":"C","alter":0},"mode":"Ionian"},
+       "browsedKey":{"tonic":{"letter":"C","alter":0},"mode":"Ionian"},"events":[],
+       "sections":[{"id":1,"name":"Verse","colourIndex":0,"firstEventIndex":0},
+                   {"id":2,"name":"Verse 2","colourIndex":0,"firstEventIndex":2,
+                    "variation":{"kind":"ending","take":3,"source":1}}]}
+      """
+    let state = try Self.decode(StateFixture.self, inline)
+    XCTAssertEqual(state.sections?.map(\.core), [
+      SectionJSON(id: 1, name: "Verse", colourIndex: 0, firstEventIndex: 0),
+      SectionJSON(id: 2, name: "Verse 2", colourIndex: 0, firstEventIndex: 2)])
+    XCTAssertNil(state.sections?[0].variation)
+    XCTAssertEqual(state.sections?[1].variation, StateFixture.Variation(kind: "ending", take: 3, source: 1))
   }
 
   func testStateReadsTheKeyTransposeFlags() throws {
@@ -768,7 +802,7 @@ final class SnapshotTests: XCTestCase {
     XCTAssertEqual(state.events.map(\.manualVoicing), [false, true, false, false])
     XCTAssertEqual(state.events.map(\.inversion), [0, 1, 0, 0])
     XCTAssertEqual(state.autoVoiceLead, true)
-    XCTAssertEqual(state.sections, Self.progressionSections)
+    XCTAssertEqual(state.sections?.map(\.core), Self.progressionSections)
   }
 
   /// Checks `snapshot` against the progression fixture's document (both progression snapshots share it).
@@ -786,7 +820,16 @@ final class SnapshotTests: XCTestCase {
     XCTAssertEqual(snapshot.events.map(\.manualVoicing), [false, true, false, false], "Am is manual", file: file, line: line)
     XCTAssertEqual(snapshot.events.map(\.inversion), [0, 1, 0, 0], file: file, line: line)
     XCTAssertEqual(snapshot.autoVoiceLead, true, file: file, line: line)
-    XCTAssertEqual(snapshot.sections, Self.progressionSections, file: file, line: line)
+    // The snapshot's sections carry the variation members the state's do not (section variations plan D18): the core
+    // members are the state's, the new ones are asserted on their own.
+    XCTAssertEqual(snapshot.sections?.map(\.core), Self.progressionSections, file: file, line: line)
+    for section in snapshot.sections ?? [] {
+      XCTAssertEqual(section.variations?.map(\.kind),
+                     ["ending", "turnaround", "secondHalf", "colour", "halfTime", "doubleTime"],
+                     "\(section.name) lists the six kinds", file: file, line: line)
+      XCTAssertEqual(section.variations?.compactMap(\.reason), [], "\(section.name): every kind free", file: file, line: line)
+      XCTAssertNil(section.variation, "\(section.name) is a plain section", file: file, line: line)
+    }
     XCTAssertEqual(snapshot.selectedEventId, 3, file: file, line: line)
     XCTAssertFalse(snapshot.suggestions?.isEmpty ?? true, "suggestions after the selected chord", file: file, line: line)
     guard snapshot.events.count >= 2 else {
@@ -1001,4 +1044,10 @@ final class SnapshotTests: XCTestCase {
     let nulled = try JSONDecoder().decode(Snapshot.self, from: JSONSerialization.data(withJSONObject: object))
     XCTAssertNil(nulled.fit)
   }
+}
+
+extension SectionJSON {
+  /// The four members the state's sections write too, without the snapshot's `variations` and `variation`
+  /// (`sectionCore`, section variations plan Task 6b): the full-section comparisons of state against snapshot compare these.
+  var core: SectionJSON { SectionJSON(id: id, name: name, colourIndex: colourIndex, firstEventIndex: firstEventIndex) }
 }
