@@ -7,10 +7,14 @@ import SwiftUI
 /// - double-click a span → rename it in place (`renameSection`, the name kept within the engine's 64
 ///   UTF-8 bytes); Return commits, Escape cancels, and losing focus commits (a click elsewhere in the
 ///   window takes it: `EditorKeyRouter` resigns the field editor);
-/// - right-click → a greyed first line with the bars the section covers ("Chorus · bars 3–4", `SectionBars`; the
-///   span's tooltip says the same), a divider, Replace “Verse” with a preset…, Insert a preset before / after
-///   “Verse”… (the Presets list with a heading, attached to the span: `loadPresetAtSection`, section presets D9),
-///   then Rename…, the Colour submenu (`setSectionColour`) and Remove section (`removeSection`);
+/// - right-click → on a variation first Another take (2 of 6) (`retakeVariation`; greyed with its reason when it cannot
+///   step, left out for Half time and Double time, which have one take), then a greyed line with the bars the section
+///   covers ("Chorus · bars 3–4", `SectionBars`; the span's tooltip says the same), a divider, Replace “Verse” with a
+///   preset…, Insert a preset before / after “Verse”… (the Presets list with a heading, attached to the span:
+///   `loadPresetAtSection`, section presets D9), the submenu Variation of “Verse” with the six kinds
+///   (`insertVariation`, a kind that cannot apply greyed with its reason; section variations D22), a divider, then
+///   Rename…, the Colour submenu (`setSectionColour`) and Remove section (`removeSection`); while following, no
+///   variation item and no preset item;
 /// - drag a span's left edge → `moveSectionStart` to the nearest block boundary when the drag ends (the
 ///   edge follows the mouse meanwhile; the first section is pinned to the start and has no edge handle);
 /// - drag the "♫" at a span's right end onto a MIDI track → that section of the OPEN lane as a .mid clip
@@ -41,6 +45,10 @@ struct SectionsHeaderView: View {
   @State private var renamingId: Int?
   @State private var draft = ""
   @FocusState private var renameFocused: Bool
+
+  /// Whether this instance follows another ChordLab: the editor is hidden behind the follower's panel, and the menu offers
+  /// no editing item for it (`LinkGate`).
+  private var following: Bool { LinkKeys.isFollowing(state.linkState) }
 
   var body: some View {
     let spans = SequenceGeometry.sectionSpans(starts: sections.map(\.firstEventIndex), in: layout)
@@ -170,6 +178,13 @@ struct SectionsHeaderView: View {
   }
 
   @ViewBuilder private func menu(_ section: SectionJSON) -> some View {
+    // Another take, first on a variation (section variations D22, Q2), greyed with its reason when it cannot step; the
+    // target is taken now, as the menu is built, and checked again when it is chosen. Left out following (no target).
+    if !following, let retake = SectionVariations.retake(of: section) {
+      let target = state.sectionRetakeTarget(section.id)
+      Button(retake.title) { if let target { state.chooseSectionVariation(target) } }
+        .disabled(!retake.enabled || target == nil)
+    }
     // The bars the section covers, greyed, then a divider (section playback D17); both left out when the snapshot
     // cannot say them.
     if let snapshot = state.snapshot, let title = SectionBars.title(sectionId: section.id, in: snapshot) {
@@ -179,12 +194,22 @@ struct SectionsHeaderView: View {
     // The preset items (section presets D9, R3): each target is taken now, as the menu is built, and checked again
     // when the list opens and when a row is clicked.
     let targets = SectionPlace.allCases.compactMap { state.sectionPresetTarget(section.id, place: $0) }
-    if !targets.isEmpty {
-      ForEach(targets, id: \.place) { target in
-        Button(SectionPresets.menuTitle(target.place, name: target.name)) { state.openSectionPresets(target) }
-      }
-      Divider()
+    ForEach(targets, id: \.place) { target in
+      Button(SectionPresets.menuTitle(target.place, name: target.name)) { state.openSectionPresets(target) }
     }
+    // The variation submenu (D22): six items from the snapshot, a greyed one showing its reason; none for an older
+    // snapshot or while following. Every target is taken now and checked again when chosen.
+    let entries = SectionVariations.items(of: section)
+    if !entries.isEmpty, !following {
+      Menu(SectionVariations.submenuTitle(name: section.name)) {
+        ForEach(entries, id: \.kind) { entry in
+          let target = state.sectionVariationTarget(section.id, kind: entry.kind)
+          Button(entry.title) { if let target { state.chooseSectionVariation(target) } }
+            .disabled(!entry.enabled || target == nil)
+        }
+      }
+    }
+    if !targets.isEmpty || (!entries.isEmpty && !following) { Divider() }
     Button("Rename…") { beginRename(section) }
     Menu("Colour") {
       ForEach(0..<SectionStyle.colors.count, id: \.self) { index in

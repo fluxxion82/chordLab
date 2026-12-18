@@ -312,6 +312,34 @@ class ChordLabState: NSObject, ObservableObject {
     send(command: ChordSwap.command(target, root: root, type: type), lineage: target.lineage)
   }
 
+  // MARK: - Section variations (section variations plan D21, D22)
+
+  /// What section `sectionId`'s menu offers for the variation kind `kind` now (`SectionVariations.insertTarget`): taken when
+  /// the menu is built, nil while following, without that section, or for a kind the snapshot greys.
+  func sectionVariationTarget(_ sectionId: Int, kind: String) -> SectionVariationTarget? {
+    SectionVariations.insertTarget(sectionId: sectionId, kind: kind, snapshot: snapshot, lineage: clipboardToken,
+                                   following: LinkKeys.isFollowing(linkState))
+  }
+
+  /// What section `sectionId`'s Another take item offers now (`SectionVariations.retakeTarget`): nil for a plain section,
+  /// a greyed item, and while following.
+  func sectionRetakeTarget(_ sectionId: Int) -> SectionVariationTarget? {
+    SectionVariations.retakeTarget(sectionId: sectionId, snapshot: snapshot, lineage: clipboardToken,
+                                   following: LinkKeys.isFollowing(linkState))
+  }
+
+  /// A variation item of a section menu (a kind of the submenu, or Another take) with the target the menu was built
+  /// with: sends `insertVariation` or `retakeVariation` with that target's lineage, after the keys have been aimed at the
+  /// chords (the changed chords are the selection afterwards, as for a strip's menu). Nothing is sent when the target is
+  /// no longer current (another document, the section removed or no longer a variation, following). A refusal shows as
+  /// `lastError`; there is no success notice, the new span and the selection show it.
+  @MainActor func chooseSectionVariation(_ target: SectionVariationTarget) {
+    guard let command = SectionVariations.command(target, snapshot: snapshot, lineage: clipboardToken,
+                                                  following: LinkKeys.isFollowing(linkState)) else { return }
+    targetChords()
+    send(command: command, lineage: target.lineage)
+  }
+
   // MARK: - Section presets (section presets D8, D9, R3, R11–R13)
 
   /// The section whose Presets list is open, with the place and the presentation (`SectionPresetsShown`); nil while

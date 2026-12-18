@@ -222,7 +222,7 @@ extension Harness {
     }
 
     // 2. The titles with Lead open and its notes 4 and 5 selected: the bars line (greyed) and a separator, three
-    // preset items, a separator, then Rename…, Colour, a separator, Remove section; Verse, under Chorus's leading
+    // preset items, the Variation submenu, a separator, then Rename…, Colour, a separator, Remove section; Verse, under Chorus's leading
     // padding, answers with its own.
     state.openLane = .track(2)
     state.keyTarget = .notes(trackId: 2)
@@ -232,7 +232,8 @@ extension Harness {
     }
     let titles = menu.items.map { $0.isSeparatorItem ? "—" : $0.title }
     let expected = ["Chorus · bars 3–4", "—", "Replace “Chorus” with a preset…", "Insert a preset before “Chorus”…",
-                    "Insert a preset after “Chorus”…", "—", "Rename…", "Colour", "—", "Remove section"]
+                    "Insert a preset after “Chorus”…", "Variation of “Chorus”", "—", "Rename…", "Colour", "—",
+                    "Remove section"]
     check(titles == expected, "hosted menu: the Chorus menu reads \(expected) (\(titles))")
     let verseTitles = spanMenu(1)?.items.prefix(5).map { $0.isSeparatorItem ? "—" : $0.title } ?? []
     check(verseTitles == ["Verse · bars 1–2", "—", "Replace “Verse” with a preset…", "Insert a preset before “Verse”…",
@@ -507,6 +508,10 @@ extension Harness {
       check(false, "hosted menu: the strip's scroll view was found under Chorus")
     }
     reload("doc-1")
+    // 9b. The variation items (section variations D22): Another take, the submenu, greyed items and what a pick sends.
+    checkSectionVariationMenu(state: state, shell: shell, host: host, window: window, probe: probe, settled: settled,
+                              reload: reload, spanMenu: spanMenu, perform: perform)
+
     // 10. The span's other uses after the placement change: Colour and Remove section from its menu, its edge dragged,
     // and Rename… (last: it leaves a field open).
     checkSpanEditing(state: state, shell: shell, host: host, window: window, probe: probe, settled: settled,

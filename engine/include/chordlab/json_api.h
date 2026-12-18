@@ -212,8 +212,18 @@ struct SnapshotExtras {
 ///   writes the old rhythm names `arpUp` / `arpUpDown`.
 /// - `feelLimited`: `performDocument(doc).feelLimited`: the feel performs but is over budget, so playback and
 ///   export use block chords instead (false for a feel that does not perform).
-/// - `sections`: `Document::sections` in order, each `{id, name, colourIndex, firstEventIndex}`; empty
-///   when the document has none.
+/// - `sections`: `Document::sections` in order, each `{id, name, colourIndex, firstEventIndex, variations,
+///   variation}`; empty when the document has none. Section variations (plan 2026-12-17, D18; additive, schema still
+///   1): `variations` is the six kinds in wire order, each `{kind, label, reason}`: the wire name, the menu label
+///   (`variationKindLabel`) and why the kind cannot apply to the section now ("needs two chords", "no take fits", "a
+///   chord would be shorter than a quarter beat", "a chord would be longer than 64 beats"), or null. `variation` is
+///   null for a plain section, else `{kind, label, take, takeCount, next, source, reason}`: the record's kind, label,
+///   take (0-based) and source section id, and, decided in this order, for Half time and Double time `takeCount` 1,
+///   `next` and `reason` null (even with the source gone); for a source that is gone `takeCount` 0, `next` null and
+///   `reason` "the section it came from is gone"; for a source the kind cannot apply to now `takeCount` 0, `next`
+///   null and the block's `reason`; otherwise the number of takes of the source as it is now leading into the chord
+///   after the variation, `next` = (take + 1) mod takeCount + 1 (1-based: what "Another take" would give) and `reason`
+///   null.
 /// - `selectedEventId`: `selectedEventId` when an event has that id, else null (so `kNoEventId`, the
 ///   default, and a stale id alike read as "no selection"). The plug-in passes the store's live
 ///   selection (`DocumentStore::selectedEventId`); normalised together with `selectedEventIds` (below), so it
@@ -396,7 +406,7 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 /// - `moveChord {id,index}`, `setLength {id,lengthBeats}`, `setVelocity {id,velocity}`,
 ///   `removeChord {id}`: the matching store call. An unknown id or a move to the current place is a valid no-op.
 /// - **Chord timing commands carry the notes** (tracks design D3): `appendChord`, `insertChords`, `loadPreset`,
-///   `loadPresetAtSection`, `moveChord`, `setLength`, `setLengths`, `removeChord` and `removeChords` move each note
+///   `loadPresetAtSection`, `insertVariation`, `retakeVariation`, `moveChord`, `setLength`, `setLengths`, `removeChord` and `removeChords` move each note
 ///   with its chord (a shorter chord leaves the notes past its end inactive, a longer one reactivates them), a removed
 ///   chord takes its notes along (so does a replaced section's), and a "replace" preset removes every note, keeping
 ///   the tracks (document.h). Each is refused
@@ -498,7 +508,31 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 ///   than 256 chords`, the count for a replace freeing the section's own chords first; `... not enough event ids left`;
 ///   `... not enough section ids left`, an insert needing one section id and a replace none), and by the track
 ///   invariant (above). The snapshot is unchanged: a UI tells whether a section's chords own notes from `events`,
-///   `sections` and each track's `notes[].anchor`, inactive notes included.
+///   `sections` and each track's `notes[].anchor`, inactive notes included. A replace clears the section's variation
+///   record: it is a plain section after it.
+/// - `insertVariation {sectionId, kind}` (section variations plan D16): `sectionId` an integer that fits an `int`,
+///   `kind` one of "ending", "turnaround", "secondHalf", "colour", "halfTime", "doubleTime" (anything else, or none, is
+///   rejected with an error listing all six); read in that order. Take 0 of that kind over the section (variations.h),
+///   leading into the chord after it (the first chord when it is the last), goes in a new section just after it as ONE
+///   undoable step: named after it ("Chorus" gives "Chorus 2", then "Chorus 3"; an automatic name gives the next
+///   "Section <n>"), recording `{kind, take 0, source sectionId}`. The chords the take keeps carry their notes from every
+///   track, inactive ones included, at offsets scaled by Half time and Double time; a changed chord carries none. The
+///   changed chords become the selection (every chord for Half time and Double time), the last the anchor. Refused
+///   (false, no change, no id consumed, `documentChanged` false), in this order: `"insertVariation" refused: No section
+///   with id 9`; the kind blocked, as `... Turnaround: needs two chords` (the label, a colon, the snapshot's reason);
+///   `... the document would hold more than 256 chords`, `... not enough event ids left`, `... not enough section ids
+///   left`; `... That change would move a track note past the end of what ChordLab can hold` when a copied inactive
+///   note would have no room left to stay inactive; then the store's reasons as their text (`... No note ids are
+///   left`, the track invariant above).
+/// - `retakeVariation {sectionId}` (D17): the next take of a variation's kind over its source as it is now, leading
+///   into the chord after the variation, in place of the variation's chords as ONE undoable step; the section keeps
+///   its id, colour, start, name and source and records the new take. The next take is (take + 1) mod the take count,
+///   so it wraps, and a saved take above a count that shrank wraps too; with one take it reapplies it. Hand edits and
+///   the notes of the replaced chords go (undo restores them). Selection as `insertVariation`. Refused as
+///   `insertVariation` (under its own name, a replace needing no section id and freeing the variation's own chords
+///   before the count), after these, in this order: `No section with id 9`, `Section with id 3 is not a variation`,
+///   `Half time has one take` / `Double time has one take`, `the section it came from is gone`, and the kind blocked on
+///   the source now (`Different ending: needs two chords`, `New colour: no take fits`).
 /// - **Tracks and notes** (tracks design D4, D5, D21; tracks.h, document.h). Integers: `trackId`, `id`, `index`,
 ///   `pitch`, `velocity` and the entries of `ids` and `scope` are JSON integers that must fit an `int` (2147483648 is
 ///   an error, not a wrapped value); the tick fields `start`, `length` and `offset` are read at 64 bits and may be any JSON
@@ -639,7 +673,9 @@ bool applyCommandJson(DocumentStore& store, std::string_view json, std::string& 
 ///          "arpRate":"subdivision","arpRange":"one"}, "meter":{"num":4,"den":4},
 ///  "events":[{"id":1,"root":0,"type":"maj","lengthBeats":4.0,"velocity":100,
 ///             "inversion":0,"octave":0,"manualVoicing":false}, ...],
-///  "sections":[{"id":1,"name":"Verse","colourIndex":0,"firstEventIndex":0}, ...],
+///  "sections":[{"id":1,"name":"Verse","colourIndex":0,"firstEventIndex":0},
+///              {"id":2,"name":"Verse 2","colourIndex":1,"firstEventIndex":4,
+///               "variation":{"kind":"ending","take":0,"source":1}}, ...],
 ///  "tracks":[{"id":1,"name":"Bass","role":"bass","mute":false,"solo":false,
 ///             "notes":[{"id":1,"pitch":36,"anchor":1,"offset":0,"length":960,"velocity":100}, ...],
 ///             "generated":{"family":"bass","pattern":"riff","take":5,"chords":[1,2,3,4],"notes":"24772a61b67050b3"},
@@ -728,8 +764,12 @@ std::string stateJson(const DocumentStore& store, int editorWidth = kDefaultEdit
 /// `keyHintSeen` (false; when given, booleans), `midiThru` (true; when given, a boolean), `newChordBeats` (null; when given, null or a finite number, snapped and clamped as `snapNewChordBeats` does), `relationMode`
 /// ("blend"; when given, one of the five `relationModeName` strings, anything else rejecting the state),
 /// `sections` (none) and `nextSectionId`
-/// (derived, one past the largest section id, 1 without sections; when given it must be at least that and
-/// is kept, like `nextId`), `tracks` (none), `chordsMuted` and `chordsSolo` (false; when given, booleans), and
+/// (derived, one past the largest section id and every variation record's source, 1 without sections; when given it
+/// must be at least one past the largest section id and is kept, like `nextId`), a section's `variation` (none; written
+/// only for a section variation, section variations plan D4: `{kind, take, source}`, `kind` a wire name of
+/// `variationKindName`, `take` 0..5, `source` a section id that need not exist any more; a record that is not an
+/// object, has an unknown kind, a take outside 0..5, a source outside 1..INT_MAX-1, its own section id as source, or
+/// a source at or above a given `nextSectionId` is dropped, never rejecting the state), `tracks` (none), `chordsMuted` and `chordsSolo` (false; when given, booleans), and
 /// `nextTrackId` / `nextNoteId` (derived, one past the largest track / note id, 1 without; when given, at least that
 /// and kept, like `nextSectionId`). Every other field is required.
 /// Tracks: `tracks` must be an array of objects with every member `stateJson` writes: `id` an integer in

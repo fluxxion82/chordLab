@@ -133,6 +133,33 @@ struct ChordSpec {
     std::vector<ChordNoteSpec> notes = {};
 };
 
+/// The six kinds of section variation (section variations plan D5), in wire order: "ending", "turnaround",
+/// "secondHalf", "colour", "halfTime", "doubleTime" (`variationKindName`, variations.h).
+enum class VariationKind { Ending, Turnaround, SecondHalf, Colour, HalfTime, DoubleTime };
+
+/// How many `VariationKind`s there are.
+constexpr int kNumVariationKinds = 6;
+
+/// The most takes a kind offers (plan D7): a record's `take` is in 0..kMaxVariationTakes-1.
+constexpr int kMaxVariationTakes = 6;
+
+/// What makes a section a variation of another (section variations plan D1): its kind, the take it holds
+/// (0..kMaxVariationTakes-1) and the id of the section it came from, which may be gone (the greyed case) but is in
+/// 1..INT_MAX-1 and never the section's own id (`sectionsWellFormed`). Undoable content, as the section is.
+struct SectionVariation {
+    VariationKind kind = VariationKind::Ending;
+    int take = 0;
+    int sourceSectionId = 0;
+};
+
+constexpr bool operator==(const SectionVariation& a, const SectionVariation& b) noexcept {
+    return a.kind == b.kind && a.take == b.take && a.sourceSectionId == b.sourceSectionId;
+}
+
+constexpr bool operator!=(const SectionVariation& a, const SectionVariation& b) noexcept {
+    return !(a == b);
+}
+
 /// A named, coloured stretch of the progression (P2-D6). It starts on the chord at `firstEventIndex` and
 /// runs up to the next section's start (or the end of the progression), so a section is never empty.
 /// The first section always starts at 0, so when there are sections they partition the whole sequence
@@ -141,17 +168,21 @@ struct ChordSpec {
 /// it survives chord edits, undo and redo, and is never reused after a remove. It is in 1..INT_MAX-1:
 /// the store derives its next id as the largest plus one (`replace`), which must not overflow.
 /// `colourIndex` is in 0..kNumSectionColours-1. `name` is any UTF-8 string of at most
-/// `kMaxSectionNameBytes` bytes.
+/// `kMaxSectionNameBytes` bytes. `variation` says the section is a variation of another (section variations plan
+/// D1-D3): set by `placeVariation`, kept through hand edits, renames, colour changes, moves and the source's removal,
+/// cleared by a preset Replace on the section (`loadIntoSection`), and gone with the section; an `addSection` inside
+/// it leaves the record on the first part.
 struct Section {
     int id;
     std::string name;
     int colourIndex;
     int firstEventIndex;
+    std::optional<SectionVariation> variation{};
 };
 
 inline bool operator==(const Section& a, const Section& b) noexcept {
     return a.id == b.id && a.name == b.name && a.colourIndex == b.colourIndex &&
-           a.firstEventIndex == b.firstEventIndex;
+           a.firstEventIndex == b.firstEventIndex && a.variation == b.variation;
 }
 
 inline bool operator!=(const Section& a, const Section& b) noexcept {
@@ -230,8 +261,10 @@ inline bool operator!=(const Document& a, const Document& b) noexcept {
 /// True when `doc.sections` satisfies the section invariants: sorted strictly by `firstEventIndex` with
 /// the first at 0 and every index a position of the progression (so no sections on an empty one),
 /// colours in 0..kNumSectionColours-1, ids in 1..INT_MAX-1 and distinct, names of at most
-/// `kMaxSectionNameBytes` bytes. What `DocumentStore::replace` asserts, and what a loader taking a
-/// document from outside the process must check before calling it.
+/// `kMaxSectionNameBytes` bytes, and every variation record with one of the six kinds, a take in
+/// 0..kMaxVariationTakes-1 and a source in 1..INT_MAX-1 other than the section's own id (the source need not exist).
+/// What `DocumentStore::replace` asserts, and what a loader taking a document from outside the process must check
+/// before calling it.
 bool sectionsWellFormed(const Document& doc);
 
 /// True when `name` has the form of a section name the store makes up (`addSection` and the progression loads
@@ -436,7 +469,8 @@ public:
     ///   `renameSection` cuts one), an empty one keeps the name it has. Every later section moves by the difference
     ///   in chord count. Every note the replaced chords own goes with them, inactive ones included, from every track
     ///   (as `removeChord`'s: ownership follows the start, so a note of an earlier chord sounding into the section
-    ///   stays); the tracks stay. No section id is used.
+    ///   stays); the tracks stay. A variation record the section held is cleared: the section is plain now (section
+    ///   variations plan D3, Q4). No section id is used.
     /// - `Before` / `After`: `steps` go in at the section's start / end, as a new section starting on the first of
     ///   them, made as `addSection` makes one (the next section id, the id's turn in the colour cycle, `sectionName`
     ///   or, empty, the default "Section <n>", a long one cut). It sits just before / after the target in the
@@ -454,6 +488,27 @@ public:
     bool loadIntoSection(int sectionId, SectionPlace place, const std::vector<std::pair<Chord, double>>& steps,
                          std::string sectionName, std::string* refusal = nullptr);
 
+    /// Places a take of a section variation (section variations plan D15), as ONE undoable step: `specs` as
+    /// `insertChords` builds chords (fresh ids in order, voicings as given, the notes each carries attached to it),
+    /// laid out as `loadIntoSection` lays out its chords.
+    /// - `After`: a new section after `sectionId`, named `name` (empty: the default "Section <n>"), recording
+    ///   `{kind, take, sectionId}`: the placement section is the source.
+    /// - `Replace`: `sectionId` must be a variation of `kind` whose source still exists. Its chords and their notes
+    ///   give way; it keeps its id, colour, start, name (a non-empty `name` renames it) and source, and records
+    ///   `take`. No section id is used.
+    /// `selected` holds the local positions (0..specs.size()-1, ascending, not empty) that become the selection, the
+    /// last the anchor. `place` must not be `Before`, and `kind` must be one of the six (a native caller's
+    /// precondition, asserted; the JSON reader rejects any other kind).
+    /// Returns false and changes nothing (no chord, no section, no history, no id consumed, no revision, both
+    /// selections and the fit target as they were) with a reason in `refusal`, checked in this order: an unknown
+    /// `sectionId` ("No section with id 9"); a `take` outside 0..kMaxVariationTakes-1 ("No take 6"); for `Replace`,
+    /// "Section with id 3 is not a variation", "Section with id 3 is a Turnaround, not a Different ending" (its kind,
+    /// then `kind`) and "the section it came from is gone"; then `placementRefusal(specs, sectionId, place)`'s reasons
+    /// in `appendProgression`'s words; then the notes' and the track invariant's reasons. Every counter advances only
+    /// once the placement is committed.
+    bool placeVariation(int sectionId, SectionPlace place, const std::vector<ChordSpec>& specs, std::string name,
+                        VariationKind kind, int take, const std::vector<int>& selected, std::string* refusal = nullptr);
+
     /// Why `loadIntoSection(sectionId, place, steps, ...)` would refuse `steps` now for one of `progressionRefusal`'s
     /// reasons, in its order: `Empty`; `NonFiniteLength`; `DocumentFull` when the result would hold more than
     /// `kMaxChords` chords (the section's own chords are freed first by a `Replace`: the current count minus them plus
@@ -464,6 +519,13 @@ public:
     /// itself without repeating the rules.
     ProgressionRefusal progressionRefusal(const std::vector<std::pair<Chord, double>>& steps, int sectionId,
                                           SectionPlace place) const;
+
+    /// `progressionRefusal(steps, sectionId, place)`'s rules for a batch of `ChordSpec`s (section variations plan
+    /// D15), in its order: `Empty`; `NonFiniteLength` for a given NaN or infinite length (an absent one is the
+    /// new-chord length); `DocumentFull` (a `Replace` frees the section's own chords first); `EventIdsExhausted`;
+    /// `SectionIdsExhausted` for `Before` and `After` only. An unknown `sectionId` answers as for an empty section.
+    /// What `insertVariation` and `retakeVariation` (json_api.h) classify before the store sees a placement.
+    ProgressionRefusal placementRefusal(const std::vector<ChordSpec>& specs, int sectionId, SectionPlace place) const;
 
     /// Moves the event `id` so that it sits at `newIndex` in playback order; `newIndex` is clamped to
     /// 0..size-1. Every section keeps starting on the same chord as before (its index is recomputed from
@@ -873,8 +935,9 @@ public:
     /// `newChordBeats` absent or a value `snapNewChordBeats` leaves unchanged,
     /// distinct ids, at most `kMaxChords` events; sections as `sectionsWellFormed` requires, in particular
     /// ids in 1..INT_MAX-1) and `nextId` must be >= 1 and greater than every event id, so that ids stay
-    /// unique. `nextSectionId` must likewise be >= 1 and greater than every section id, or 0 (the
-    /// default): one past the largest section id in `doc` (which the id bound keeps from overflowing), 1
+    /// unique. `nextSectionId` must likewise be >= 1 and greater than every section id and every variation record's
+    /// source (section variations plan D2: a missing source must never become a new section), or 0 (the
+    /// default): one past the largest of those ids in `doc` (which the id bound keeps from overflowing), 1
     /// when it has none; a derived INT_MAX means the next `addSection` is refused. Callers that take
     /// documents from outside the process (`loadStateJson`) validate before calling.
     /// `nextTrackId` and `nextNoteId` follow `nextSectionId`'s rule: >= 1 and greater than every track id
@@ -977,6 +1040,19 @@ private:
     /// the next document (events, sections and, for a replace, tracks emptied of notes) and commits it once.
     bool loadProgression(const std::vector<std::pair<Chord, double>>& steps, std::string sectionName,
                          ProgressionLoad how, std::string* refusal);
+
+    /// The one body of `loadIntoSection` and `placeVariation` (section variations plan D15). Section `sectionId`
+    /// must exist (asserted: both public operations refuse an unknown one first). Refuses with
+    /// `placementRefusal`'s reasons in `appendProgression`'s words, then `attachChordNotes`' and the track
+    /// invariant's (in chord terms). The chords are built as `insertChords` builds them, with fresh ids in order, and
+    /// their notes attached in the same candidate. `Replace` keeps the section's id, colour and start, renames it to a
+    /// non-empty `sectionName`, drops the replaced chords' notes and sets its record to `record`; `Before` and
+    /// `After` add a section carrying `record`, made as `addSection` makes one. `selected` is the sorted local
+    /// positions (0..n-1) of the placed chords to select, the last the anchor; empty selects every placed chord.
+    /// ONE undoable step; the counters are published only after the commit.
+    bool placeIntoSection(int sectionId, SectionPlace place, const std::vector<ChordSpec>& specs,
+                          std::string sectionName, std::optional<SectionVariation> record,
+                          const std::vector<int>& selected, std::string* refusal);
 
     /// Drops the selected ids no event of the current document has, moving a dropped anchor as
     /// `selectedEventIds` says, and re-sorts the rest into the document's strip order; does the same for the note

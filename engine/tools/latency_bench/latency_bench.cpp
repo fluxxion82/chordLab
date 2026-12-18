@@ -15,6 +15,15 @@
 // instruments M1): its own fillSlot plays the chords only (AllExcept the four tracks), then it builds the link feed
 // with the four tracks compiled and fills four followers' slots from it (fillSlotFromFeed). Then the audio thread: Scheduler::adopt of a full kMaxSnapshotEvents slot, the flush-and-chase
 // block after it, seek-and-chase blocks and steady blocks at 64 frames.
+//
+// Section variations (plan 2026-12-17, D20): ten documents built from the worst one, (a) as it is and (b)-(j) with
+// section variation records, each timed for a selection change, a note edit, a chord length edit and the snapshot
+// alone; a retake on (c) (on a revision without variations, a loadPresetAtSection Replace with blues-12 of the same
+// section); and playback on a second thread during 100 selection changes on (d), with its two controls. The
+// records exist only where CHORDLAB_HAS_VARIATIONS is defined (engine/CMakeLists.txt defines it for this target on
+// revisions that have them); the same file builds the same documents without them on an older revision.
+//   engine/build-bench/latency_bench [runs] [snapshot-dump-path] [variation-dump-dir] [variations [letters]]
+// The fourth argument "variations" runs the variation part alone; a fifth, such as "ag", only those documents.
 
 #include "chordlab/chord.h"
 #include "chordlab/compiler.h"
@@ -29,8 +38,13 @@
 #include "chordlab/scheduler.h"
 #include "chordlab/tracks.h"
 
+#if defined(CHORDLAB_HAS_VARIATIONS)
+#include "chordlab/variations.h"
+#endif
+
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -40,7 +54,10 @@
 #include <fstream>
 #include <memory>
 #include <random>
+#include <set>
 #include <string>
+#include <thread>
+#include <tuple>
 #include <vector>
 
 using namespace chordlab;
@@ -275,6 +292,7 @@ std::vector<double> timeRuns(int runs, F&& f) {
 }
 
 void printPart(const char* label, const std::vector<double>& v) {
+    require(!v.empty(), "a timed part has no samples");
     const Stats s = stats(v);
     std::printf("    %-34s %8.3f %8.3f %8.3f %8.3f\n", label, s.p50, s.p95, s.max, s.mean);
 }
@@ -524,14 +542,401 @@ void audioThread(const SnapshotSlot& slot, const char* label) {
     }
 }
 
+// --- section variations (plan 2026-12-17, D20) -----------------------------------------------------------------
+
+/// One section of a variation document: its first chord and, where the build has variations, its record.
+struct PlannedSection {
+    int first;
+    int sourceId = 0;  // 0: a plain section; else the record's source section id (take 0)
+    int kind = 0;      // the record's kind, as `VariationKind`'s value: 0 ending, 2 secondHalf, 3 colour
+};
+
+struct VariationDocPlan {
+    const char* name;
+    std::vector<Chord> chords;  // kChords of them, replacing buildWorst's
+    std::vector<PlannedSection> sections;  // ids 1.. in order
+    int records;  // asserted where the build has variations
+    int keys;     // distinct (source, kind, target) keys of the records, asserted when >= 0
+};
+
+constexpr int kEnding = 0;
+constexpr int kSecondHalf = 2;
+constexpr int kColour = 3;
+
+std::vector<VariationDocPlan> variationPlans() {
+    std::vector<VariationDocPlan> plans;
+    const auto worstChords = [] {
+        std::vector<Chord> c;
+        for (int i = 0; i < kChords; ++i) c.push_back(chordAt(i));
+        return c;
+    };
+    {  // (a) today's worst document
+        VariationDocPlan p{"(a) worst document, no records", worstChords(), {}, 0, 0};
+        for (int s = 0; s < kChords; s += 16) p.sections.push_back({s});
+        plans.push_back(p);
+    }
+    {  // (b) every section after the first a New second half of the one before
+        VariationDocPlan p{"(b) 16 sections, each a New second half of the one before", worstChords(), {}, 15, -1};
+        for (int s = 0; s < kChords; s += 16) p.sections.push_back({s, s == 0 ? 0 : s / 16, kSecondHalf});
+        plans.push_back(p);
+    }
+    {  // (c) one 12-chord source, 20 take-0 variations of it, a 4-chord plain last section
+        VariationDocPlan p{"(c) a 12-chord source and 20 New second half variations", {}, {}, 20, 1};
+        for (int k = 0; k < 21; ++k) {
+            for (int i = 0; i < 12; ++i) p.chords.push_back(chordAt(i));
+            p.sections.push_back({12 * k, k == 0 ? 0 : 1, kSecondHalf});
+        }
+        for (int i = 0; i < 4; ++i) p.chords.push_back(chordAt(i));
+        p.sections.push_back({252});
+        plans.push_back(p);
+    }
+    {  // (d) one 16-chord source, 14 x (variation + a one-chord section on its own chord), a 2-chord last section
+        VariationDocPlan p{"(d) a 16-chord source, 14 variations with 14 different targets", {}, {}, 14, 14};
+        for (int i = 0; i < 16; ++i) p.chords.push_back(chordAt(i));
+        p.sections.push_back({0});
+        for (int j = 0; j < 14; ++j) {
+            p.sections.push_back({static_cast<int>(p.chords.size()), 1, kSecondHalf});
+            for (int i = 0; i < 16; ++i) p.chords.push_back(chordAt(i));
+            p.sections.push_back({static_cast<int>(p.chords.size())});
+            p.chords.push_back(Chord{static_cast<PitchClass>(j % 12), &chordType(j < 12 ? "maj" : "min")});
+        }
+        p.sections.push_back({static_cast<int>(p.chords.size())});
+        p.chords.push_back(chordAt(0));
+        p.chords.push_back(chordAt(1));
+        plans.push_back(p);
+    }
+    {  // (e) 128 two-chord sections alternating source and Different ending, every pair different
+        static const char* const kPairTypes[] = {"maj", "min", "maj7", "m7", "9", "m9"};
+        VariationDocPlan p{"(e) 64 two-chord sources, each with a Different ending", {}, {}, 64, -1};
+        for (int k = 0; k < 64; ++k) {
+            const Chord a{static_cast<PitchClass>(k % 12), &chordType(kPairTypes[k / 12])};
+            const Chord b{static_cast<PitchClass>((k + 7) % 12), &chordType("7")};
+            p.sections.push_back({4 * k});
+            p.sections.push_back({4 * k + 2, 2 * k + 1, kEnding});
+            for (int r = 0; r < 2; ++r) {
+                p.chords.push_back(a);
+                p.chords.push_back(b);
+            }
+        }
+        plans.push_back(p);
+    }
+    const auto longSource = [&](const char* name, bool distinct, int kind, bool presetSource = false) {
+        // (f), (g), (i), (j) one 128-chord source (chordAt, or Dm G C Am repeated: four fitting presets open like
+        // it), then 128 one-chord variations of it of `kind`
+        VariationDocPlan p{name, {}, {}, 128, presetSource ? -1 : (distinct ? 128 : 1)};
+        static const std::pair<int, const char*> kDmGCAm[] = {{2, "min"}, {7, "maj"}, {0, "maj"}, {9, "min"}};
+        for (int i = 0; i < 128; ++i) {
+            p.chords.push_back(presetSource ? Chord{static_cast<PitchClass>(kDmGCAm[i % 4].first),
+                                                    &chordType(kDmGCAm[i % 4].second)}
+                                            : chordAt(i));
+        }
+        p.sections.push_back({0});
+        std::vector<Chord> others;
+        for (int r = 0; r < 12 && others.size() < 127; ++r) {
+            for (const ChordType& t : allChordTypes()) {
+                const Chord c{static_cast<PitchClass>(r), &t};
+                if (!(c == chordAt(0)) && others.size() < 127) others.push_back(c);
+            }
+        }
+        for (int j = 0; j < 128; ++j) {
+            p.sections.push_back({128 + j, 1, kind});
+            p.chords.push_back(!distinct || j == 0 ? chordAt(0) : others[static_cast<std::size_t>(j - 1)]);
+        }
+        return p;
+    };
+    plans.push_back(longSource("(f) a 128-chord source, 128 one-chord variations, one target", false, kSecondHalf));
+    plans.push_back(longSource("(g) a 128-chord source, 128 one-chord variations, 128 targets", true, kSecondHalf));
+    {  // (h) 256 one-chord sections, each after the first a New colour of the one before
+        VariationDocPlan p{"(h) 256 one-chord sections, each a New colour of the one before", worstChords(), {}, 255, -1};
+        for (int s = 0; s < kChords; ++s) p.sections.push_back({s, s == 0 ? 0 : s, kColour});
+        plans.push_back(p);
+    }
+    plans.push_back(longSource("(i) a 128-chord source, 128 one-chord New colour variations, one target", false,
+                               kColour));
+    plans.push_back(longSource("(j) as (g), the source repeating Dm G C Am (preset-borrowed takes)", true,
+                               kSecondHalf, true));
+    return plans;
+}
+
+/// `buildWorst` with the plan's chords and sections (and records), through `replace`, then buildWorst's history and
+/// note selection again (replace clears both).
+Bench buildVariationDoc(const VariationDocPlan& plan) {
+    Bench b = buildWorst(Feel{Rhythm::Arpeggio});
+    DocumentStore& store = *b.store;
+    require(plan.chords.size() == static_cast<std::size_t>(kChords), "a variation document needs 256 chords");
+    Document doc = store.doc();
+    for (std::size_t i = 0; i < doc.events.size(); ++i) doc.events[i].chord = plan.chords[i];
+    doc.sections.clear();
+    for (std::size_t k = 0; k < plan.sections.size(); ++k) {
+        const PlannedSection& ps = plan.sections[k];
+        Section section{static_cast<int>(k) + 1, "Part " + std::to_string(k + 1),
+                        static_cast<int>(k) % kNumSectionColours, ps.first};
+#if defined(CHORDLAB_HAS_VARIATIONS)
+        if (ps.sourceId != 0) section.variation = SectionVariation{static_cast<VariationKind>(ps.kind), 0, ps.sourceId};
+#endif
+        doc.sections.push_back(std::move(section));
+    }
+    require(sectionsWellFormed(doc), "a variation document's sections are not well formed");
+    store.replace(std::move(doc), store.nextId(), 0, store.nextTrackId(), store.nextNoteId());
+    const int note = store.doc().tracks[3].notes[100].id;
+    for (std::size_t i = 0; i < DocumentStore::kMaxUndoDepth + 10; ++i) {
+        require(store.updateNotes(b.trackIds[3], {NoteEdit{note, std::nullopt, std::nullopt, std::nullopt,
+                                                           (i % 2 == 0) ? 80 : 90}}),
+                "history edit refused");
+    }
+    std::vector<int> sel;
+    for (int k = 0; k < 16; ++k) sel.push_back(store.doc().tracks[0].notes[static_cast<std::size_t>(k)].id);
+    store.setNoteSelection(b.trackIds[0], sel);
+#if defined(CHORDLAB_HAS_VARIATIONS)
+    int records = 0;
+    std::set<std::tuple<int, int, int, const ChordType*>> keys;
+    for (const Section& section : store.doc().sections) {
+        if (!section.variation.has_value()) continue;
+        ++records;
+        const Chord target = variationTarget(store.doc(), section.id);
+        keys.insert({section.variation->sourceSectionId, static_cast<int>(section.variation->kind), target.root,
+                     target.type});
+    }
+    require(records == plan.records, "a variation document has the wrong record count");
+    require(plan.keys < 0 || static_cast<int>(keys.size()) == plan.keys,
+            "a variation document has the wrong number of distinct (source, kind, target) keys");
+    std::printf("  %s: %zu sections, %d records, %zu distinct (source, kind, target) keys\n", plan.name,
+                store.doc().sections.size(), records, keys.size());
+#else
+    std::printf("  %s: %zu sections, built without records (no variations in this revision)\n", plan.name,
+                store.doc().sections.size());
+#endif
+    return b;
+}
+
+std::string selectNotesJson(const DocumentStore& store, int trackId, int i) {
+    std::string ids;
+    for (int k = 0; k < 16; ++k) {
+        const std::size_t at = static_cast<std::size_t>((i % 2 == 0 ? 200 : 300) + k);
+        ids += (k ? "," : "") + std::to_string(store.doc().tracks[1].notes[at].id);
+    }
+    return "{\"schema\":1,\"cmd\":\"selectNotes\",\"trackId\":" + std::to_string(trackId) + ",\"ids\":[" + ids + "]}";
+}
+
+void totalsRow(const char* label, const std::vector<Sample>& samples) {
+    std::vector<double> total, snapshot;
+    for (const Sample& s : samples) {
+        total.push_back(s.total);
+        snapshot.push_back(s.snapshot);
+    }
+    printPart(label, total);
+    std::string inner = std::string("  of which snapshotJson");
+    printPart(inner.c_str(), snapshot);
+}
+
+/// Playback on a second thread during `selections` selection changes on `b` (D20): the audio thread plays a slot
+/// filled once from the document and never written again, starting with the main thread on a barrier and running
+/// until the last selection has returned. Repeated until the blocks span every selection. Then the two controls.
+void playbackDuringSelections(Bench& b, int selections) {
+    DocumentStore& store = *b.store;
+    auto slot = std::make_unique<SnapshotSlot>();
+    Publication publication;
+    fillSlot(store.doc(), *slot, publication);
+    const double sr = 48000.0;
+    const double bpm = 120.0;
+    const double deadlineUs = 1e6 * kFrames / sr;
+    const double beatsPerBlock = kFrames * bpm / 60.0 / sr;
+    Shell shell(store);
+    std::vector<double> concurrentBlocks;
+    std::vector<double> concurrentSelections;
+    int attempts = 0;
+    for (;; ++attempts) {
+        require(attempts < 10, "the audio thread never covered the selection span");
+        auto scheduler = std::make_unique<Scheduler>();
+        scheduler->reset(sr);
+        Snapshot snap{slot->events.data(), slot->count, slot->endBeat, slot->loop, 1};
+        scheduler->adopt(snap);
+        std::array<MidiOut, 512> out{};
+        std::atomic<int> ready{0};
+        std::atomic<bool> go{false};
+        std::atomic<bool> done{false};
+        std::atomic<bool> started{false};
+        std::vector<double> blocks;
+        blocks.reserve(4000000);
+        Clock::time_point firstBlockStart, lastBlockEnd;  // of the timed blocks
+        std::thread audio([&] {
+            double ppq = 0.0;
+            std::size_t written = 0;
+            const auto block = [&] {
+                const BlockInfo info{ppq, kFrames, sr, bpm, true, true};
+                scheduler->process(info, out.data(), out.size(), written);
+                ppq += beatsPerBlock;
+            };
+            for (int i = 0; i < 1000; ++i) block();  // warm
+            ready.fetch_add(1);
+            while (!go.load()) {
+            }
+            while (!done.load()) {
+                const auto t0 = Clock::now();
+                if (blocks.empty()) {
+                    firstBlockStart = t0;
+                    started.store(true);  // the selections start after the first timed block has
+                }
+                block();
+                const auto t1 = Clock::now();
+                blocks.push_back(std::chrono::duration<double, std::micro>(t1 - t0).count());
+                lastBlockEnd = t1;
+            }
+        });
+        runCommand(shell, selectNotesJson(store, b.trackIds[1], 1));  // warm
+        ready.fetch_add(1);
+        while (ready.load() < 2) {
+        }
+        std::vector<double> sel;
+        go.store(true);
+        while (!started.load()) {
+        }
+        const Clock::time_point selFirst = Clock::now();
+        for (int i = 0; i < selections; ++i) sel.push_back(runCommand(shell, selectNotesJson(store, b.trackIds[1], i)).total);
+        const Clock::time_point selLast = Clock::now();
+        done.store(true);
+        audio.join();
+        // Kept only when the timed blocks span every selection, from the first block's start to the last one's end.
+        if (!blocks.empty() && !sel.empty() && firstBlockStart <= selFirst && lastBlockEnd >= selLast) {
+            concurrentBlocks = std::move(blocks);
+            concurrentSelections = std::move(sel);
+            break;
+        }
+    }
+    // Control 1: the same number of blocks with no commands running.
+    std::vector<double> quietBlocks;
+    {
+        auto scheduler = std::make_unique<Scheduler>();
+        scheduler->reset(sr);
+        Snapshot snap{slot->events.data(), slot->count, slot->endBeat, slot->loop, 1};
+        scheduler->adopt(snap);
+        std::array<MidiOut, 512> out{};
+        double ppq = 0.0;
+        std::size_t written = 0;
+        for (int i = 0; i < 1000; ++i, ppq += beatsPerBlock) {
+            scheduler->process(BlockInfo{ppq, kFrames, sr, bpm, true, true}, out.data(), out.size(), written);
+        }
+        quietBlocks.reserve(concurrentBlocks.size());
+        for (std::size_t i = 0; i < concurrentBlocks.size(); ++i, ppq += beatsPerBlock) {
+            const auto t0 = Clock::now();
+            scheduler->process(BlockInfo{ppq, kFrames, sr, bpm, true, true}, out.data(), out.size(), written);
+            quietBlocks.push_back(usSince(t0));
+        }
+    }
+    // Control 2: the same selections with no audio thread.
+    std::vector<double> quietSelections;
+    for (int i = 0; i < selections; ++i) {
+        quietSelections.push_back(runCommand(shell, selectNotesJson(store, b.trackIds[1], i)).total);
+    }
+    std::printf("  playback during %d selection changes on (d), %.0f kHz, %.0f bpm, %d-frame blocks (deadline %.0f us), "
+                "%d rejected runs\n",
+                selections, sr / 1000.0, bpm, kFrames, deadlineUs, attempts);
+    std::printf("    %-34s %8s %8s %8s %8s\n", "", "p50", "p95", "max", "mean");
+    printPart("steady block, during (us)", concurrentBlocks);
+    printPart("steady block, control (us)", quietBlocks);
+    printPart("selectNotes total, during (ms)", concurrentSelections);
+    printPart("selectNotes total, control (ms)", quietSelections);
+    std::printf("    blocks during the selections: %zu\n", concurrentBlocks.size());
+}
+
+void variationDocuments(int runs, const char* dumpDir, const char* only = nullptr) {
+    std::printf("\n== section variations (D20): ten documents, %d runs each\n", runs);
+    std::unique_ptr<Bench> forPlayback;
+    const std::vector<VariationDocPlan> plans = variationPlans();
+    for (std::size_t d = 0; d < plans.size(); ++d) {
+        const VariationDocPlan& plan = plans[d];
+        if (only != nullptr && std::string(only).find(static_cast<char>('a' + d)) == std::string::npos) continue;
+        auto b = std::make_unique<Bench>(buildVariationDoc(plan));
+        DocumentStore& store = *b->store;
+        Shell shell(store);
+        const int trackId = b->trackIds[0];
+        const TrackNote moved = store.doc().tracks[0].notes[500];
+        const std::int64_t baseStart = noteStart(store.doc(), moved);
+        std::vector<Sample> selection, noteEdit, ripple;
+        for (int i = 0; i < runs; ++i) selection.push_back(runCommand(shell, selectNotesJson(store, b->trackIds[1], i)));
+        for (int i = 0; i < runs; ++i) {
+            const bool away = i % 2 == 0;
+            const std::string json = "{\"schema\":1,\"cmd\":\"updateNotes\",\"trackId\":" + std::to_string(trackId) +
+                                     ",\"baseRevision\":" + std::to_string(store.revision()) + ",\"notes\":[{\"id\":" +
+                                     std::to_string(moved.id) + ",\"pitch\":" +
+                                     std::to_string(moved.pitch - (away ? 1 : 0)) + ",\"start\":" +
+                                     std::to_string(baseStart + (away ? 240 : 0)) + "}]}";
+            noteEdit.push_back(runCommand(shell, json));
+        }
+        const int firstChord = store.doc().events[0].id;
+        for (int i = 0; i < runs; ++i) {
+            const std::string json = "{\"schema\":1,\"cmd\":\"setLength\",\"id\":" + std::to_string(firstChord) +
+                                     ",\"lengthBeats\":" + (i % 2 == 0 ? "3.5" : "4") + "}";
+            ripple.push_back(runCommand(shell, json));
+        }
+        const SnapshotExtras extras{store.noteSelection(), store.revision()};
+        std::size_t bytes = 0;
+        const std::vector<double> snapshotAlone = timeRuns(runs, [&](int) {
+            bytes = snapshotJson(store.doc(), shell.palette, store.selectedEventId(), store.selectedEventIds(), extras)
+                        .size();
+        });
+        // The snapshot just measured, before (c)'s retakes change ids, selection, notes and revision: the one dumped.
+        const std::string measured =
+            snapshotJson(store.doc(), shell.palette, store.selectedEventId(), store.selectedEventIds(), extras);
+        require(measured.size() == bytes, "the dumped snapshot is not the measured one");
+        std::printf("    %-34s %8s %8s %8s %8s\n", "ms", "p50", "p95", "max", "mean");
+        totalsRow("selectNotes total", selection);
+        totalsRow("updateNotes total", noteEdit);
+        totalsRow("setLength chord 0 total", ripple);
+        printPart("snapshotJson alone", snapshotAlone);
+        if (d == 2) {
+            // (c): a retake of the last variation, or, without variations, a blues-12 Replace of that section.
+            std::vector<Sample> retake;
+            for (int i = 0; i < runs; ++i) {
+#if defined(CHORDLAB_HAS_VARIATIONS)
+                retake.push_back(runCommand(shell, "{\"schema\":1,\"cmd\":\"retakeVariation\",\"sectionId\":21}"));
+#else
+                retake.push_back(runCommand(shell, "{\"schema\":1,\"cmd\":\"loadPresetAtSection\",\"id\":\"blues-12\","
+                                                   "\"sectionId\":21,\"place\":\"replace\"}"));
+#endif
+                require(store.doc().events.size() == static_cast<std::size_t>(kChords), "the retake changed the size");
+            }
+#if defined(CHORDLAB_HAS_VARIATIONS)
+            totalsRow("retakeVariation 21 total", retake);
+#else
+            totalsRow("loadPresetAtSection blues-12 total", retake);
+#endif
+        }
+        std::printf("    snapshot JSON: %zu bytes (%.1f KiB)\n", bytes, static_cast<double>(bytes) / 1024.0);
+        if (dumpDir != nullptr) {
+            const std::string path = std::string(dumpDir) + "/variations-" + std::string(1, static_cast<char>('a' + d)) +
+                                     ".json";
+            {
+                std::ofstream out(path, std::ios::binary);
+                out.write(measured.data(), static_cast<std::streamsize>(measured.size()));
+                out.close();
+                require(!out.fail(), "writing a variation snapshot dump failed");
+            }
+            std::ifstream back(path, std::ios::binary | std::ios::ate);
+            require(back.good() && static_cast<std::size_t>(back.tellg()) == bytes,
+                    "a variation snapshot dump has the wrong size");
+            std::printf("    dumped %zu bytes to %s\n", measured.size(), path.c_str());
+        }
+        if (d == 3) forPlayback = std::make_unique<Bench>(buildVariationDoc(plan));
+    }
+    if (forPlayback) playbackDuringSelections(*forPlayback, 100);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     const int runs = argc > 1 ? std::max(10, std::atoi(argv[1])) : 200;
-    const char* dumpPath = argc > 2 ? argv[2] : nullptr;
+    const char* dumpPath = argc > 2 && argv[2][0] != '\0' ? argv[2] : nullptr;
+    const char* variationDumpDir = argc > 3 && argv[3][0] != '\0' ? argv[3] : nullptr;
+    const bool variationsOnly = argc > 4 && std::string(argv[4]) == "variations";
+    const char* only = argc > 5 ? argv[5] : nullptr;  // with "variations": the documents to run, as "ag"
 #ifndef NDEBUG
     std::printf("latency_bench: WARNING, a Debug build (asserts on); the gate's numbers are Release\n");
 #endif
+    if (variationsOnly) {
+        variationDocuments(runs, variationDumpDir, only);
+        return 0;
+    }
     commandPaths("worst document, arpeggio (up, subdivision)", Feel{Rhythm::Arpeggio}, runs, dumpPath);
     commandPaths("worst document, block chords", Feel{}, runs, nullptr);
 
@@ -550,5 +955,6 @@ int main(int argc, char** argv) {
         require(slot->count == kMaxSnapshotEvents, "the full-slot document does not fill the slot");
         audioThread(*slot, "a full slot (test_publication's caps document)");
     }
+    variationDocuments(runs, variationDumpDir);
     return 0;
 }

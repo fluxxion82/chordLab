@@ -169,7 +169,8 @@ Chord chordOf(PitchClass root, const char* typeId) {
     return Chord{root, &chordType(typeId)};
 }
 
-/// The store every mutant lands on: four chords (ids 1..4), two sections (ids 1, 2), Am voiced by hand,
+/// The store every mutant lands on: four chords (ids 1..4), two sections (ids 1, 2), Am voiced by hand, then a
+/// Different ending of "Chorus" (section 3, "Chorus 2", chords 5 and 6) so that a retake succeeds on a fresh store,
 /// event 2 selected; `withRedo` leaves one undone step on the redo stack.
 DocumentStore prefilledStore(bool withRedo = false) {
     DocumentStore store;
@@ -180,6 +181,11 @@ DocumentStore prefilledStore(bool withRedo = false) {
     store.setInversion(2, 1);
     store.addSection(0, "Verse");
     store.addSection(2, "Chorus");
+    std::string error;
+    const bool varied = applyCommandJson(
+        store, json({{"schema", kJsonSchema}, {"cmd", "insertVariation"}, {"sectionId", 2}, {"kind", "ending"}}).dump(),
+        error);
+    REQUIRE_MESSAGE(varied, error);
     if (withRedo) {
         // An undone edit leaves the document as it was and one step on the redo stack, so the redo path of
         // the "rejected means unchanged" check has something to walk.
@@ -414,8 +420,8 @@ std::string readFixture(const char* name) {
 }
 
 /// One valid message for every command name of json_api.h (three each for browseKey and loadPresetAtSection, two each
-/// for selectEvent, selectEvents, setNewChordLength, loadPreset, setFeel and setMeter), against ids 1..4 and section
-/// ids 1..2 of `prefilledStore`.
+/// for selectEvent, selectEvents, setNewChordLength, loadPreset, setFeel, setMeter and insertVariation), against ids
+/// 1..4 and section ids 1..3 of `prefilledStore` (section 3 a Different ending of section 2).
 std::vector<std::string> commandCorpus() {
     const std::vector<json> bodies = {
         {{"cmd", "setKey"}, {"letter", "D"}, {"alter", -1}, {"mode", "Dorian"}},
@@ -453,6 +459,9 @@ std::vector<std::string> commandCorpus() {
         {{"cmd", "loadPresetAtSection"}, {"id", "axis"}, {"sectionId", 2}, {"place", "replace"}},
         {{"cmd", "loadPresetAtSection"}, {"id", "deep-elevens"}, {"sectionId", 1}, {"place", "before"}},
         {{"cmd", "loadPresetAtSection"}, {"id", "lament"}, {"sectionId", 1}, {"place", "after"}},
+        {{"cmd", "insertVariation"}, {"sectionId", 1}, {"kind", "turnaround"}},
+        {{"cmd", "insertVariation"}, {"sectionId", 2}, {"kind", "halfTime"}},
+        {{"cmd", "retakeVariation"}, {"sectionId", 3}},
         {{"cmd", "setFeel"}, {"rhythm", "lowThenUpper"}, {"strum", "downUp"}, {"strumSpeed", "loose"}, {"humanise", "heavy"}},
         {{"cmd", "setFeel"}, {"rhythm", "block"}, {"strum", "off"}, {"strumSpeed", "medium"}, {"humanise", "off"}},
         {{"cmd", "setMeter"}, {"num", 6}, {"den", 8}},
@@ -804,6 +813,56 @@ TEST_CASE("json robustness: mutated strip-editing payloads apply or reject atomi
     CHECK(accepted < kStripIterations);
 }
 
+TEST_CASE("json robustness: mutated section variation payloads apply or reject atomically") {
+    const std::vector<std::string> corpus = {
+        json({{"schema", kJsonSchema}, {"cmd", "insertVariation"}, {"sectionId", 1}, {"kind", "turnaround"}}).dump(),
+        json({{"schema", kJsonSchema}, {"cmd", "insertVariation"}, {"sectionId", 2}, {"kind", "secondHalf"}}).dump(),
+        json({{"schema", kJsonSchema}, {"cmd", "insertVariation"}, {"sectionId", 3}, {"kind", "doubleTime"}}).dump(),
+        json({{"schema", kJsonSchema}, {"cmd", "retakeVariation"}, {"sectionId", 3}}).dump(),
+    };
+    Rng rng{0x1D8E4E27C47D124Full};
+    DocumentStore cmdStore = prefilledStore(true);
+    DocumentStore stateStore = prefilledStore(true);
+    int accepted = 0;
+    constexpr int kVariationIterations = 600;
+    for (int i = 0; i < kVariationIterations; ++i) {
+        if (i % 25 == 0) {
+            cmdStore = prefilledStore((i / 25) % 2 == 0);
+            stateStore = prefilledStore((i / 25) % 2 == 0);
+        }
+        std::string m = corpus[rng.below(corpus.size())];
+        const std::size_t mutations = rng.below(2) == 0 ? 1 : 1 + rng.below(3);
+        for (std::size_t k = 0; k < mutations; ++k) {
+            mutateOnce(m, rng);
+        }
+        bool commandAccepted = false;
+        const std::string problem = feed(cmdStore, stateStore, m, &commandAccepted);
+        if (!problem.empty()) {
+            FAIL_CHECK(problem << " [iteration " << i << ", input=" << escaped(m) << "]");
+            break;
+        }
+        accepted += commandAccepted ? 1 : 0;
+    }
+    CHECK(accepted > 3);  // short messages: few mutants stay valid (8 with this seed)
+    CHECK(accepted < kVariationIterations);
+    // Refused on purpose, each changing nothing: an unknown section, a plain one to retake, a one-take kind.
+    DocumentStore store = prefilledStore(true);
+    for (const json& body : {json({{"cmd", "insertVariation"}, {"sectionId", 9}, {"kind", "ending"}}),
+                             json({{"cmd", "insertVariation"}, {"sectionId", 1}, {"kind", "fill"}}),
+                             json({{"cmd", "retakeVariation"}, {"sectionId", 1}}),
+                             json({{"cmd", "retakeVariation"}, {"sectionId", 9}})}) {
+        json message = body;
+        message["schema"] = kJsonSchema;
+        const Observable before(store);
+        std::string error;
+        bool changed = true;
+        CHECK_FALSE(applyCommandJson(store, message.dump(), error, &changed));
+        CHECK_FALSE(error.empty());
+        CHECK_FALSE(changed);
+        CHECK(Observable(store) == before);
+    }
+}
+
 // ---- track and note payloads ----
 
 TEST_CASE("json robustness: every track and note command is accepted on a prepared store, and its mutants apply or reject atomically") {
@@ -902,7 +961,7 @@ TEST_CASE("json robustness: a top-level lineage member changes nothing for any c
     MESSAGE("lineage member: " << compared << " comparisons, " << refused << " of them refusals");
     CHECK(refused > 0);  // the stale baseRevision refusals, at least
     for (const char* name : {"removeChords", "setLength", "insertNotes", "updateNotes", "generateBass", "generateLead",
-                             "loadPresetAtSection", "undo", "redo",
+                             "loadPresetAtSection", "insertVariation", "retakeVariation", "undo", "redo",
                              "selectEvents", "selectNotes", "setTrackMute", "setChordsMute"}) {
         CHECK_MESSAGE(names.count(name) == 1, name << " is not in the corpora");
     }

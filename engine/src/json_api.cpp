@@ -25,6 +25,7 @@
 #include "chordlab/symbol.h"
 #include "chordlab/tension.h"
 #include "chordlab/tracks.h"
+#include "chordlab/variations.h"
 #include "chordlab/voicing.h"
 
 #include <nlohmann/json.hpp>
@@ -322,11 +323,59 @@ json whyJson(const Chord& from, const Chord& to, const Key& projectKey) {
                 {"text", std::move(text)}};
 }
 
-json sectionsJson(const Document& doc) {
+/// A section's four core members, as both the state and the snapshot write them.
+json sectionCoreJson(const Section& s) {
+    return {{"id", s.id}, {"name", s.name}, {"colourIndex", s.colourIndex}, {"firstEventIndex", s.firstEventIndex}};
+}
+
+/// The state's `sections` (section variations plan D4): the core members, and `variation` `{kind, take, source}` only
+/// when the section has a record, so a document without variations writes the bytes it wrote before them.
+json stateSectionsJson(const Document& doc) {
     json sections = json::array();
     for (const Section& s : doc.sections) {
-        sections.push_back(
-            {{"id", s.id}, {"name", s.name}, {"colourIndex", s.colourIndex}, {"firstEventIndex", s.firstEventIndex}});
+        json section = sectionCoreJson(s);
+        if (s.variation.has_value()) {
+            section["variation"] = {{"kind", variationKindName(s.variation->kind)},
+                                    {"take", s.variation->take},
+                                    {"source", s.variation->sourceSectionId}};
+        }
+        sections.push_back(std::move(section));
+    }
+    return sections;
+}
+
+/// The snapshot's `sections` (section variations plan D18, D19): the core members, `variations` (the six kinds with
+/// the reason each cannot apply, or null) and `variation` (null, or the record with its take count, next take and
+/// reason). One `VariationCache` serves the whole call and dies with it.
+json snapshotSectionsJson(const Document& doc) {
+    json sections = json::array();
+    VariationCache cache(doc.projectKey);
+    const std::vector<SectionVariationSummary> summaries = sectionVariationSummaries(doc, cache);
+    for (std::size_t i = 0; i < doc.sections.size(); ++i) {
+        const SectionVariationSummary& summary = summaries[i];
+        json section = sectionCoreJson(doc.sections[i]);
+        json kinds = json::array();
+        for (int k = 0; k < kNumVariationKinds; ++k) {
+            const auto kind = static_cast<VariationKind>(k);
+            const std::optional<std::string>& block = summary.blocks[static_cast<std::size_t>(k)];
+            kinds.push_back({{"kind", variationKindName(kind)},
+                             {"label", variationKindLabel(kind)},
+                             {"reason", block.has_value() ? json(*block) : json(nullptr)}});
+        }
+        section["variations"] = std::move(kinds);
+        if (summary.record.has_value()) {
+            const VariationRecordSummary& r = *summary.record;
+            section["variation"] = {{"kind", variationKindName(r.kind)},
+                                    {"label", variationKindLabel(r.kind)},
+                                    {"take", r.take},
+                                    {"takeCount", r.takeCount},
+                                    {"next", r.next.has_value() ? json(*r.next) : json(nullptr)},
+                                    {"source", r.source},
+                                    {"reason", r.reason.has_value() ? json(*r.reason) : json(nullptr)}};
+        } else {
+            section["variation"] = nullptr;
+        }
+        sections.push_back(std::move(section));
     }
     return sections;
 }
@@ -909,6 +958,29 @@ bool parseSectionPlaceField(Fields& fields, SectionPlace& out) {
     return fields.fail("place", expected + " (got \"" + text + "\")");
 }
 
+/// Reads `insertVariation`'s `kind`: one of the six wire names of `VariationKind` (variations.h). Missing, mistyped
+/// and unknown values alike get a message that lists all six.
+bool parseVariationKindField(Fields& fields, VariationKind& out) {
+    std::string expected = "must be one of ";
+    for (int i = 0; i < kNumVariationKinds; ++i) {
+        expected += std::string(i == 0 ? "" : ", ") + "\"" + variationKindName(static_cast<VariationKind>(i)) + "\"";
+    }
+    const json* v = fields.find("kind");
+    if (v == nullptr) {
+        return fields.fail("kind", "is missing; it " + expected);
+    }
+    if (!v->is_string()) {
+        return fields.fail("kind", expected);
+    }
+    const std::string text = v->get<std::string>();
+    const std::optional<VariationKind> kind = variationKindFromName(text);
+    if (!kind.has_value()) {
+        return fields.fail("kind", expected + " (got \"" + text + "\")");
+    }
+    out = *kind;
+    return true;
+}
+
 // --- Feel and meter wire names ---------------------------------------------------------
 
 /// Wire names of the feel enums, each in enum order (`feel.h`).
@@ -1077,6 +1149,8 @@ struct Command {
         SetRelationMode,
         LoadPreset,
         LoadPresetAtSection,
+        InsertVariation,
+        RetakeVariation,
         AddTrack,
         RemoveTrack,
         PatchTrack,
@@ -1124,8 +1198,9 @@ struct Command {
     RelationMode relationMode = RelationMode::Blend;  // SetRelationMode
     const Preset* preset = nullptr;                   // LoadPreset, LoadPresetAtSection: never null once parsed
     ProgressionLoad load = ProgressionLoad::Append;   // LoadPreset
-    int sectionId = 0;                                // LoadPresetAtSection
+    int sectionId = 0;                                // LoadPresetAtSection, InsertVariation, RetakeVariation
     SectionPlace place = SectionPlace::Replace;       // LoadPresetAtSection
+    VariationKind variationKind = VariationKind::Ending;  // InsertVariation
     TrackRole role = TrackRole::Other;                // AddTrack, PatchTrack (when `hasRole`)
     bool hasRole = false;                             // PatchTrack: `role` was given
     bool hasName = false;                             // AddTrack, PatchTrack: a `name` was given (it travels in `name`)
@@ -2034,6 +2109,14 @@ bool parseCommand(std::string_view text, Command& out, std::string& name, Comman
     if (cmd == "loadPresetAtSection") {
         return parseLoadPresetAtSection(fields, out);
     }
+    if (cmd == "insertVariation") {  // {sectionId, kind}, read in that order
+        out.kind = Command::Kind::InsertVariation;
+        return fields.getInt("sectionId", out.sectionId) && parseVariationKindField(fields, out.variationKind);
+    }
+    if (cmd == "retakeVariation") {  // {sectionId}
+        out.kind = Command::Kind::RetakeVariation;
+        return fields.getInt("sectionId", out.sectionId);
+    }
     if (cmd == "addTrack") {
         return parseAddTrack(fields, out, name);
     }
@@ -2131,6 +2214,10 @@ const char* commandWireName(Command::Kind kind) {
             return "loadPreset";
         case Command::Kind::LoadPresetAtSection:
             return "loadPresetAtSection";
+        case Command::Kind::InsertVariation:
+            return "insertVariation";
+        case Command::Kind::RetakeVariation:
+            return "retakeVariation";
         case Command::Kind::AddTrack:
             return "addTrack";
         case Command::Kind::RemoveTrack:
@@ -2241,6 +2328,113 @@ Refusal applyLoadPresetAtSection(DocumentStore& store, const Preset& preset, int
         return Refusal::None;
     }
     return reason.empty() ? Refusal::PresetInvalid : Refusal::Store;  // a refusal always has a reason; kept total
+}
+
+/// The words a placement of a variation is refused with when its notes would pass the end of the note domain
+/// (section variations plan D13): the store's timing-domain words.
+constexpr const char* kVariationDomainEnd = "That change would move a track note past the end of what ChordLab can hold";
+
+/// Places `take` of a variation of section `sourceId` (D16, D17): the stored steps, the capacity and id checks in
+/// the preset commands' words, the notes, then `placeVariation` at `sectionId` (`After` the source for an insert,
+/// `Replace` of the variation for a retake), whose own reasons come last.
+Refusal placeVariationTake(DocumentStore& store, int sectionId, SectionPlace place, int sourceId, VariationKind kind,
+                           int takeIndex, const VariationTake& take, std::string& reason) {
+    const Document& doc = store.doc();
+    const VariationPlan plan = variationSteps(doc, sourceId, take);
+    assert(!plan.changed.empty());  // a take never equals its source (D11)
+    std::vector<ChordSpec> bare;
+    bare.reserve(plan.steps.size());
+    for (const VariationStoredStep& step : plan.steps) {
+        bare.push_back(ChordSpec{step.chord, step.lengthBeats});
+    }
+    switch (store.placementRefusal(bare, sectionId, place)) {
+        case ProgressionRefusal::None:
+            break;
+        case ProgressionRefusal::DocumentFull:
+            return Refusal::PresetDocumentFull;
+        case ProgressionRefusal::EventIdsExhausted:
+            return Refusal::PresetIdsExhausted;
+        case ProgressionRefusal::SectionIdsExhausted:
+            return Refusal::PresetSectionIdsExhausted;
+        case ProgressionRefusal::Empty:
+        case ProgressionRefusal::NonFiniteLength:
+            assert(false && "chordlab: a take has the source's chords and finite lengths (D12)");
+            reason = "the take has no chords to place";
+            return Refusal::Store;
+    }
+    const int s = store.findSectionIndex(sectionId);
+    const int begin = doc.sections[static_cast<std::size_t>(s)].firstEventIndex;
+    const int end = static_cast<std::size_t>(s) + 1 < doc.sections.size()
+                        ? doc.sections[static_cast<std::size_t>(s) + 1].firstEventIndex
+                        : static_cast<int>(doc.events.size());
+    VariationNotes placed = variationNotes(doc, sourceId, place == SectionPlace::After ? end : begin, plan);
+    if (placed.domainEnd) {
+        reason = kVariationDomainEnd;
+        return Refusal::Store;
+    }
+    assert(!placed.specs.empty());
+    const std::string name = place == SectionPlace::After
+                                 ? variationName(doc.sections, doc.sections[static_cast<std::size_t>(s)])
+                                 : std::string();
+    return storeRefusal(store.placeVariation(sectionId, place, placed.specs, name, kind, takeIndex, plan.changed,
+                                             &reason),
+                        reason);
+}
+
+/// `insertVariation {sectionId, kind}` (section variations plan D16): take 0 of `kind` over the section, leading into
+/// the chord after it, placed in a new section after it. Every refusal is `Refusal::Store` with its words, but the
+/// capacity and id classes, which read as the preset commands'.
+Refusal applyInsertVariation(DocumentStore& store, int sectionId, VariationKind kind, std::string& reason) {
+    const Document& doc = store.doc();
+    if (store.findSectionIndex(sectionId) < 0) {
+        reason = "No section with id " + std::to_string(sectionId);
+        return Refusal::Store;
+    }
+    const std::vector<ChordEvent> source = sectionChords(doc, sectionId);
+    if (const std::optional<std::string> block = variationBlock(doc.projectKey, source, kind)) {
+        reason = std::string(variationKindLabel(kind)) + ": " + *block;
+        return Refusal::Store;
+    }
+    const Chord target = variationTarget(doc, sectionId);
+    VariationCache cache(doc.projectKey);
+    const std::vector<VariationTake> takes = cache.takes(source, target, kind);
+    assert(!takes.empty());  // availability is exact (D12)
+    return placeVariationTake(store, sectionId, SectionPlace::After, sectionId, kind, 0, takes.front(), reason);
+}
+
+/// `retakeVariation {sectionId}` (section variations plan D17): the next take of the variation's kind over its
+/// source as it is now, leading into the chord after the variation, in place of the variation's chords.
+Refusal applyRetakeVariation(DocumentStore& store, int sectionId, std::string& reason) {
+    const Document& doc = store.doc();
+    const int s = store.findSectionIndex(sectionId);
+    if (s < 0) {
+        reason = "No section with id " + std::to_string(sectionId);
+        return Refusal::Store;
+    }
+    const std::optional<SectionVariation> record = doc.sections[static_cast<std::size_t>(s)].variation;
+    if (!record.has_value()) {
+        reason = "Section with id " + std::to_string(sectionId) + " is not a variation";
+        return Refusal::Store;
+    }
+    if (record->kind == VariationKind::HalfTime || record->kind == VariationKind::DoubleTime) {
+        reason = std::string(variationKindLabel(record->kind)) + " has one take";
+        return Refusal::Store;
+    }
+    if (store.findSectionIndex(record->sourceSectionId) < 0) {
+        reason = "the section it came from is gone";
+        return Refusal::Store;
+    }
+    const std::vector<ChordEvent> source = sectionChords(doc, record->sourceSectionId);
+    if (const std::optional<std::string> block = variationBlock(doc.projectKey, source, record->kind)) {
+        reason = std::string(variationKindLabel(record->kind)) + ": " + *block;
+        return Refusal::Store;
+    }
+    VariationCache cache(doc.projectKey);
+    const std::vector<VariationTake> takes = cache.takes(source, variationTarget(doc, sectionId), record->kind);
+    assert(!takes.empty());  // availability is exact (D12)
+    const int next = (record->take + 1) % static_cast<int>(takes.size());  // a take above a shrunken count wraps
+    return placeVariationTake(store, sectionId, SectionPlace::Replace, record->sourceSectionId, record->kind, next,
+                              takes[static_cast<std::size_t>(next)], reason);
 }
 
 /// True when `index` is a chord position of `doc` at which no section starts: the one case in which the
@@ -2399,6 +2593,10 @@ Refusal applyCommand(DocumentStore& store, const Command& command, std::string& 
             return applyLoadPreset(store, *command.preset, command.load, reason);
         case Command::Kind::LoadPresetAtSection:
             return applyLoadPresetAtSection(store, *command.preset, command.sectionId, command.place, reason);
+        case Command::Kind::InsertVariation:
+            return applyInsertVariation(store, command.sectionId, command.variationKind, reason);
+        case Command::Kind::RetakeVariation:
+            return applyRetakeVariation(store, command.sectionId, reason);
         case Command::Kind::AddTrack:
             return store.addTrack(command.role, command.hasName ? std::optional<std::string>(std::move(name)) : std::nullopt,
                                   &reason) != kNoTrackId
@@ -2484,10 +2682,39 @@ Refusal applyCommand(DocumentStore& store, const Command& command, std::string& 
     return Refusal::None;
 }
 
+/// A state section's `variation` member (section variations plan D4), or empty when it is malformed in any way: kept
+/// only when it is an object whose `kind` is a wire name this build knows, whose `take` is an integer in
+/// 0..kMaxVariationTakes-1 and whose `source` is an integer in 1..INT_MAX-1 other than the section's own `id`. Never
+/// an error: a newer build may write kinds this one does not know. `parseState` drops a record its counter makes
+/// impossible afterwards.
+std::optional<SectionVariation> readVariationRecord(const json& value, int sectionId) {
+    if (!value.is_object()) {
+        return std::nullopt;
+    }
+    const auto kind = value.find("kind");
+    const auto take = value.find("take");
+    const auto source = value.find("source");
+    if (kind == value.end() || take == value.end() || source == value.end() || !kind->is_string()) {
+        return std::nullopt;
+    }
+    const std::optional<VariationKind> named = variationKindFromName(kind->get_ref<const std::string&>());
+    SectionVariation record;
+    if (!named || !toInt(*take, record.take) || !toInt(*source, record.sourceSectionId)) {
+        return std::nullopt;
+    }
+    record.kind = *named;
+    if (record.take < 0 || record.take >= kMaxVariationTakes || record.sourceSectionId < 1 ||
+        record.sourceSectionId >= INT_MAX || record.sourceSectionId == sectionId) {
+        return std::nullopt;
+    }
+    return record;
+}
+
 /// Reads the optional `sections` array of a state into `doc.sections` and checks the section invariants
 /// (`sectionsWellFormed`) on the whole: each entry needs `id`, `name`, `colourIndex` (clamped) and
-/// `firstEventIndex`. `maxSectionId` is the largest id read (0 without sections). `doc.events` must be
-/// complete, since the invariants bound the indices by it.
+/// `firstEventIndex`, and may carry a `variation` record (`readVariationRecord`, tolerant). `maxSectionId` is the
+/// largest id read (0 without sections); record sources do not count in it (the caller checks them against the
+/// counter). `doc.events` must be complete, since the invariants bound the indices by it.
 bool parseSections(Fields& fields, Document& doc, int& maxSectionId, std::string& error) {
     maxSectionId = 0;
     if (!fields.has("sections")) {
@@ -2512,6 +2739,9 @@ bool parseSections(Fields& fields, Document& doc, int& maxSectionId, std::string
             return false;
         }
         section.colourIndex = std::clamp(section.colourIndex, 0, kNumSectionColours - 1);
+        if (const json* variation = sectionFields.find("variation")) {
+            section.variation = readVariationRecord(*variation, section.id);
+        }
         maxSectionId = std::max(maxSectionId, section.id);
         doc.sections.push_back(std::move(section));
     }
@@ -3122,6 +3352,14 @@ bool parseState(std::string_view text, Document& doc, int& nextId, int& nextSect
         if (nextSectionId <= maxSectionId) {
             return fields.fail("nextSectionId", "must exceed every section id (" + std::to_string(maxSectionId) + ")");
         }
+        // A record whose source the counter has not reached yet names a section that was never handed out: it could
+        // only ever become a new section, so it is dropped (section variations plan D2). Absent, the counter is
+        // derived past every source (`replace`).
+        for (Section& s : doc.sections) {
+            if (s.variation.has_value() && s.variation->sourceSectionId >= nextSectionId) {
+                s.variation.reset();
+            }
+        }
     }
 
     // Tracks (optional: states saved before tracks have none) after the chords, whose ids the anchors name and whose
@@ -3358,7 +3596,7 @@ std::string snapshotJson(const Document& doc, const Palette& palette, int select
                            {"modes", modesJson()},
                            {"tonics", tonicsJson()},
                            {"events", std::move(events)},
-                           {"sections", sectionsJson(doc)},
+                           {"sections", snapshotSectionsJson(doc)},
                            {"suggestions", suggestionsJson(previous, doc)},
                            {"homeTriads", homeTriadsJson(home, doc.projectKey, homeRelations)},
                            {"relationMode", relationModeName(doc.relationMode)},
@@ -3468,7 +3706,7 @@ std::string stateJson(const DocumentStore& store, int editorWidth, int editorHei
                         {"meter", meterToJson(doc.meter)},
                         {"relationMode", relationModeName(doc.relationMode)},
                         {"events", std::move(events)},
-                        {"sections", sectionsJson(doc)},
+                        {"sections", stateSectionsJson(doc)},
                         {"tracks", stateTracksJson(doc)},
                         {"chordsMuted", doc.chordsMuted},
                         {"chordsSolo", doc.chordsSolo},
