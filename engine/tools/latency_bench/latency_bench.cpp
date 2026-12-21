@@ -24,6 +24,7 @@
 // revisions that have them); the same file builds the same documents without them on an older revision.
 //   engine/build-bench/latency_bench [runs] [snapshot-dump-path] [variation-dump-dir] [variations [letters]]
 // The fourth argument "variations" runs the variation part alone; a fifth, such as "ag", only those documents.
+// Use 200 '' '' follow to time only the four preset-suggestion reads (parse through serialized reply).
 
 #include "chordlab/chord.h"
 #include "chordlab/compiler.h"
@@ -37,6 +38,10 @@
 #include "chordlab/publication.h"
 #include "chordlab/scheduler.h"
 #include "chordlab/tracks.h"
+
+#if defined(CHORDLAB_HAS_PRESET_FOLLOW)
+#include "chordlab/preset_follow.h"
+#endif
 
 #if defined(CHORDLAB_HAS_VARIATIONS)
 #include "chordlab/variations.h"
@@ -922,6 +927,75 @@ void variationDocuments(int runs, const char* dumpDir, const char* only = nullpt
     if (forPlayback) playbackDuringSelections(*forPlayback, 100);
 }
 
+#if defined(CHORDLAB_HAS_PRESET_FOLLOW)
+struct FollowSpec {
+    const char* label;
+    const char* query;
+    bool full;
+    bool extended;
+};
+
+DocumentStore buildFollowDoc(const FollowSpec& spec) {
+    DocumentStore store;
+    const auto* axis = findPreset("axis");
+    require(axis != nullptr, "missing Axis");
+    const auto once = resolvePreset(*axis, store.doc().projectKey, store.doc().meter);
+    const FollowSteps extended{{{2, &chordType("m11")}, 4}, {{7, &chordType("13")}, 4},
+                               {{0, &chordType("maj9")}, 4}, {{9, &chordType("m11")}, 4}};
+    const int sections = spec.full ? 33 : 30;
+    for (int index = 0; index < sections; ++index) {
+        const auto& pattern = spec.extended && index == 15 ? extended : once;
+        auto steps = pattern;
+        if (!(spec.full && (index == 15 || index == 16))) {
+            steps.insert(steps.end(), pattern.begin(), pattern.end());
+        }
+        require(store.appendProgression(steps, "Section " + std::to_string(index + 1)), "follow section refused");
+    }
+    const int count = spec.full ? 256 : 240;
+    require(static_cast<int>(store.doc().events.size()) == count, "wrong follow chord count");
+    require(store.doc().sections[15].id == 16, "wrong follow section id");
+    for (int track = 0; track < kMaxTracks; ++track) {
+        const int id = store.addTrack(track < 2 ? TrackRole::Bass : TrackRole::Lead);
+        require(id != kNoTrackId, "follow track refused");
+        std::vector<NoteSpec> notes;
+        for (int i = 0; i < count; ++i) {
+            notes.push_back({kTrackBase[track], i * 4 * kFeelTicksPerBeat, kFeelTicksPerBeat, 90});
+        }
+        require(store.insertNotes(id, notes).size() == notes.size(), "follow notes refused");
+    }
+    return store;
+}
+
+void followDocuments(int runs) {
+    constexpr const char* after = R"({"schema":1,"request":7,"place":"after","sectionId":16})";
+    const FollowSpec cases[] = {
+        {"End, 240", R"({"schema":1,"request":7,"place":"end"})", false, false},
+        {"After, 240", after, false, false},
+        {"Replace, 256", R"({"schema":1,"request":7,"place":"replace","sectionId":16})", true, false},
+        {"Extended, 240", after, false, true},
+    };
+    for (const auto& spec : cases) {
+        const auto store = buildFollowDoc(spec);
+        std::string error;
+        const auto request = parseSuggestionRequest(spec.query, error);
+        require(request.has_value(), error.c_str());
+        const auto rows = followingPresets(store, request->at);
+        require(!rows.empty(), "follow query produced no rows");
+        if (spec.full) require(rows.size() == 3, "full Replace must offer three rows");
+
+        const auto samples = timeRuns(runs, [&](int) {
+            std::string parseError;
+            const auto parsed = parseSuggestionRequest(spec.query, parseError);
+            require(parsed.has_value(), parseError.c_str());
+            gSink += presetSuggestionsJson(store, *parsed).size();
+        });
+        const double p95 = stats(samples).p95;
+        std::printf("follow %-16s %zu rows, %d runs, p95 %.4f ms\n", spec.label, rows.size(), runs, p95);
+        require(p95 < 1.0, "follow p95 must be below 1 ms");
+    }
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -932,6 +1006,12 @@ int main(int argc, char** argv) {
     const char* only = argc > 5 ? argv[5] : nullptr;  // with "variations": the documents to run, as "ag"
 #ifndef NDEBUG
     std::printf("latency_bench: WARNING, a Debug build (asserts on); the gate's numbers are Release\n");
+#endif
+#if defined(CHORDLAB_HAS_PRESET_FOLLOW)
+    if (argc > 4 && std::string(argv[4]) == "follow") {
+        followDocuments(runs);
+        return 0;
+    }
 #endif
     if (variationsOnly) {
         variationDocuments(runs, variationDumpDir, only);

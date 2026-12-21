@@ -1040,7 +1040,54 @@ bool ChordLab::OnMessage(int msgTag, int ctrlTag, int dataSize, const void* pDat
     return true;
   }
 
+  if (msgTag == kMsgTagSuggestPresets)
+  {
+    HandleSuggestPresets((pData && dataSize > 0) ? std::string_view((const char*) pData, (size_t) dataSize)
+                                                 : std::string_view());
+    return true;
+  }
+
   return CocoaEditorDelegate::OnMessage(msgTag, ctrlTag, dataSize, pData);
+}
+
+void ChordLab::HandleSuggestPresets(std::string_view json)
+{
+  // Main thread, inline from OnMessage (presets that follow D14, D15). The lineage is read before the lock, as a
+  // command's (never throws); everything after it may allocate, so one handler covers parsing and building: an
+  // allocation failure, or anything else that throws, answers with nothing. Silence is a normal outcome for the
+  // editor (it clears its pending ask when the send returns), so nothing here ever pushes an error.
+  const chordlab::bridge::LineageField field = chordlab::bridge::readLineage(json);
+  std::string reply;
+  try
+  {
+    std::string error;
+    const std::optional<chordlab::SuggestionRequest> request = chordlab::parseSuggestionRequest(json, error);
+    if (!request)
+    {
+      DBGMSG("ChordLab: suggestion request rejected: %s\n", error.c_str());
+      return;
+    }
+    std::lock_guard<std::mutex> lock(mModelMutex);
+    const chordlab::bridge::CommandLineage lineage = chordlab::bridge::compareLineage(field, mClipboardToken);
+    if (lineage == chordlab::bridge::CommandLineage::Current || lineage == chordlab::bridge::CommandLineage::Absent)
+      reply = chordlab::presetSuggestionsJson(mStore, *request);
+    else if (lineage == chordlab::bridge::CommandLineage::Stale)
+      reply = chordlab::staleSuggestionsJson(*request);                // the editor drops it: another document
+    // Malformed or Failed: nothing.
+  }
+  catch (const std::bad_alloc&)
+  {
+    return;                                                        // nothing sent, no editor error (R3-7)
+  }
+  catch (const std::exception&)
+  {
+    return;                                                        // never out of OnMessage into the host
+  }
+  if (reply.empty() || !mEditorOpen.load())
+    return;
+  // Re-enters OnMessage, which does not claim this tag, so CocoaEditorDelegate::OnMessage hands the bytes to Swift
+  // synchronously: the answer is there before the editor's send returns.
+  SendArbitraryMsgFromDelegate((int) kMsgTagPresetSuggestions, (int) reply.size(), reply.data());
 }
 
 void ChordLab::HandleLink(std::string_view json)

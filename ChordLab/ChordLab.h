@@ -187,6 +187,16 @@ private:
   // elsewhere); the JSON is built inside the hop under mModelMutex (order: Lifeline, model, the registry's). A no-op
   // without an editor. Display only: nothing that plays depends on it.
   void PushLinkState();
+  // A kMsgTagSuggestPresets payload (presets that follow D14, D15): the open Presets list asks which presets follow its
+  // place. Main thread, inline from OnMessage. Its "lineage" is read before mModelMutex (readLineage); the request is
+  // parsed (parseSuggestionRequest; a malformed one is logged and answered with nothing); under the lock the lineage is
+  // compared (compareLineage): current or absent builds presetSuggestionsJson, stale staleSuggestionsJson, malformed or
+  // failed nothing; then, the lock released and only while an editor is open, the text goes to the editor as
+  // kMsgTagPresetSuggestions, which reaches Swift before the editor's send returns. An allocation failure or other
+  // exception that propagates out of parsing or building sends nothing (an allocation failure inside the vendored JSON
+  // library's noexcept destructor still terminates, the engine's documented limit). Read-only: no palette rebuild, no publish, no snapshot, no
+  // dirty mark, no heard push, never an error message (the editor's load watch reads an error as a refused load).
+  void HandleSuggestPresets(std::string_view json);
 
   static constexpr uint8_t kStateVersion = 2;   // 1 was the M0 spike payload; it is not migrated
 

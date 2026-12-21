@@ -13,6 +13,7 @@ let kMsgTagExportSection = 15
 let kMsgTagClearHeard = 16
 let kMsgTagExportClip = 17
 let kMsgTagLink = 18
+let kMsgTagSuggestPresets = 19
 let kMsgTagSnapshot = 20
 let kMsgTagError = 21
 let kMsgTagStatus = 22
@@ -20,6 +21,7 @@ let kMsgTagTransport = 23
 let kMsgTagExportReady = 24
 let kMsgTagHeard = 25
 let kMsgTagLinkState = 26
+let kMsgTagPresetSuggestions = 27
 
 /// Every stub above by name, for the comparison with the header.
 let stubbedConstants: [String: Int] = [
@@ -29,4 +31,5 @@ let stubbedConstants: [String: Int] = [
   "kMsgTagExportClip": kMsgTagExportClip, "kMsgTagLink": kMsgTagLink, "kMsgTagSnapshot": kMsgTagSnapshot,
   "kMsgTagError": kMsgTagError, "kMsgTagStatus": kMsgTagStatus, "kMsgTagTransport": kMsgTagTransport,
   "kMsgTagExportReady": kMsgTagExportReady, "kMsgTagHeard": kMsgTagHeard, "kMsgTagLinkState": kMsgTagLinkState,
+  "kMsgTagSuggestPresets": kMsgTagSuggestPresets, "kMsgTagPresetSuggestions": kMsgTagPresetSuggestions,
 ]

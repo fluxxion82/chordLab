@@ -488,6 +488,15 @@ just them. A replace frees the section's own chords first, so replacing four cho
 for four more within the 256-chord limit. If ChordLab refuses the load, the list stays open and the status
 line says why; once it is in, the list closes.
 
+**Suggestions.** Once the progression has chords, the top of the list can show up to three presets that
+connect with the chords around the place they would go, under the heading "Suggestions" ("Suggestions after
+Verse" when adding to the end of a progression whose last section is Verse). They show with Add to end and
+in a section's list (Replace, Insert before, Insert after), but not while Replace progression is chosen.
+Each row gives the preset's name, the chords it will load in the project key, and one line on why it is
+there, such as "Same chords, in another order." or "Keeps C7 and F7.". A click loads it exactly as a click
+on the same preset further down would. Sometimes there is nothing to suggest, and then there is no
+Suggestions heading at all.
+
 ## Feel
 
 **Feel** in the transport row sets how the whole progression is played: a rhythm, a strum, an amount of

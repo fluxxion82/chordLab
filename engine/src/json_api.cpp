@@ -598,6 +598,29 @@ json suggestionsJson(const Chord* previous, const Document& doc) {
     return suggestions;
 }
 
+// Wire names in FollowPlace, FollowKind and FollowReason order.
+constexpr const char* kFollowPlaces[] = {"end", "before", "after", "replace"};
+constexpr const char* kFollowKinds[] = {"close", "start", "sharedNote", "sameRoots", "secondClose"};
+constexpr const char* kFollowForms[] = {"reorder", "sameSet", "keeps", "startsOn", "endsOn", "sharedNote", "sameRoots"};
+
+json followChordJson(const Chord& chord, const Key& key) {
+    return {{"root", chord.root}, {"type", chord.type->id}, {"symbol", chordSymbol(chord, key)}};
+}
+
+json followRowJson(const FollowRow& row, const Key& key) {
+    json chords = json::array();
+    for (const auto& step : row.steps) chords.push_back(followChordJson(step.first, key));
+    json named = json::array();
+    for (const auto& chord : row.named) named.push_back(followChordJson(chord, key));
+    json note = nullptr;
+    if (row.note) note = {{"pc", *row.note}, {"name", spell(*row.note, key).text()}};
+    json reason = {{"form", kFollowForms[static_cast<std::size_t>(row.reason)]},
+                   {"chords", std::move(named)}, {"note", std::move(note)}};
+    return {{"presetId", row.presetId}, {"name", row.name}, {"genre", row.genre},
+            {"kind", kFollowKinds[static_cast<std::size_t>(row.kind)]},
+            {"chords", std::move(chords)}, {"reason", std::move(reason)}};
+}
+
 // --- Reading ---------------------------------------------------------------------------
 
 /// Sets `out` to the value of `v` when it is a JSON integer that fits an int.
@@ -3414,6 +3437,62 @@ void setInternalError(std::string& error) noexcept {
 
 std::string keyName(const Key& key) {
     return tonicText(key.tonic) + " " + modeName(key.mode);
+}
+
+std::optional<SuggestionRequest> parseSuggestionRequest(std::string_view text, std::string& error) {
+    error.clear();
+    json message;
+    if (!parseMessage(text, message, error)) return std::nullopt;
+    Fields fields(message, "", error);
+    SuggestionRequest request{};
+    std::string place;
+    if (!fields.getInt64In("request", 1, INT_MAX, request.request) || !fields.getString("place", place)) {
+        return std::nullopt;
+    }
+    const auto found = std::find(std::begin(kFollowPlaces), std::end(kFollowPlaces), place);
+    if (found == std::end(kFollowPlaces)) {
+        fields.fail("place", "must be end, before, after or replace");
+        return std::nullopt;
+    }
+    request.at.place = static_cast<FollowPlace>(found - std::begin(kFollowPlaces));
+    if (request.at.place == FollowPlace::End) {
+        const auto* id = fields.find("sectionId");
+        if (id && !id->is_null()) {
+            fields.fail("sectionId", "must be absent or null for end");
+            return std::nullopt;
+        }
+    } else if (!fields.getIntIn("sectionId", 1, INT_MAX, request.at.sectionId)) {
+        return std::nullopt;
+    }
+    return request;
+}
+
+std::string presetSuggestionsJson(const DocumentStore& store, const SuggestionRequest& request) {
+    const auto& doc = store.doc();
+    const auto at = request.at;
+    const bool end = at.place == FollowPlace::End;
+    json reference = nullptr;
+    json rows = json::array();
+    if (const auto input = followInput(store, at)) {
+        if (doc.sections.empty()) {
+            reference = {{"sectionId", nullptr}, {"name", nullptr}};
+        } else {
+            const auto& section = end ? doc.sections.back() : doc.sections[store.findSectionIndex(at.sectionId)];
+            reference = {{"sectionId", section.id}, {"name", section.name}};
+        }
+        for (const auto& row : followingPresets(*input, allPresets())) {
+            rows.push_back(followRowJson(row, doc.projectKey));
+        }
+    }
+    return json{{"schema", kJsonSchema}, {"request", request.request}, {"revision", store.revision()},
+                {"loop", doc.progressionLoop}, {"key", keyName(doc.projectKey)}, {"meter", meterToJson(doc.meter)},
+                {"place", kFollowPlaces[static_cast<std::size_t>(at.place)]},
+                {"sectionId", end ? json(nullptr) : json(at.sectionId)},
+                {"reference", std::move(reference)}, {"rows", std::move(rows)}}.dump();
+}
+
+std::string staleSuggestionsJson(const SuggestionRequest& request) {
+    return json{{"schema", kJsonSchema}, {"request", request.request}, {"stale", true}, {"rows", json::array()}}.dump();
 }
 
 std::string heardJson(const Listener& listener, const Key& projectKey) {

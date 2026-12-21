@@ -1,7 +1,8 @@
 // vst3host: loads a built ChordLab.vst3 into this process, as a VST3 host does, and runs the shell's scenarios
 // (per-track instruments plan, M2 Task 8b) against it: life cycle, state, playback of one instance, two instances
 // linked through their states alone, a copy, a state load while playing, and previews a leader's editor sends for
-// a lane a follower plays, also under reused ids (M5 Task 9b). Every VST3 call is made on this, the main, thread,
+// a lane a follower plays, also under reused ids (M5 Task 9b), and the preset suggestions query an editor sends
+// (presets that follow, plan Task 7). Every VST3 call is made on this, the main, thread,
 // as Live makes them (plan V14), and `process` is called on the same thread between them. No window on screen (an
 // editor is opened into a view in no window: editor.h), no audio or MIDI device, nothing written anywhere.
 //
@@ -1020,6 +1021,160 @@ void reusedPreviewIds(const Plug& plug) {
     expectClean(rb, 0, next, "B");
 }
 
+
+/// The editor's suggestion request (presets that follow D17), with `lineage` as given: nullopt leaves it out, a string
+/// is sent as one, and `malformedLineage` sends a number instead.
+std::string suggestionRequest(int request, const std::string& place, std::optional<int> sectionId,
+                              const std::optional<std::string>& lineage, bool malformedLineage = false) {
+    nlohmann::json j{{"schema", 1}, {"request", request}, {"place", place}};
+    if (sectionId) j["sectionId"] = *sectionId;
+    if (lineage) j["lineage"] = *lineage;
+    if (malformedLineage) j["lineage"] = 5;
+    return j.dump();
+}
+
+std::string describeMessages(const std::vector<editor::Message>& messages) {
+    std::string out;
+    for (const editor::Message& m : messages) out += (out.empty() ? "" : ", ") + std::to_string(m.tag);
+    return "[" + out + "]";
+}
+
+/// 9. Preset suggestions (presets that follow D14, D15): A's editor sends kMsgTagSuggestPresets as the Swift editor
+/// does; the answer, one kMsgTagPresetSuggestions, has arrived before the send returns, and nothing else does (no
+/// snapshot, no error). A current or absent lineage is answered with the engine's own result for A's document, a stale
+/// one with the stale result; a malformed lineage or payload with nothing at all. B, another instance with its editor
+/// open, hears nothing of A's queries. The queries change nothing of A's state.
+void suggestions(const Plug& plug) {
+    std::puts("== 9 preset suggestions");
+    DocumentStore axis;   // Axis in C, four beats each, no sections: the rows of suggestions-end-unsectioned.json
+    axis.appendChord(chordOf(0, "maj"), 4.0, 100);
+    axis.appendChord(chordOf(7, "maj"), 4.0, 100);
+    axis.appendChord(chordOf(9, "min"), 4.0, 100);
+    axis.appendChord(chordOf(5, "maj"), 4.0, 100);
+    const std::string axisJson = stateJson(axis);
+    DocumentStore expected;   // what the engine answers for that document, never from the code under test
+    {
+        std::string error;
+        if (!loadStateJson(expected, axisJson, error)) fail("suggestions: the engine refuses its own state: " + error);
+    }
+    const auto engineAnswer = [&](int request, chordlab::FollowPlace place, int sectionId) {
+        return nlohmann::json::parse(chordlab::presetSuggestionsJson(expected, chordlab::SuggestionRequest{request, {place, sectionId}}));
+    };
+
+    Instance a(plug, "A");
+    a.setState(wrap(axisJson, gTrailer));
+    Instance b(plug, "B");
+    b.setState(wrap(song().json, gTrailer));
+    void* parentA = editor::makeParent(kDefaultEditorWidth, kDefaultEditorHeight);
+    void* parentB = editor::makeParent(kDefaultEditorWidth, kDefaultEditorHeight);
+    a.openEditor(parentA);
+    b.openEditor(parentB);
+    check(editor::hasController(parentA) && editor::hasController(parentB), "A's and B's editors are open");
+    const std::string token = editor::clipboardToken(parentA);
+    check(!token.empty() && token != editor::clipboardToken(parentB), "A's editor holds A's lineage, not B's");
+    editor::takeErrors();
+    // The opening's own traffic drained; then A's editor asks for a fresh snapshot (the send installs the recorder, so
+    // this does not depend on an earlier scenario having installed it), whose revision every answer must echo (the
+    // queries change nothing). Its traffic is drained with it.
+    editor::takeMessages(parentA);
+    editor::takeMessages(parentB);
+    setStep("A's editor asks for a fresh snapshot");
+    if (!editor::send(parentA, editor::kRequestSnapshot, std::string())) fail("A's editor is gone before its snapshot request");
+    const std::vector<editor::Message> opening = editor::takeMessages(parentA);
+    editor::takeMessages(parentB);
+    std::uint64_t revision = 0;
+    bool haveRevision = false;
+    for (const editor::Message& m : opening) {
+        if (m.tag != editor::kSnapshot) continue;
+        const nlohmann::json snap = nlohmann::json::parse(m.payload, nullptr, false);
+        if (snap.is_object() && snap.contains("revision") && snap["revision"].is_number_unsigned()) {
+            revision = snap["revision"].get<std::uint64_t>();
+            haveRevision = true;
+        }
+    }
+    check(haveRevision, "A's editor got a fresh snapshot with a revision when it asked " + describeMessages(opening));
+    const nlohmann::json before = documentPart(parse(a.getState(), "A before the queries").json);
+
+    // Sends `json` from A's editor; returns what reached A's editor before the send returned, and checks that B's
+    // editor got nothing.
+    const auto ask = [&](const std::string& json, const std::string& what) {
+        setStep("A's editor asks for suggestions: " + what);
+        if (!editor::send(parentA, editor::kSuggestPresets, json)) fail("A's editor is gone before it asks " + what);
+        const std::vector<editor::Message> got = editor::takeMessages(parentA);
+        const std::vector<editor::Message> other = editor::takeMessages(parentB);
+        check(other.empty(), what + ": nothing reaches B's editor " + describeMessages(other));
+        return got;
+    };
+    // Exactly one kMsgTagPresetSuggestions and nothing else; its payload parsed.
+    const auto oneAnswer = [&](const std::vector<editor::Message>& got, const std::string& what) {
+        const bool one = got.size() == 1 && got.front().tag == editor::kPresetSuggestions;
+        check(one, what + ": exactly one suggestions message, no snapshot, no error, before the send returns " +
+                       describeMessages(got));
+        nlohmann::json j = nlohmann::json::parse(got.front().payload, nullptr, false);
+        if (j.is_discarded() || !j.is_object()) fail(what + ": the answer is not a JSON object: " + got.front().payload);
+        return j;
+    };
+    // The answer is the engine's own result for A's document, field for field, and its revision is exactly the one A's
+    // snapshot carried (the engine's reference store has its own).
+    const auto isEngineAnswer = [&](nlohmann::json got, nlohmann::json want, const std::string& what) {
+        check(got.contains("revision") && got["revision"].is_number_unsigned() &&
+                  got["revision"].get<std::uint64_t>() == revision,
+              what + ": echoes A's snapshot revision " + std::to_string(revision) + " (" +
+                  (got.contains("revision") ? got["revision"].dump() : std::string("none")) + ")");
+        got.erase("revision");
+        want.erase("revision");
+        check(got == want, what + ": the engine's result for A's document (" + got.dump() + ")");
+    };
+
+    const nlohmann::json current = oneAnswer(ask(suggestionRequest(7, "end", std::nullopt, token), "a current lineage"),
+                                             "a current lineage");
+    isEngineAnswer(current, engineAnswer(7, chordlab::FollowPlace::End, 0), "a current lineage, Add to end");
+    check(current["request"] == 7 && current["place"] == "end" && current["sectionId"].is_null() &&
+              current["rows"].is_array() && current["rows"].size() == 3 && !current.contains("stale"),
+          "a current lineage: request 7 echoed, End with a null sectionId, three rows");
+
+    const nlohmann::json absent = oneAnswer(ask(suggestionRequest(8, "end", std::nullopt, std::nullopt), "no lineage"),
+                                            "no lineage");
+    isEngineAnswer(absent, engineAnswer(8, chordlab::FollowPlace::End, 0), "no lineage, Add to end");
+
+    const nlohmann::json missing = oneAnswer(ask(suggestionRequest(9, "after", 42, token), "a section A has not"),
+                                             "a section A has not");
+    isEngineAnswer(missing, engineAnswer(9, chordlab::FollowPlace::After, 42), "a section A has not");
+    check(missing["reference"].is_null() && missing["rows"].empty() && missing["sectionId"] == 42,
+          "a section A has not: no reference, no rows, sectionId 42 echoed");
+
+    const std::vector<editor::Message> stale = ask(suggestionRequest(10, "end", std::nullopt, token + "-old"), "a stale lineage");
+    oneAnswer(stale, "a stale lineage");
+    check(stale.front().payload == chordlab::staleSuggestionsJson(chordlab::SuggestionRequest{10, {chordlab::FollowPlace::End, 0}}),
+          "a stale lineage: exactly the stale result (" + stale.front().payload + ")");
+
+    const std::vector<editor::Message> malformedLineage =
+        ask(suggestionRequest(11, "end", std::nullopt, std::nullopt, true), "a malformed lineage");
+    check(malformedLineage.empty(), "a malformed lineage: nothing at all reaches A's editor " + describeMessages(malformedLineage));
+
+    const std::vector<std::pair<std::string, std::string>> malformed = {
+        {"not JSON", "{\"schema\":1,"},
+        {"request 0", suggestionRequest(0, "end", std::nullopt, token)},
+        {"an unknown place", suggestionRequest(12, "middle", std::nullopt, token)},
+        {"a section place without sectionId", suggestionRequest(13, "after", std::nullopt, token)},
+        {"End with a sectionId", suggestionRequest(14, "end", 1, token)},
+        {"schema 2", nlohmann::json{{"schema", 2}, {"request", 15}, {"place", "end"}, {"lineage", token}}.dump()},
+        {"an empty payload", ""},
+    };
+    for (const auto& [what, json] : malformed) {
+        const std::vector<editor::Message> got = ask(json, "a malformed payload (" + what + ")");
+        check(got.empty() && editor::takeErrors().empty(),
+              "a malformed payload (" + what + "): nothing at all reaches A's editor " + describeMessages(got));
+    }
+
+    const nlohmann::json after = documentPart(parse(a.getState(), "A after the queries").json);
+    check(after == before, "the queries leave A's document as it was");
+    a.closeEditor();
+    b.closeEditor();
+    editor::releaseParent(parentA);
+    editor::releaseParent(parentB);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1061,6 +1216,7 @@ int main(int argc, char** argv) {
     loadWhilePlaying(plug);
     previews(plug);
     reusedPreviewIds(plug);
+    suggestions(plug);
 
     setStep("unload the module");
     module.reset();

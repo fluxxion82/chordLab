@@ -1513,3 +1513,43 @@ TEST_CASE("json robustness: seeded mutation fuzz of states carrying the instance
     CHECK(withBlock > 20);
     CHECK(accepted < kInstanceIterations);
 }
+
+TEST_CASE("follow json: parse rejects") {
+    auto reject = [](const std::string& text) {
+        std::string error;
+        CHECK_FALSE(parseSuggestionRequest(text, error));
+        CHECK_FALSE(error.empty());
+    };
+    const json valid = {{"schema", 1}, {"request", 7}, {"place", "after"}, {"sectionId", 1}};
+    for (const auto* name : {"schema", "request", "place", "sectionId"}) {
+        CAPTURE(std::string(name));
+        auto message = valid;
+        message.erase(name);
+        reject(message.dump());
+    }
+    for (const auto* name : {"request", "sectionId"}) {
+        for (const auto& value : json::array({0, -1, 1.5, 1.0, 2147483648LL, UINT64_MAX, "1", true, nullptr})) {
+            CAPTURE(value.dump());
+            auto message = valid;
+            message[name] = value;
+            reject(message.dump());
+        }
+    }
+    for (const auto* place : {"before", "after", "replace", "unknown"}) {
+        reject(json{{"schema", 1}, {"request", 7}, {"place", place}}.dump());
+    }
+    for (const auto& value : json::array({"unknown", "End", 1, false, nullptr})) {
+        auto message = valid;
+        message["place"] = value;
+        reject(message.dump());
+    }
+    reject(R"({"schema":2,"request":7,"place":"end"})");
+    reject(R"({"schema":1,"request":7,"place":"end","sectionId":1})");
+    reject(R"({"schema":1,"request":7,"place":"end","sectionId":"none"})");
+    reject("[]");
+    reject("{");
+    reject(valid.dump() + std::string(1, '\0'));
+    reject(valid.dump() + std::string(kMaxJsonBytes, ' '));
+    reject(R"({"schema":1,"request":1,"place":"end","extra":)" + std::string(kMaxJsonDepth, '[') +
+           std::string(kMaxJsonDepth, ']') + "}");
+}
