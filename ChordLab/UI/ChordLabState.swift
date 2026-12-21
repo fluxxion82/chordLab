@@ -386,7 +386,11 @@ class ChordLabState: NSObject, ObservableObject {
     guard pendingSectionPresets == serial else { return }
     pendingSectionPresets = 0
     guard isCurrent(target) else { return }
+    // A newer opening of either list ends the older presentations and their suggestions (presets that follow D19).
+    if let transport = transportPresets { endOpening(transport.serial) }
+    if let older = sectionPresets { endOpening(older.serial) }
     sectionPresets = SectionPresetsShown(target: target, serial: serial)
+    liveOpening = serial
   }
 
   /// The targeted list's row click: preset `presetId` into `shown`'s section, provided `shown` is the presentation
@@ -396,7 +400,7 @@ class ChordLabState: NSObject, ObservableObject {
   @MainActor @discardableResult func loadPresetAtSection(presetId: String, shown: SectionPresetsShown) -> Bool {
     guard sectionPresets == shown else { return false }
     guard isCurrent(shown.target) else {
-      sectionPresets = nil
+      endOpening(shown.serial)
       return false
     }
     targetChords()
@@ -406,13 +410,136 @@ class ChordLabState: NSObject, ObservableObject {
 
   /// Closes `shown` (Escape, a click outside, a load): only that presentation, never a later one (R11).
   @MainActor func dismissSectionPresets(_ shown: SectionPresetsShown) {
-    if sectionPresets == shown { sectionPresets = nil }
+    if sectionPresets == shown { endOpening(shown.serial) }
   }
 
   /// Forgets the open list and any opening still waiting for its turn.
   private func clearSectionPresets() {
     pendingSectionPresets = 0
-    if sectionPresets != nil { sectionPresets = nil }
+    if let shown = sectionPresets { endOpening(shown.serial) }
+  }
+
+  // MARK: - Preset suggestions (presets that follow D18–D20)
+
+  /// The opening whose list may ask for and draw suggestions: the serial of the transport row's list or of a section's
+  /// list, whichever was presented last; nil when neither is open. Set only by `openTransportPresets` and
+  /// `presentSectionPresets`, cleared only by `endOpening` of that serial, so a late dismissal of an older list never
+  /// touches a newer one.
+  @Published private(set) var liveOpening: Int?
+  /// The transport row's Presets list, presented (`TransportBarView`'s popover binds it) while non-nil.
+  @Published private(set) var transportPresets: TransportPresetsShown?
+  /// The answer accepted for the live opening (`PresetSuggestions.accept`), kept while its context is current, also
+  /// when it has no rows; the lists draw from it. Never the snapshot's: a suggestion reply touches no `snapshot`,
+  /// `snapshotSerial` or `errorSerial`.
+  @Published private(set) var acceptedSuggestions: AcceptedSuggestions?
+  /// The ask in flight, set before its send and gone once the send returns (the shell answers inside it).
+  private(set) var pendingSuggestion: SuggestionAsk?
+  /// The last request number used (`PresetSuggestions.nextRequest`: 1 ... Int32.max, wrapping to 1); the render
+  /// harness sets it near the top to see the wrap.
+  var lastSuggestionRequest = 0
+  /// How the quiet sender encodes a suggestion request: JSONSerialization; the render harness puts a failing one here
+  /// to see a failed send.
+  var encodeSuggestionRequest: ([String: Any]) -> Data? = { message in
+    guard JSONSerialization.isValidJSONObject(message) else { return nil }
+    return try? JSONSerialization.data(withJSONObject: message)
+  }
+
+  /// The transport row's Presets button: opens its list as a new opening (a serial from the section openings' counter),
+  /// cancelling a section opening still waiting for its turn and ending any section list shown.
+  @MainActor func openTransportPresets() {
+    sectionPresetsSerial += 1
+    let serial = sectionPresetsSerial
+    pendingSectionPresets = 0
+    if let shown = sectionPresets { endOpening(shown.serial) }
+    if let older = transportPresets { endOpening(older.serial) }
+    transportPresets = TransportPresetsShown(serial: serial)
+    liveOpening = serial
+  }
+
+  /// The one cleanup of an opening (D19): its presentation (transport or section), its pending ask, its accepted
+  /// answer and the live opening, each only while it still belongs to `serial`. Every dismissal and presentation
+  /// invalidation goes through here; an older serial changes nothing of a newer opening.
+  func endOpening(_ serial: Int) {
+    if transportPresets?.serial == serial { transportPresets = nil }
+    if sectionPresets?.serial == serial { sectionPresets = nil }
+    if pendingSuggestion?.context.opening == serial { pendingSuggestion = nil }
+    if acceptedSuggestions?.context.opening == serial { acceptedSuggestions = nil }
+    if liveOpening == serial { liveOpening = nil }
+  }
+
+  /// A context-only invalidation: the pending ask and the accepted answer go (of `opening` only, when given), the
+  /// presentation and the live opening stay, so the open list asks again for its new context.
+  func invalidateSuggestions(opening: Int? = nil) {
+    if let pending = pendingSuggestion, opening == nil || pending.context.opening == opening { pendingSuggestion = nil }
+    if let accepted = acceptedSuggestions, opening == nil || accepted.context.opening == opening {
+      acceptedSuggestions = nil
+    }
+  }
+
+  /// The transport list's picker set to Replace progression (by this list's own picker): its suggestions go at once.
+  func choseReplaceProgression(opening: Int) {
+    invalidateSuggestions(opening: opening)
+  }
+
+  /// The editor closing (the view controller's teardown): every opening ends, with its suggestions; a section
+  /// opening still waiting for its turn is cancelled.
+  func tearDownSuggestions() {
+    pendingSectionPresets = 0
+    if let transport = transportPresets { endOpening(transport.serial) }
+    if let shown = sectionPresets { endOpening(shown.serial) }
+    if let live = liveOpening { endOpening(live) }
+    invalidateSuggestions()
+  }
+
+  /// The context the list of `opening` at `place` (and section `sectionId`) is drawn in now
+  /// (`PresetSuggestions.context`), or nil when it may neither ask nor draw.
+  func suggestionContext(opening: Int, place: SuggestionPlace, sectionId: Int?) -> SuggestionContext? {
+    PresetSuggestions.context(opening: opening, place: place, sectionId: sectionId, liveOpening: liveOpening,
+                              snapshot: snapshot, following: LinkKeys.isFollowing(linkState),
+                              clipboardToken: resolvedClipboardToken, transport: transportPresets,
+                              section: sectionPresets)
+  }
+
+  /// The current context of the opening and place `context` names.
+  private func currentSuggestionContext(like context: SuggestionContext) -> SuggestionContext? {
+    suggestionContext(opening: context.opening, place: context.place, sectionId: context.sectionId)
+  }
+
+  /// Asks for the suggestions of `context` (the popover's one trigger, D19): nothing when that exact ask is already
+  /// pending or `context` is not the current one; otherwise the accepted answer goes and one request is sent with the
+  /// context's lineage. The shell answers inside the send (`applyPresetSuggestions`); whatever is still pending when
+  /// the send returns (silence, or a failed send) is forgotten, so a failed ask is not retried in the same context.
+  @MainActor func askSuggestions(_ context: SuggestionContext) {
+    if pendingSuggestion?.context == context { return }
+    guard currentSuggestionContext(like: context) == context else { return }
+    if acceptedSuggestions != nil { acceptedSuggestions = nil }
+    lastSuggestionRequest = PresetSuggestions.nextRequest(after: lastSuggestionRequest)
+    let request = lastSuggestionRequest
+    pendingSuggestion = SuggestionAsk(request: request, context: context)
+    let sent = sendQuiet(PresetSuggestions.requestFields(request: request, context: context),
+                         tag: kMsgTagSuggestPresets, lineage: context.clipboardToken)
+    if !sent || pendingSuggestion?.request == request { pendingSuggestion = nil }
+  }
+
+  /// Whether a click on suggestion `row` may load now (`PresetSuggestions.clickAllowed`); `pickerMode` is the transport
+  /// picker read live at the click (nil for a section list).
+  func suggestionClickAllowed(_ row: PresetSuggestionRow, pickerMode: PresetLoadMode?) -> Bool {
+    PresetSuggestions.clickAllowed(row, accepted: acceptedSuggestions, current: currentSuggestionContext(like: row.context),
+                                   liveOpening: liveOpening, pickerMode: pickerMode)
+  }
+
+  /// The group the list of `opening` draws (`PresetSuggestions.group`): the transport list (`target` nil, loading at
+  /// the end, `pickerMode` its picker as drawn) or a section's (`target` its own presentation); nil when there is
+  /// nothing to draw.
+  func suggestionGroup(opening: Int?, target: SectionPresetsShown?, pickerMode: PresetLoadMode) -> PresetSuggestionGroup? {
+    guard let opening else { return nil }
+    let place = target.map { SuggestionPlace($0.target.place) } ?? .end
+    let current = suggestionContext(opening: opening, place: place, sectionId: target?.target.sectionId)
+    let action = PresetSuggestions.action(place: place,
+                                          sectionHeading: target.flatMap { SectionPresets.heading(for: $0.target, in: snapshot) })
+    return PresetSuggestions.group(accepted: acceptedSuggestions, current: current, liveOpening: liveOpening,
+                                   load: target.map { .section($0) } ?? .append, action: action,
+                                   pickerMode: target == nil ? pickerMode : nil)
   }
 
   /// Record's insert for a released cell (D9), or nothing (`RecordLength.recordedBeats`): the chord's root and
@@ -680,6 +807,7 @@ class ChordLabState: NSObject, ObservableObject {
   /// document: it closes (section presets D8).
   private func lineageChanged() {
     clearSectionPresets()
+    invalidateSuggestions()                                          // another document: no answer of the old one stays
     laneOpener.refused()
     pendingKeyChange = nil
     if keyRow != nil { keyRow = nil }
@@ -884,7 +1012,8 @@ class ChordLabState: NSObject, ObservableObject {
   }
 
   /// Re-reads `guideDisplay` and `generateSevenths`, each on its own, whenever `defaults` changes (another editor's
-  /// choice); publishes only a change.
+  /// choice); publishes only a change. A remembered Presets mode of Replace progression drops the transport list's
+  /// suggestions.
   private func observeDefaults() {
     defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
                                                               object: defaults, queue: .main) { [weak self] _ in
@@ -893,6 +1022,12 @@ class ChordLabState: NSObject, ObservableObject {
       if stored != self.guideDisplay { self.guideDisplay = stored }
       let sevenths = self.defaults.bool(forKey: GenerateSevenths.storageKey)
       if sevenths != self.generateSevenths { self.generateSevenths = sevenths }
+      // Replace progression chosen in another editor (it does not pass through this list's picker): the transport
+      // list's suggestions go; a section list's stay (presets that follow D19, R5-4).
+      if self.defaults.string(forKey: PresetLoadMode.storageKey) == PresetLoadMode.replace.rawValue,
+         let transport = self.transportPresets {
+        self.invalidateSuggestions(opening: transport.serial)
+      }
     }
   }
 
@@ -1436,6 +1571,18 @@ class ChordLabState: NSObject, ObservableObject {
     return true
   }
 
+  /// The quiet sender of the suggestion query (presets that follow D19): `fields` with `"schema": 1`, stamped with
+  /// `lineage` (`CommandLineage.stamp`), JSON-encoded and sent under `tag`; false when it is not valid JSON. Never
+  /// reports an error (`send` does, and an error would read as a refused load to an armed load watch).
+  @MainActor @discardableResult private func sendQuiet(_ fields: [String: Any], tag: Int, lineage: String) -> Bool {
+    var message = fields
+    message["schema"] = 1
+    message = CommandLineage.stamp(message, token: lineage)
+    guard let data = encodeSuggestionRequest(message) else { return false }
+    sendCommand(tag, data)
+    return true
+  }
+
   /// Asks the plugin to push its current snapshot.
   @MainActor func requestSnapshot() {
     sendCommand(kMsgTagRequestSnapshot, Data())
@@ -1474,6 +1621,8 @@ class ChordLabState: NSObject, ObservableObject {
 
   /// Counts the snapshots applied, so an action can tell whether its command was answered with one (`generate`).
   private var snapshotSerial = 0
+  /// `snapshotSerial`, read-only, for the render harness (a suggestion reply must leave it alone).
+  var appliedSnapshotCount: Int { snapshotSerial }
 
   /// `kMsgTagSnapshot` payload. Nothing here sends a command (`applyingSnapshot`): the plug-in would answer it inline,
   /// inside this handler.
@@ -1493,9 +1642,17 @@ class ChordLabState: NSObject, ObservableObject {
       updateOpenLane(for: decoded)
       updateRolls(for: decoded)
       updateKeyRow(for: decoded)
-      // A section's Presets list closes once its section has gone (section presets D8).
+      // A section's Presets list closes once its section has gone (section presets D8), through the one cleanup of
+      // its opening (presets that follow D19).
       if let shown = sectionPresets, SectionPresets.section(shown.target.sectionId, in: decoded) == nil {
-        sectionPresets = nil
+        endOpening(shown.serial)
+      }
+      // Suggestions drawn for another revision, key, meter or Loop go (presets that follow D19).
+      if let pending = pendingSuggestion, currentSuggestionContext(like: pending.context) != pending.context {
+        pendingSuggestion = nil
+      }
+      if let accepted = acceptedSuggestions, currentSuggestionContext(like: accepted.context) != accepted.context {
+        acceptedSuggestions = nil
       }
       MainActor.assumeIsolated { updateFit(for: decoded) }   // last: after a lane change has closed Fit
     } catch {
@@ -1545,7 +1702,10 @@ class ChordLabState: NSObject, ObservableObject {
       if startsFollowing { MainActor.assumeIsolated { closeFit() } }
       // Following starting or stopping swaps the editor and the panel: a section's Presets list, open or about to
       // open, closes (section presets R11).
-      if decoded.isFollowing != LinkKeys.isFollowing(linkState) { clearSectionPresets() }
+      if decoded.isFollowing != LinkKeys.isFollowing(linkState) {
+        clearSectionPresets()
+        invalidateSuggestions()                                      // presets that follow D19
+      }
       if decoded != linkState { linkState = decoded }
       // The panel replaces the editor: whatever the editor held (a cell, a key, a roll press) stops now, not when its
       // release would have come.
@@ -1553,6 +1713,19 @@ class ChordLabState: NSObject, ObservableObject {
     } catch {
       reportError("link state decode failed: \(error)")
     }
+  }
+
+  /// `kMsgTagPresetSuggestions` payload (presets that follow D19 "Receipt"): a reply whose request is not the pending
+  /// one changes nothing (it cannot clear a newer ask or answer). For the pending one the ask is cleared, then the
+  /// answer is accepted only when its shape is valid, it is not stale, its echo equals the context the ask was sent in
+  /// and that context is still the current one (`PresetSuggestions.accept`). Never reports an error and never touches
+  /// `snapshot`, `snapshotSerial` or `errorSerial`.
+  func applyPresetSuggestions(json: Data) {
+    guard let pending = pendingSuggestion, PresetSuggestions.requestNumber(of: json) == pending.request else { return }
+    pendingSuggestion = nil
+    let accepted = PresetSuggestions.accept(PresetSuggestions.answer(from: json), pending: pending,
+                                            current: currentSuggestionContext(like: pending.context))
+    if let accepted, accepted != acceptedSuggestions { acceptedSuggestions = accepted }
   }
 
   /// `kMsgTagExportReady` payload: the export request in flight gets it as its answer (`ClipExportExchange`).

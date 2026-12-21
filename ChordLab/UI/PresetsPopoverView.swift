@@ -17,16 +17,36 @@ import SwiftUI
 /// it now) in place of the Add to end / Replace choice, the popover is 360 pt wide, and a row sends
 /// `loadPresetAtSection` through the state (`ChordLabState.loadPresetAtSection`, which checks the presentation and its
 /// target first).
+///
+/// Above the list, inside the scroll view, a group of one to three presets that follow the place the list loads into
+/// (presets that follow D18–D25): "Suggestions after Verse" (Add to end) or "Suggestions" (a section place), each row
+/// the preset's name, its chords in the project key (wrapping only between chords, `ChordLineLayout`) and one reason
+/// line. The list asks for them once per context (`queryContext`, the one `.onChange` below); the state keeps the
+/// answer. A row's click loads exactly what its row lower down would, through the same `PresetListLoads`: Add to end
+/// always as an append, a section's into this opening's own presentation, and only while the row's context is still
+/// current (and, for Add to end, the picker read live at the click is Add to end).
 struct PresetsPopoverView: View {
   @EnvironmentObject var state: ChordLabState
   @AppStorage(PresetLoadMode.storageKey) private var mode = PresetLoadMode.defaultMode
   /// The section presentation this list loads into; nil for the transport row's list.
   let target: SectionPresetsShown?
-  /// Closes the popover (the transport row's presentation flag, or the section presentation's dismissal).
+  /// The opening this list belongs to (presets that follow D19): its section presentation's serial, or the transport
+  /// row's presentation's; nil for a list with no opening (it draws no suggestions).
+  let opening: Int?
+  /// Closes the popover (the transport row's presentation's or the section presentation's dismissal).
   let dismiss: () -> Void
 
+  /// A section's list (`target`), or a list of no opening when `target` is nil.
   init(target: SectionPresetsShown? = nil, dismiss: @escaping () -> Void) {
     self.target = target
+    self.opening = target?.serial
+    self.dismiss = dismiss
+  }
+
+  /// The transport row's list of the opening `transport`.
+  init(transport: TransportPresetsShown?, dismiss: @escaping () -> Void) {
+    self.target = nil
+    self.opening = transport?.serial
     self.dismiss = dismiss
   }
   /// The rows' clicks and their answers (`PresetListLoads`), kept across redraws.
@@ -55,7 +75,7 @@ struct PresetsPopoverView: View {
           .accessibilityAddTraits(.isHeader)
           .probeFrame("presets.heading", text: heading)
       } else {
-        Picker("Load as", selection: $mode) {
+        Picker("Load as", selection: pickerBinding($mode, state: state)) {
           ForEach(PresetLoadMode.allCases) {
             Text($0.title(tracksHaveNotes: tracksHaveNotes)).tag($0)
           }
@@ -71,6 +91,10 @@ struct PresetsPopoverView: View {
       }
       ScrollView {
         VStack(alignment: .leading, spacing: 14) {
+          // First inside the scroll view, so the 440-pt cap holds and the group scrolls with the list (D24).
+          if let group = state.suggestionGroup(opening: opening, target: target, pickerMode: mode) {
+            SuggestionGroupView(group: group) { row in suggestionAction(row, mode: $mode, state: state, loads: loads) }
+          }
           ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
             VStack(alignment: .leading, spacing: 12) {
               if let title = section.title {
@@ -116,7 +140,59 @@ struct PresetsPopoverView: View {
     .frame(width: width)
     .onChange(of: state.snapshot) { _, _ in loads.checkAnswer(state: state, dismiss: dismiss) }
     .onChange(of: state.errorSerial) { _, _ in loads.checkAnswer(state: state, dismiss: dismiss) }
+    // The one trigger (D19): asks once for each context it has no answer for.
+    .onChange(of: Self.queryContext(state: state, opening: opening, target: target, mode: mode), initial: true) {
+      _, context in Self.ask(context, state: state)
+    }
     .onExitCommand(perform: dismiss)
+  }
+
+  /// What this list asks for now (`PresetSuggestions.queryContext`): nil without an opening, for the transport list
+  /// while the picker is Replace progression, without a current context, or when the accepted answer has it.
+  static func queryContext(state: ChordLabState, opening: Int?, target: SectionPresetsShown?,
+                           mode: PresetLoadMode) -> SuggestionContext? {
+    guard let opening else { return nil }
+    let place = target.map { SuggestionPlace($0.target.place) } ?? .end
+    let current = state.suggestionContext(opening: opening, place: place, sectionId: target?.target.sectionId)
+    return PresetSuggestions.queryContext(current: current, targeted: target != nil, mode: mode,
+                                          accepted: state.acceptedSuggestions)
+  }
+
+  /// What the trigger does with a new `queryContext`: asks for a non-nil one (`ChordLabState.askSuggestions`).
+  static func ask(_ context: SuggestionContext?, state: ChordLabState) {
+    guard let context else { return }
+    MainActor.assumeIsolated { state.askSuggestions(context) }
+  }
+
+  /// The picker's binding over the remembered mode `store` (the popover's `@AppStorage`): choosing Replace progression
+  /// drops this opening's suggestions at once (D19), before the next redraw.
+  func pickerBinding(_ store: Binding<PresetLoadMode>, state: ChordLabState) -> Binding<PresetLoadMode> {
+    let opening = opening
+    return Binding(get: { store.wrappedValue }, set: { chosen in
+      if chosen == .replace, let opening { state.choseReplaceProgression(opening: opening) }
+      store.wrappedValue = chosen
+    })
+  }
+
+  /// What a click on suggestion `row` does (D18, D19): nothing unless the state still allows it
+  /// (`ChordLabState.suggestionClickAllowed`, with the picker read from `mode` now, at the click, never as drawn);
+  /// else `loads.load` exactly as a row lower down: Add to end with the literal mode `.append`, a section's row into the
+  /// opening's own presentation. The harness calls the action as the row's Button does.
+  func suggestionAction(_ row: PresetSuggestionRow, mode: Binding<PresetLoadMode>, state: ChordLabState,
+                        loads: PresetListLoads) -> () -> Void {
+    let dismiss = dismiss
+    return {
+      MainActor.assumeIsolated {
+        let picker: PresetLoadMode? = row.load == .append ? mode.wrappedValue : nil
+        guard state.suggestionClickAllowed(row, pickerMode: picker) else { return }
+        switch row.load {
+        case .append:
+          loads.load(row.presetId, target: nil, mode: .append, state: state, dismiss: dismiss)
+        case .section(let shown):
+          loads.load(row.presetId, target: shown, mode: .append, state: state, dismiss: dismiss)
+        }
+      }
+    }
   }
 
   /// What a click on preset `presetId`'s row does, as the row's Button calls it: `loads.load` with this list's own
@@ -209,5 +285,103 @@ private struct PresetRowView: View {
     .buttonStyle(.plain)
     .onHover { hovering = $0 }
     .accessibilityLabel(PresetStyle.accessibilityLabel(preset))
+  }
+}
+
+/// The suggestions above the list (presets that follow D22–D24): the heading, then one button per row.
+private struct SuggestionGroupView: View {
+  let group: PresetSuggestionGroup
+  let action: (PresetSuggestionRow) -> () -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Text(group.heading)
+        .font(.headline).foregroundStyle(.primary)
+        .padding(.horizontal, 6)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityAddTraits(.isHeader)
+        .probeFrame("suggest.heading", text: group.heading)
+      ForEach(group.rows) { row in
+        SuggestionRowView(row: row, action: action(row))
+      }
+    }
+    .probeFrame("suggest.group")
+  }
+}
+
+/// One suggestion: the name, the chords it loads (one unbreakable token per chord, `ChordLineLayout`) and the reason,
+/// as one button with one spoken label (`PresetSuggestionRow.label`). The padding and button style of `PresetRowView`.
+private struct SuggestionRowView: View {
+  let row: PresetSuggestionRow
+  let action: () -> Void
+  @State private var hovering = false
+
+  var body: some View {
+    Button(action: action) {
+      VStack(alignment: .leading, spacing: 1) {
+        Text(row.name).font(.body).foregroundStyle(.primary)
+        ChordLineLayout {
+          ForEach(Array(row.chordTokens.enumerated()), id: \.offset) { index, token in
+            HStack(spacing: 0) {
+              Text(token).probeFrame("suggest.row.\(row.presetId).chord.\(index)")
+              if index < row.chordTokens.count - 1 { Text(" · ") }
+            }
+            .fixedSize()
+          }
+        }
+        .font(.callout).foregroundStyle(.secondary)
+        Text(row.reason)
+          .font(.caption).foregroundStyle(.secondary)
+          .lineLimit(nil)
+          .fixedSize(horizontal: false, vertical: true)
+          .probeFrame("suggest.row.\(row.presetId).reason", text: row.reason)
+      }
+      .padding(.vertical, 4).padding(.horizontal, 6)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(hovering ? 0.08 : 0)))
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .onHover { hovering = $0 }
+    .accessibilityLabel(row.label)
+    .probeFrame("suggest.row.\(row.presetId)", text: row.label)
+  }
+}
+
+/// A chord line that wraps only between its subviews (D24): each subview (a chord and the separator after it) keeps
+/// its ideal size and starts a new line when it would not fit the proposed width, so a break inside a chord cannot
+/// happen. The height is whatever the lines take; nothing predicts their number.
+struct ChordLineLayout: Layout {
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let lines = Self.lines(subviews.map { $0.sizeThatFits(.unspecified) }, width: proposal.width ?? .infinity)
+    return CGSize(width: lines.width, height: lines.height)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+    let lines = Self.lines(sizes, width: bounds.width)
+    for (index, subview) in subviews.enumerated() {
+      let origin = lines.origins[index]
+      subview.place(at: CGPoint(x: bounds.minX + origin.x, y: bounds.minY + origin.y), proposal: ProposedViewSize(sizes[index]))
+    }
+  }
+
+  /// Where each of `sizes` goes when the line is `width` wide, and the size of the whole: left to right, a new line
+  /// when the next one would pass `width` (never before the first of a line).
+  static func lines(_ sizes: [CGSize], width: CGFloat) -> (origins: [CGPoint], width: CGFloat, height: CGFloat) {
+    var origins: [CGPoint] = []
+    var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0, widest: CGFloat = 0
+    for size in sizes {
+      if x > 0 && x + size.width > width + 0.5 {
+        y += lineHeight
+        x = 0
+        lineHeight = 0
+      }
+      origins.append(CGPoint(x: x, y: y))
+      x += size.width
+      widest = max(widest, x)
+      lineHeight = max(lineHeight, size.height)
+    }
+    return (origins, widest, y + lineHeight)
   }
 }

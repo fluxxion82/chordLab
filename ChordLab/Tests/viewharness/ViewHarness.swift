@@ -85,8 +85,9 @@ struct Scenario {
   /// A mode that renders and checks on its own (PluginHost.swift) instead of `setup`, one render and `checks`.
   var custom: (@MainActor (Harness, CGSize) -> Void)? = nil
 
-  /// Every mode: the state modes below, then the plug-in-hosted ones (PluginHost.swift).
-  static var every: [Scenario] { all + hosted }
+  /// Every mode: the state modes below, then the plug-in-hosted ones (PluginHost.swift), then presets that follow
+  /// (Suggestions.swift).
+  static var every: [Scenario] { all + hosted + suggestions }
 
   /// A mode that does its own rendering and checking at each size.
   static func custom(name: String, sizes: [CGSize]? = nil, run: @escaping @MainActor (Harness, CGSize) -> Void) -> Scenario {
@@ -713,6 +714,9 @@ final class ShellStub {
   /// Answers an editor command inside the send, as the shell does (`OnMessage`, kMsgTagCommand: the new snapshot
   /// before the send returns); nil in the modes that need no answer (fit chords plan Task 11).
   var onCommand: ((Message) -> Void)?
+  /// Answers the open Presets list's suggestion ask inside the send, as the shell does (`OnMessage`,
+  /// kMsgTagSuggestPresets: kMsgTagPresetSuggestions before the send returns, or nothing); nil stays silent.
+  var onSuggestPresets: ((Message) -> Void)?
 
   @MainActor func receive(tag: Int, data: Data?) {
     let object = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
@@ -721,6 +725,7 @@ final class ShellStub {
     if tag == kMsgTagLink { onLink?(message) }
     if tag == kMsgTagRequestSnapshot { onRequestSnapshot?() }
     if tag == kMsgTagCommand { onCommand?(message) }
+    if tag == kMsgTagSuggestPresets { onSuggestPresets?(message) }
   }
 
   func clear() { sent = [] }

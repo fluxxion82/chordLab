@@ -37,7 +37,6 @@ import SwiftUI
 /// The third row costs 32 pt. The 632-pt minimum height keeps one full palette row (76 pt or more) in view.
 struct TransportBarView: View {
   @EnvironmentObject var state: ChordLabState
-  @State private var showingPresets = false
   @State private var showingFeel = false
   @State private var showingCustomLength = false
   /// Whether the Transpose with key switch sits here, after Voices (ContentView's width rule).
@@ -179,6 +178,21 @@ struct TransportBarView: View {
     }
   }
 
+  /// The presentation of the Presets list (`ChordLabState.transportPresets`, presets that follow D19), as the button's
+  /// popover binds it: one opening, identified by its serial and handed to the content. Closing it (Escape, a click
+  /// outside) ends only the opening this binding was drawn for, never a later one. Static so the harness binds exactly
+  /// this.
+  static func presentation(state: ChordLabState) -> Binding<TransportPresetsShown?> {
+    let drawn = state.transportPresets
+    return Binding(get: { state.transportPresets },
+                   set: { if $0 == nil, let drawn { state.endOpening(drawn.serial) } })
+  }
+
+  /// The list of the opening `shown`: its dismissal ends only `shown`. Static so the harness drives exactly this content.
+  static func presetsList(_ shown: TransportPresetsShown, state: ChordLabState) -> PresetsPopoverView {
+    PresetsPopoverView(transport: shown) { state.endOpening(shown.serial) }
+  }
+
   /// Record, Presets, Feel and Length, each hidden for an older plug-in that lacks what it needs; then Follow, shown
   /// while another ChordLab offers tracks to play.
   private func stripControls(_ spacing: CGFloat) -> some View {
@@ -190,11 +204,13 @@ struct TransportBarView: View {
           .accessibilityLabel("Record palette presses")
       }
       if state.snapshot?.presets != nil {
-        Button("Presets") { showingPresets.toggle() }
+        Button("Presets") {
+          if let shown = state.transportPresets { state.endOpening(shown.serial) } else { state.openTransportPresets() }
+        }
           .help("Load a well-known progression in the project key")
           .accessibilityLabel("Progression presets")
-          .popover(isPresented: $showingPresets, arrowEdge: .bottom) {
-            PresetsPopoverView { showingPresets = false }
+          .popover(item: Self.presentation(state: state), arrowEdge: .bottom) { shown in
+            Self.presetsList(shown, state: state).id(shown.serial)
           }
       }
       if state.snapshot?.feel != nil {

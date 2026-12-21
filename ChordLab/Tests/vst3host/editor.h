@@ -17,6 +17,16 @@ namespace editor {
 extern const int kPreview;
 extern const int kPanic;
 extern const int kError;
+extern const int kSnapshot;
+extern const int kRequestSnapshot;
+extern const int kSuggestPresets;
+extern const int kPresetSuggestions;
+
+/// One message the plug-in sent an editor: its tag and its payload.
+struct Message {
+    int tag = 0;
+    std::string payload;
+};
 
 /// Runs `body` inside an autorelease pool (the editor's objects are autoreleased; a command-line host has no pool).
 void withPool(const std::function<void()>& body);
@@ -39,5 +49,13 @@ bool send(void* parent, int tag, const std::string& json);
 
 /// The payloads of the kError messages the plug-in sent to an editor since the last call, oldest first.
 std::vector<std::string> takeErrors();
+
+/// Every message the plug-in sent the editor in `parent` since the last call for it (or since it opened), oldest
+/// first; empty when there is no editor there. Each controller keeps its own list.
+std::vector<Message> takeMessages(void* parent);
+
+/// The clipboard token (document lineage) the plug-in gave the editor in `parent` (the controller's
+/// `clipboardToken`, set by OpenWindow and renewed by every snapshot push of a loaded document); empty when none.
+std::string clipboardToken(void* parent);
 
 }  // namespace editor

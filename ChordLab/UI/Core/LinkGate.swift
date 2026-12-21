@@ -13,6 +13,7 @@ import Foundation
 /// - holds: no new one starts (`allowsHold`): the state asks before the preview book changes, so a press the editor
 ///   left outstanding records nothing (no held cell, no keep-alive, nothing for its release or Record to act on); a
 ///   hold begun before following still ends with its stop.
+/// - preset suggestions: no query is asked or drawn (`allowsSuggestionQuery`).
 /// Not gated, because the panel needs them or they do not touch the document: Panic, the snapshot request, the link
 /// messages, the heard group's clear, and an export request (it only reads the document).
 ///
@@ -40,6 +41,13 @@ enum LinkGate {
 
   /// Whether a new hold (a palette cell, a key of the roll's keyboard, a roll note, a one-shot) may start.
   static func allowsHold(following: Bool) -> Bool {
+    !following
+  }
+
+  /// Whether the open Presets list may ask which presets follow its place (presets that follow D19): not while
+  /// following (the list belongs to the hidden editor; the query only reads the document, but nothing it answers could
+  /// be loaded).
+  static func allowsSuggestionQuery(following: Bool) -> Bool {
     !following
   }
 }

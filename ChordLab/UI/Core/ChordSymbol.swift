@@ -32,20 +32,42 @@ enum ChordSymbol {
     "7#5#9": "seventh sharp five sharp nine",
   ]
 
-  /// Spoken form of a chord for accessibility: "C major", "F sharp half-diminished seventh". The root is
-  /// read off the symbol (a letter plus at most one accidental); an unknown type id reads its suffix as is.
+  /// Spoken form of a chord for accessibility: "C major", "F sharp half-diminished seventh", "F double sharp
+  /// diminished seventh". The root is read off the symbol's ASCII spelling (`spokenRoot`: a letter, then `bb`, `b`,
+  /// `x` or `#`); an unknown type id reads its suffix as is.
   static func spokenName(symbol: String, type: String) -> String {
-    var rest = Substring(symbol)
+    let (root, rest) = spokenRoot(Substring(symbol))
+    return root + " " + (spokenQualities[type] ?? String(rest))
+  }
+
+  /// Spoken form of a spelled note (the engine's ASCII spelling): "Bb" → "B flat", "Fx" → "F double sharp", "Ebb" →
+  /// "E double flat", "C" → "C".
+  static func spokenNote(_ ascii: String) -> String {
+    let (root, rest) = spokenRoot(Substring(ascii))
+    return rest.isEmpty ? root : root + " " + rest
+  }
+
+  /// The letter at the start of `spelling` and its accidental, spoken ("B flat", "F double sharp"), and what follows
+  /// them. The engine spells double accidentals `bb` and `x` (presets that follow D12, D22); no dictionary suffix
+  /// starts with `b`, `x` or `#`, so each is an accidental here.
+  static func spokenRoot(_ spelling: Substring) -> (root: String, rest: Substring) {
+    var rest = spelling
     var root = rest.first.map(String.init) ?? ""
     rest = rest.dropFirst()
-    if rest.first == "b" {
+    if rest.hasPrefix("bb") {
+      root += " double flat"
+      rest = rest.dropFirst(2)
+    } else if rest.first == "b" {
       root += " flat"
+      rest = rest.dropFirst()
+    } else if rest.first == "x" {
+      root += " double sharp"
       rest = rest.dropFirst()
     } else if rest.first == "#" {
       root += " sharp"
       rest = rest.dropFirst()
     }
-    return root + " " + (spokenQualities[type] ?? String(rest))
+    return (root, rest)
   }
 
   /// Pitch-class names with sharps for the black keys: the fallback for notes the engine has not spelled

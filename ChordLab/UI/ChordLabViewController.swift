@@ -80,6 +80,7 @@ public typealias MIDIVelocity = UInt8
   override func viewDidDisappear() {
     super.viewDidDisappear()
     keyRouter.remove()
+    state.tearDownSuggestions()   // the editor closing: every Presets opening ends with its suggestions (presets that follow D19)
   }
 
   /// Route B: the host delivered the key through the plug-in API (VST3 `IPlugView::onKeyDown` →
@@ -96,7 +97,7 @@ public typealias MIDIVelocity = UInt8
   }
 
   /// Messages from C++ (SendArbitraryMsgFromDelegate): snapshots, errors, scheduler status, the playhead,
-  /// the export file, what the listener heard, the link state.
+  /// the export file, what the listener heard, the link state, the Presets list's suggestions.
   override func onMessage(_ msgTag: Int, _ ctrlTag: Int, _ msg: Data!) -> Bool {
     guard let msg = msg else { return false }
     switch msgTag {
@@ -120,6 +121,9 @@ public typealias MIDIVelocity = UInt8
       return true
     case kMsgTagLinkState:
       state.applyLinkState(json: msg)
+      return true
+    case kMsgTagPresetSuggestions:
+      state.applyPresetSuggestions(json: msg)
       return true
     default:
       return false

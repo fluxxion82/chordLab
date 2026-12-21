@@ -8,6 +8,7 @@
 
 #include "ChordLab-Shared.h"
 
+#include <map>
 #include <set>
 
 namespace editor {
@@ -15,10 +16,15 @@ namespace editor {
 const int kPreview = static_cast<int>(kMsgTagPreview);
 const int kPanic = static_cast<int>(kMsgTagPanic);
 const int kError = static_cast<int>(kMsgTagError);
+const int kSnapshot = static_cast<int>(kMsgTagSnapshot);
+const int kRequestSnapshot = static_cast<int>(kMsgTagRequestSnapshot);
+const int kSuggestPresets = static_cast<int>(kMsgTagSuggestPresets);
+const int kPresetSuggestions = static_cast<int>(kMsgTagPresetSuggestions);
 
 namespace {
 
 std::vector<std::string> gErrors;
+std::map<const void*, std::vector<Message>> gMessages;   // by controller: everything the plug-in sent it
 std::set<Class> gRecorded;   // the controller classes whose onMessage::: records
 
 /// The editor's view controller in `parent`: OpenWindow adds the controller's view to it, and an NSViewController
@@ -34,8 +40,9 @@ NSViewController* controllerIn(void* parent) {
     return nil;
 }
 
-/// Makes the class of `controller` record every kError message the plug-in sends it (iPlug2's delegate calls
-/// onMessage::: on it), then run its own onMessage::: as before.
+/// Makes the class of `controller` record every message the plug-in sends it (iPlug2's delegate calls onMessage:::
+/// on it), by controller and tag, and every kError's payload on its own as well, then run its own onMessage::: as
+/// before.
 void recordErrors(NSViewController* controller) {
     Class cls = object_getClass(controller);
     if (gRecorded.count(cls)) return;
@@ -45,8 +52,9 @@ void recordErrors(NSViewController* controller) {
     using OnMessage = BOOL (*)(id, SEL, NSInteger, NSInteger, NSData*);
     const OnMessage original = (OnMessage) method_getImplementation(method);
     IMP recording = imp_implementationWithBlock(^BOOL(id self, NSInteger msgTag, NSInteger ctrlTag, NSData* msg) {
-        if (msgTag == kMsgTagError)
-            gErrors.emplace_back(msg ? std::string((const char*) msg.bytes, msg.length) : std::string());
+        std::string payload = msg ? std::string((const char*) msg.bytes, msg.length) : std::string();
+        if (msgTag == kMsgTagError) gErrors.push_back(payload);
+        gMessages[(__bridge const void*) self].push_back(Message{static_cast<int>(msgTag), std::move(payload)});
         return original(self, selector, msgTag, ctrlTag, msg);
     });
     // On the class itself, so that the original stays the one its superclass chain would have run.
@@ -107,6 +115,25 @@ std::vector<std::string> takeErrors() {
     std::vector<std::string> errors;
     errors.swap(gErrors);
     return errors;
+}
+
+std::vector<Message> takeMessages(void* parent) {
+    @autoreleasepool {
+        NSViewController* controller = controllerIn(parent);
+        if (!controller) return {};
+        std::vector<Message> messages;
+        messages.swap(gMessages[(__bridge const void*) controller]);
+        return messages;
+    }
+}
+
+std::string clipboardToken(void* parent) {
+    @autoreleasepool {
+        NSViewController* controller = controllerIn(parent);
+        if (!controller) return {};
+        id token = [controller valueForKey:@"clipboardToken"];
+        return [token isKindOfClass:[NSString class]] ? std::string([(NSString*) token UTF8String]) : std::string();
+    }
 }
 
 }  // namespace editor
