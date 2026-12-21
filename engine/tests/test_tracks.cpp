@@ -4563,3 +4563,370 @@ TEST_CASE("recent: the list is kept by track id through removeTrack and its undo
           (std::vector<RecentTake>{bassTake(BassPattern::Walking, 1), bassTake(BassPattern::Riff, 6)}));
     CHECK(recentOf(store, 2) == bBefore);
 }
+
+// --- fill the empty chords --------------------------------------------------------------
+
+namespace {
+
+DocumentStore fourChordsAndBass() {
+    DocumentStore store = threeChordsAndBass();
+    REQUIRE(store.appendChord(kC, 4.0) == 4);
+    return store;
+}
+
+}  // namespace
+
+TEST_CASE("fill: a chord a note starts in is not empty") {
+    DocumentStore store = fourChordsAndBass();
+    REQUIRE(store.insertNotes(1, {ns(48, 0, 960), ns(55, 2 * kBar, 960)}).size() == 2);
+    CHECK(emptyChordIds(trackAt(store, 0), chordTimeline(store.doc())) == std::vector<int>{2, 4});
+}
+
+TEST_CASE("fill: a dashed note keeps its own chord, not the chord under it") {
+    DocumentStore store = threeChordsAndBass();
+    REQUIRE(store.insertNotes(1, {ns(48, kBar + 2880, 960)}).size() == 1);
+    REQUIRE(store.setLength(2, 2.0));
+    const ChordTimeline timeline = chordTimeline(store.doc());
+    const TrackNote& note = notesOf(store).front();
+    REQUIRE_FALSE(noteActive(timeline, note));
+    REQUIRE(noteStart(timeline, note) > timeline.boundaries[2]);
+    CHECK(emptyChordIds(trackAt(store, 0), timeline) == std::vector<int>{1, 3});
+}
+
+TEST_CASE("fill: a note ringing in keeps a chord from being empty; one ending on the boundary does not") {
+    DocumentStore store = threeChordsAndBass();
+    REQUIRE(store.insertNotes(1, {ns(48, 0, kBar + 1)}).size() == 1);
+    const ChordTimeline timeline = chordTimeline(store.doc());
+    CHECK(emptyChordIds(trackAt(store, 0), timeline) == std::vector<int>{3});
+    NoteEdit shorten = edit(notesOf(store).front().id);
+    shorten.lengthTicks = kBar;
+    REQUIRE(store.updateNotes(1, {shorten}));
+    CHECK(emptyChordIds(trackAt(store, 0), timeline) == std::vector<int>{2, 3});
+}
+
+TEST_CASE("fill: a ringing note keeps every chord it reaches") {
+    DocumentStore store = fourChordsAndBass();
+    REQUIRE(store.insertNotes(1, {ns(48, 0, 3 * kBar)}).size() == 1);
+    CHECK(emptyChordIds(trackAt(store, 0), chordTimeline(store.doc())) == std::vector<int>{4});
+}
+
+TEST_CASE("fill: mute and solo play no part") {
+    DocumentStore store = threeChordsAndBass();
+    REQUIRE(store.insertNotes(1, {ns(48, 0, kBar + 1)}).size() == 1);
+    REQUIRE(store.addTrack(TrackRole::Lead) == 2);
+    const ChordTimeline timeline = chordTimeline(store.doc());
+    CHECK(emptyChordIds(trackAt(store, 0), timeline) == std::vector<int>{3});
+    REQUIRE(store.setTrackMute(1, true));
+    REQUIRE(store.setTrackSolo(2, true));
+    CHECK(emptyChordIds(trackAt(store, 0), timeline) == std::vector<int>{3});
+    REQUIRE(store.setTrackSolo(1, true));
+    CHECK(emptyChordIds(trackAt(store, 0), timeline) == std::vector<int>{3});
+}
+
+TEST_CASE("fill: soundingChordIds gives the chords notes sound over") {
+    DocumentStore store = threeChordsAndLead();
+    const ChordTimeline timeline = chordTimeline(store.doc());
+    SUBCASE("the notes of the worked check are in chord 2") {
+        REQUIRE(store.insertNotes(1, {ns(60, kBar, 960), ns(64, kBar + 960, 960),
+                                      ns(67, kBar + 1920, 960)}).size() == 3);
+        CHECK(soundingChordIds(trackAt(store, 0), timeline) == std::vector<int>{2});
+    }
+    SUBCASE("across a boundary, then right up to it") {
+        REQUIRE(store.insertNotes(1, {ns(60, kBar / 2, kBar)}).size() == 1);
+        CHECK(soundingChordIds(trackAt(store, 0), timeline) == std::vector<int>{1, 2});
+        NoteEdit shorten = edit(notesOf(store).front().id);
+        shorten.lengthTicks = kBar / 2;
+        REQUIRE(store.updateNotes(1, {shorten}));
+        CHECK(soundingChordIds(trackAt(store, 0), timeline) == std::vector<int>{1});
+    }
+    SUBCASE("no notes") {
+        CHECK(soundingChordIds(trackAt(store, 0), timeline).empty());
+    }
+}
+
+TEST_CASE("fill: a track with no notes has every chord empty") {
+    const DocumentStore store = fourChordsAndBass();
+    CHECK(emptyChordIds(trackAt(store, 0), chordTimeline(store.doc())) == std::vector<int>{1, 2, 3, 4});
+}
+
+TEST_CASE("fill: an empty progression has none") {
+    DocumentStore store;
+    REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+    CHECK(emptyChordIds(trackAt(store, 0), chordTimeline(store.doc())).empty());
+}
+
+namespace {
+
+using FillNoteKey = std::tuple<int, std::int32_t, int, std::int32_t, int>;
+
+std::vector<FillNoteKey> noteKeysOn(const DocumentStore& store, int chordId, int firstId = 0) {
+    std::vector<FillNoteKey> keys;
+    for (const TrackNote& note : notesOf(store)) {
+        if (note.anchorEventId == chordId && note.id >= firstId) {
+            keys.emplace_back(note.anchorEventId, note.offsetTick, note.pitch, note.lengthTicks, note.velocity);
+        }
+    }
+    std::sort(keys.begin(), keys.end());
+    return keys;
+}
+
+Feel descendingFillFeel() {
+    Feel feel;
+    feel.rhythm = Rhythm::Arpeggio;
+    feel.pattern = ArpPattern::Down;
+    feel.rate = ArpRate::Half;
+    return feel;
+}
+
+}  // namespace
+
+TEST_CASE("fill: writes exactly the whole line's notes of the empty chords, every bass pattern") {
+    DocumentStore before = fourChordsAndBass();
+    REQUIRE(before.generateBass(1, BassPattern::Walking, {}));
+    REQUIRE(before.appendChord(kF, 4.0) == 5);
+    REQUIRE(before.appendChord(kG, 4.0) == 6);
+    const std::vector<int> empty{5, 6};
+    REQUIRE(emptyChordIds(trackAt(before, 0), chordTimeline(before.doc())) == empty);
+    for (int i = 0; i < kBassPatternCount; ++i) {
+        const auto pattern = static_cast<BassPattern>(i);
+        CAPTURE(std::string(bassPatternName(pattern)));
+        for (const int variation : {0, 5}) {
+            if (variation != 0 && !hasTakes(pattern)) continue;
+            CAPTURE(variation);
+            DocumentStore whole = before;
+            REQUIRE(whole.generateBass(1, pattern, {}, GenerateOptions{variation}));
+            DocumentStore filled = before;
+            REQUIRE(filled.fillBass(1, pattern, GenerateOptions{variation}));
+            for (int chordId : empty) {
+                CAPTURE(chordId);
+                CHECK(noteKeysOn(filled, chordId, before.nextNoteId()) == noteKeysOn(whole, chordId));
+            }
+            for (const TrackNote& note : notesOf(filled)) {
+                if (note.id >= before.nextNoteId()) {
+                    CAPTURE(note.anchorEventId);
+                    CHECK(std::count(empty.begin(), empty.end(), note.anchorEventId) == 1);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("fill: writes exactly the whole line's notes of the empty chords, every lead pattern") {
+    DocumentStore before = threeChordsAndLead();
+    REQUIRE(before.appendChord(kC, 4.0) == 4);
+    REQUIRE(before.generateLead(1, LeadPattern::Motif, {}));
+    REQUIRE(before.appendChord(kF, 4.0) == 5);
+    REQUIRE(before.appendChord(kG, 4.0) == 6);
+    const std::vector<int> empty{5, 6};
+    REQUIRE(emptyChordIds(trackAt(before, 0), chordTimeline(before.doc())) == empty);
+    for (int i = 0; i < kLeadPatternCount; ++i) {
+        const auto pattern = static_cast<LeadPattern>(i);
+        CAPTURE(std::string(leadPatternName(pattern)));
+        for (const int variation : {0, 5}) {
+            if (variation != 0 && !hasTakes(pattern)) continue;
+            CAPTURE(variation);
+            DocumentStore whole = before;
+            REQUIRE(whole.generateLead(1, pattern, {}, GenerateOptions{variation}));
+            DocumentStore filled = before;
+            REQUIRE(filled.fillLead(1, pattern, GenerateOptions{variation}));
+            for (int chordId : empty) {
+                CAPTURE(chordId);
+                CHECK(noteKeysOn(filled, chordId, before.nextNoteId()) == noteKeysOn(whole, chordId));
+            }
+            for (const TrackNote& note : notesOf(filled)) {
+                if (note.id >= before.nextNoteId()) {
+                    CAPTURE(note.anchorEventId);
+                    CHECK(std::count(empty.begin(), empty.end(), note.anchorEventId) == 1);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("fill: never removes or changes a note") {
+    DocumentStore store = fourChordsAndBass();
+    REQUIRE(store.addTrack(TrackRole::Lead) == 2);
+    REQUIRE(store.insertNotes(1, {ns(48, 0, kBar + 1), ns(50, 2 * kBar + 2880, 960)}).size() == 2);
+    REQUIRE(store.insertNotes(2, {ns(67, 3 * kBar, 960)}).size() == 1);
+    REQUIRE(store.setLength(3, 2.0));
+    REQUIRE_FALSE(noteActive(store.doc(), notesOf(store).back()));
+    const DocumentStore before = store;
+    REQUIRE(store.fillBass(1, BassPattern::RootPulse));
+    for (const TrackNote& note : notesOf(before)) {
+        CAPTURE(note.id);
+        CHECK(std::find(notesOf(store).begin(), notesOf(store).end(), note) != notesOf(store).end());
+    }
+    for (const TrackNote& note : notesOf(store)) {
+        if (note.id >= before.nextNoteId()) CHECK(note.anchorEventId == 4);
+    }
+    CHECK(trackAt(store, 1) == trackAt(before, 1));
+}
+
+TEST_CASE("fill: no empty chord is refused, nothing changes") {
+    DocumentStore store = threeChordsAndBass();
+    REQUIRE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{2}));
+    const DocumentStore before = store;
+    std::string refusal;
+    CHECK_FALSE(store.fillBass(1, BassPattern::Walking, {}, &refusal));
+    CHECK(refusal == "No empty chords to fill");
+    checkRefused(store, before);
+    CHECK(store.insertNotes(1, {ns(60, 0, 30)}) == std::vector<int>{before.nextNoteId()});
+}
+
+TEST_CASE("fill: refusals in order") {
+    DocumentStore store;
+    std::string refusal;
+    CHECK_FALSE(store.fillBass(1, BassPattern::Roots, GenerateOptions{-1}, &refusal));
+    CHECK(refusal == "variation must not be negative");
+    CHECK_FALSE(store.fillBass(1, BassPattern::Roots, {}, &refusal));
+    CHECK(refusal == "No track with id 1");
+    REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+    CHECK_FALSE(store.fillBass(1, BassPattern::Roots, {}, &refusal));
+    CHECK(refusal == "Add chords first");
+    REQUIRE(store.appendChord(kC, 4.0) == 1);
+    REQUIRE(store.generateBass(1, BassPattern::Roots, {}));
+    CHECK_FALSE(store.fillBass(1, BassPattern::Roots, {}, &refusal));
+    CHECK(refusal == "No empty chords to fill");
+}
+
+TEST_CASE("fill: one undo step; undo restores the notes and the record and keeps takes and recent; redo the fill") {
+    DocumentStore store = threeChordsAndBass();
+    REQUIRE(store.generateBass(1, BassPattern::Walking, {}));
+    REQUIRE(store.appendChord(kC, 4.0) == 4);
+    checkOneStep(store, [](DocumentStore& s) {
+        REQUIRE(s.fillBass(1, BassPattern::Riff, GenerateOptions{5}));
+    }, true);
+}
+
+TEST_CASE("fill: the record names the fill's pattern and take over the filled chords") {
+    DocumentStore store = threeChordsAndLead();
+    REQUIRE(store.generateLead(1, LeadPattern::HeldTone, {2}));
+    REQUIRE(store.fillLead(1, LeadPattern::Motif, GenerateOptions{67}));
+    CHECK(trackAt(store, 0).generated == expectedRecord(store, GenerateFamily::Lead,
+                                                       static_cast<int>(LeadPattern::Motif), 3, {1, 3}));
+    CHECK(generatedIsCurrent(store.doc(), trackAt(store, 0)));
+    CHECK(trackAt(store, 0).takes.lead[slot(LeadPattern::Motif)] == 3);
+    CHECK(trackAt(store, 0).recent.count == 2);
+    CHECK(trackAt(store, 0).recent.entries.front() ==
+          RecentTake{GenerateFamily::Lead, static_cast<int>(LeadPattern::Motif), 3});
+}
+
+TEST_CASE("fill: generated notes are not selected; a selection keeps its surviving ids") {
+    DocumentStore store = threeChordsAndBass();
+    const auto ids = store.insertNotes(1, {ns(48, 0, 960)});
+    REQUIRE(ids.size() == 1);
+    SUBCASE("no selection") {
+        store.setNoteSelection(1, {});
+    }
+    SUBCASE("the existing note is selected") {
+        REQUIRE(store.noteSelection() == NoteSelection{1, ids});
+    }
+    const NoteSelection before = store.noteSelection();
+    REQUIRE(store.fillBass(1, BassPattern::Roots));
+    CHECK(store.noteSelection() == before);
+}
+
+TEST_CASE("fill: a track with no notes fills every chord, as a whole Generate") {
+    DocumentStore store = threeChordsAndBass();
+    DocumentStore whole = store;
+    REQUIRE(whole.generateBass(1, BassPattern::Walking, {}));
+    REQUIRE(store.fillBass(1, BassPattern::Walking));
+    CHECK(store.doc() == whole.doc());
+}
+
+TEST_CASE("fill: a fill that writes nothing is an accepted no-op that records nothing") {
+    DocumentStore store;
+    REQUIRE(store.appendChord(kC, 0.5) == 1);
+    REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+    store.setFeel(descendingFillFeel());
+    const DocumentStore before = store;
+    std::string refusal = "stale";
+    CHECK_FALSE(store.fillBass(1, BassPattern::FollowFeel, {}, &refusal));
+    CHECK(refusal.empty());
+    checkRefused(store, before);
+}
+
+TEST_CASE("fill: a fill past a track limit is refused with the limit's words") {
+    DocumentStore store;
+    for (int i = 0; i < kMaxNotesPerTrack / 64; ++i) {
+        REQUIRE(store.appendChord(kC, kMaxLengthBeats) == i + 1);
+    }
+    REQUIRE(store.appendChord(kF, 4.0) != kNoEventId);
+    REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+    std::vector<NoteSpec> specs;
+    for (int i = 0; i < kMaxNotesPerTrack - 1; ++i) {
+        specs.push_back(ns(48, std::int64_t{i} * kFeelTicksPerBeat, kMinTrackNoteTicks));
+    }
+    REQUIRE(store.insertNotes(1, specs).size() == specs.size());
+    const DocumentStore before = store;
+    std::string refusal;
+    CHECK_FALSE(store.fillBass(1, BassPattern::RootPulse, {}, &refusal));
+    CHECK(refusal == "At most " + std::to_string(kMaxNotesPerTrack) + " notes per track");
+    checkRefused(store, before);
+}
+
+TEST_CASE("fill: the empty chords are read when the fill is applied") {
+    DocumentStore store;
+    REQUIRE(store.appendChord(kC, 4.0) == 1);
+    REQUIRE(store.appendChord(kF, 4.0) == 2);
+    REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+    const auto ids = store.insertNotes(1, {ns(48, kBar, 960)});
+    REQUIRE(ids.size() == 1);
+    const ChordTimeline timeline = chordTimeline(store.doc());
+    REQUIRE(emptyChordIds(trackAt(store, 0), timeline) == std::vector<int>{1});
+    NoteEdit move = edit(ids.front());
+    move.startTick = 0;
+    REQUIRE(store.updateNotes(1, {move}));
+    const TrackNote moved = notesOf(store).front();
+    REQUIRE(store.fillBass(1, BassPattern::Roots));
+    REQUIRE(notesOf(store).size() == 2);
+    CHECK(notesOf(store)[0] == moved);
+    CHECK(notesOf(store)[1].anchorEventId == 2);
+}
+
+TEST_CASE("fill: a partly silent Follow feel fill over chords that are not next to each other") {
+    DocumentStore store;
+    REQUIRE(store.appendChord(kC, 4.0) == 1);
+    REQUIRE(store.appendChord(kC, 0.5) == 2);
+    REQUIRE(store.appendChord(kC, 4.0) == 3);
+    REQUIRE(store.appendChord(kC, 4.0) == 4);
+    REQUIRE(store.appendChord(kC, 4.0) == 5);
+    REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+    const ChordTimeline timeline = chordTimeline(store.doc());
+    const auto& at = timeline.boundaries;
+    REQUIRE(store.insertNotes(1, {ns(48, at[0], 30), ns(48, at[2], 30), ns(48, at[4], 30)}).size() == 3);
+    store.setFeel(descendingFillFeel());
+    REQUIRE(emptyChordIds(trackAt(store, 0), timeline) == std::vector<int>{2, 4});
+    const int firstId = store.nextNoteId();
+    checkOneStep(store, [](DocumentStore& s) { REQUIRE(s.fillBass(1, BassPattern::FollowFeel)); }, true);
+    CHECK(emptyChordIds(trackAt(store, 0), timeline) == std::vector<int>{2});
+    REQUIRE(trackAt(store, 0).generated.has_value());
+    CHECK(trackAt(store, 0).generated->chordIds == std::vector<int>{2, 4});
+    CHECK(store.nextNoteId() > firstId);
+    for (const TrackNote& note : notesOf(store)) {
+        CHECK((note.anchorEventId == 2 || note.anchorEventId == 4) == (note.id >= firstId));
+        if (note.id >= firstId) CHECK(note.anchorEventId == 4);
+    }
+}
+
+TEST_CASE("fill: after an undo the record and the stored take differ") {
+    DocumentStore store = fourChordsAndBass();
+    REQUIRE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{2}));
+    REQUIRE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{3}));
+    REQUIRE(store.undo());
+    REQUIRE(store.appendChord(kF, 4.0) == 5);
+    const Track& track = trackAt(store, 0);
+    REQUIRE(generatedIsCurrent(store.doc(), track));
+    REQUIRE(track.generated->take == 2);
+    REQUIRE(track.takes.bass[slot(BassPattern::Riff)] == 3);
+    for (const int take : {track.generated->take, track.takes.bass[slot(BassPattern::Riff)]}) {
+        CAPTURE(take);
+        DocumentStore whole = store;
+        REQUIRE(whole.generateBass(1, BassPattern::Riff, {}, GenerateOptions{take}));
+        DocumentStore filled = store;
+        REQUIRE(filled.fillBass(1, BassPattern::Riff, GenerateOptions{take}));
+        REQUIRE(trackAt(filled, 0).generated.has_value());
+        CHECK(trackAt(filled, 0).generated->take == take);
+        CHECK(noteKeysOn(filled, 5, store.nextNoteId()) == noteKeysOn(whole, 5));
+    }
+}

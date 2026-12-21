@@ -876,6 +876,13 @@ public:
     bool generateLead(int trackId, LeadPattern pattern, const std::vector<int>& scopeEventIds,
                       GenerateOptions options = {}, std::string* refusal = nullptr);
 
+    /// Generate into the chords that are empty on this track when applied (fill design F3, F9). No existing note is
+    /// removed. Refuses a negative variation, an unknown track, an empty progression, a dangling anchor, or an empty
+    /// scope ("No empty chords to fill"), in that order. Otherwise the same as scoped Generate, including its
+    /// validation, record, takes, recent list and no-op rule.
+    bool fillBass(int trackId, BassPattern pattern, GenerateOptions options = {}, std::string* refusal = nullptr);
+    bool fillLead(int trackId, LeadPattern pattern, GenerateOptions options = {}, std::string* refusal = nullptr);
+
     /// Live state (tracks design D4, D8): mutes or soloes track `id`. Never recorded in the history and leaves the
     /// revision alone; undo and redo keep each track's current flags by track id (a restored track that the
     /// current document does not hold, such as one an undone `removeTrack` brings back, keeps the flags it was
@@ -1017,6 +1024,9 @@ private:
         int pattern = 0;
         int take = 0;
     };
+
+    /// Resolves a non-empty scope for Fill, checking the track's anchors before deriving its empty chords.
+    bool fillScope(int trackId, int variation, std::vector<int>& scope, std::string* refusal) const;
 
     /// The one body of `generateBass` and `generateLead` (D16, D22): refuses an unknown track, an empty progression,
     /// an unknown scope id (the first in the list) and, before anything is derived, a note of the track anchoring no

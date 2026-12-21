@@ -1719,6 +1719,46 @@ bool DocumentStore::generateLead(int trackId, LeadPattern pattern, const std::ve
                              GenerateMark{GenerateFamily::Lead, static_cast<int>(pattern), take}, refusal);
 }
 
+bool DocumentStore::fillBass(int trackId, BassPattern pattern, GenerateOptions options, std::string* refusal) {
+    std::vector<int> scope;
+    return fillScope(trackId, options.variation, scope, refusal) &&
+           generateBass(trackId, pattern, scope, options, refusal);
+}
+
+bool DocumentStore::fillLead(int trackId, LeadPattern pattern, GenerateOptions options, std::string* refusal) {
+    std::vector<int> scope;
+    return fillScope(trackId, options.variation, scope, refusal) &&
+           generateLead(trackId, pattern, scope, options, refusal);
+}
+
+bool DocumentStore::fillScope(int trackId, int variation, std::vector<int>& scope, std::string* refusal) const {
+    clearRefusal(refusal);
+    if (variation < 0) {
+        refuse(refusal, "variation must not be negative");
+        return false;
+    }
+    const int index = findTrackIndex(trackId);
+    if (index < 0) {
+        refuse(refusal, noTrackReason(trackId));
+        return false;
+    }
+    if (doc_.events.empty()) {
+        refuse(refusal, noOwnerReason(doc_));
+        return false;
+    }
+    const Track& track = doc_.tracks[static_cast<std::size_t>(index)];
+    const ChordTimeline timeline = chordTimeline(doc_);
+    if (refuseDanglingAnchor(track.notes, timeline, refusal)) {
+        return false;
+    }
+    scope = emptyChordIds(track, timeline);
+    if (scope.empty()) {
+        refuse(refusal, "No empty chords to fill");
+        return false;
+    }
+    return true;
+}
+
 bool DocumentStore::generateIntoTrack(int trackId, const std::vector<int>& scopeEventIds,
                                       const NoteGenerator& generate, const GenerateMark& mark,
                                       std::string* refusal) {

@@ -6582,10 +6582,10 @@ const json kTrackedStateTracks = json::parse(R"([
 /// `trackedStore`'s tracks as the snapshot publishes them (notes column-wise, one array per field): F is two beats, so G7 starts at 5760 and note 3 (offset
 /// 2880 in a 1920-tick chord) is inactive; only the soloed lead is audible.
 const json kTrackedSnapshotTracks = json::parse(R"([
-  {"id":1,"name":"Bass","role":"bass","mute":true,"solo":false,"audible":false,"notes":{
+  {"id":1,"name":"Bass","role":"bass","mute":true,"solo":false,"audible":false,"fill":{"chords":1},"notes":{
     "id":[1,2,3],"pitch":[36,43,41],"start":[0,1920,6720],"length":[960,960,480],"velocity":[100,90,80],
     "anchor":[1,1,2],"offset":[0,1920,2880],"active":[true,true,false]}},
-  {"id":2,"name":"Melody","role":"lead","mute":false,"solo":true,"audible":true,"notes":{
+  {"id":2,"name":"Melody","role":"lead","mute":false,"solo":true,"audible":true,"fill":{"chords":1},"notes":{
     "id":[4,5],"pitch":[72,76],"start":[960,6260],"length":[480,600],"velocity":[110,127],
     "anchor":[1,3],"offset":[960,500],"active":[true,true]}}])");
 
@@ -8782,4 +8782,280 @@ TEST_CASE("follow json: no numerical advice") {
         }
     }
     checkFields(json::parse(staleSuggestionsJson({7, {FollowPlace::End, 0}})), {"schema", "request", "stale", "rows"});
+}
+
+// --- fill commands and the snapshot's offer --------------------------------------------
+
+namespace {
+
+json firstTrackSnapshot(const DocumentStore& store) {
+    return snapshot(store).at("tracks").at(0);
+}
+
+DocumentStore twoChordsForFill(TrackRole role, Chord emptyChord = kC) {
+    DocumentStore store;
+    REQUIRE(store.appendChord(kC, 4.0) == 1);
+    REQUIRE(store.appendChord(emptyChord, 4.0) == 2);
+    REQUIRE(store.addTrack(role) == 1);
+    REQUIRE(store.insertNotes(1, {NoteSpec{48, 0, 960}}).size() == 1);
+    return store;
+}
+
+using FillNoteKey = std::tuple<int, std::int32_t, int, std::int32_t, int>;
+
+std::vector<FillNoteKey> notesInSecondChord(const DocumentStore& store) {
+    std::vector<FillNoteKey> result;
+    for (const TrackNote& note : notesOfTrack(store)) {
+        if (note.anchorEventId == 2) {
+            result.emplace_back(note.anchorEventId, note.offsetTick, note.pitch, note.lengthTicks, note.velocity);
+        }
+    }
+    std::sort(result.begin(), result.end());
+    return result;
+}
+
+/// Both commands are applied as JSON to copies of the same document. Returns the whole Generate's notes in the gap.
+std::vector<FillNoteKey> checkFillAgainstWholeGenerate(const DocumentStore& before, json cmd) {
+    DocumentStore whole = before;
+    REQUIRE(changes(whole, cmd));
+    const auto expected = notesInSecondChord(whole);
+    REQUIRE_FALSE(expected.empty());
+    DocumentStore filled = before;
+    cmd["fill"] = true;
+    REQUIRE(changes(filled, cmd));
+    CHECK(notesInSecondChord(filled) == expected);
+    CHECK(notesOfTrack(filled).size() == notesOfTrack(before).size() + expected.size());
+    CHECK(notesOfTrack(filled).front() == notesOfTrack(before).front());
+    REQUIRE(filled.doc().tracks.front().generated.has_value());
+    CHECK(filled.doc().tracks.front().generated->chordIds == std::vector<int>{2});
+    CHECK(filled.doc().tracks.front().generated->take == cmd.value("variation", 0));
+    return expected;
+}
+
+}  // namespace
+
+TEST_CASE("fill json: \"fill\": true writes only the empty chords") {
+    for (const bool bass : {true, false}) {
+        DocumentStore store = twoChordsForFill(bass ? TrackRole::Bass : TrackRole::Lead);
+        const TrackNote original = notesOfTrack(store).front();
+        const json cmd = {{"cmd", bass ? "generateBass" : "generateLead"}, {"trackId", 1},
+                          {"pattern", bass ? "roots" : "heldTone"}};
+        json fill = cmd;
+        fill["fill"] = true;
+        DocumentStore whole = store;
+        REQUIRE(changes(store, fill));
+        REQUIRE(notesOfTrack(store).size() == 2);
+        CHECK(notesOfTrack(store)[0] == original);
+        CHECK(notesOfTrack(store)[1].anchorEventId == 2);
+        fill["fill"] = false;
+        REQUIRE(changes(whole, cmd));
+        DocumentStore explicitFalse = twoChordsForFill(bass ? TrackRole::Bass : TrackRole::Lead);
+        REQUIRE(changes(explicitFalse, fill));
+        CHECK(explicitFalse.doc() == whole.doc());
+    }
+}
+
+TEST_CASE("fill json: \"fill\" must be true or false") {
+    for (const bool bass : {true, false}) {
+        DocumentStore store = twoChordsForFill(bass ? TrackRole::Bass : TrackRole::Lead);
+        for (const json& value : {json(1), json("true"), json(nullptr), json::object()}) {
+            checkError(store, {{"cmd", bass ? "generateBass" : "generateLead"}, {"trackId", 1},
+                               {"pattern", bass ? "roots" : "heldTone"}, {"fill", value}},
+                       "\"fill\" must be true or false");
+        }
+    }
+}
+
+TEST_CASE("fill json: \"fill\" with \"scope\" is refused whatever their values") {
+    for (const bool bass : {true, false}) {
+        DocumentStore store = twoChordsForFill(bass ? TrackRole::Bass : TrackRole::Lead);
+        const auto checkPair = [&](const json& fill, const json& scope) {
+            checkError(store, {{"cmd", bass ? "generateBass" : "generateLead"}, {"trackId", 1},
+                               {"pattern", bass ? "roots" : "heldTone"}, {"fill", fill}, {"scope", scope}},
+                       "\"fill\" cannot be used with \"scope\"");
+        };
+        for (const bool fill : {true, false}) {
+            checkPair(fill, json::array({2}));
+            checkPair(fill, json::array());
+        }
+        checkPair(nullptr, json::array());
+        checkPair(1, json::array({2}));
+        checkPair(true, nullptr);
+    }
+}
+
+TEST_CASE("fill json: no empty chord refuses as the command") {
+    for (const bool bass : {true, false}) {
+        const char* command = bass ? "generateBass" : "generateLead";
+        DocumentStore store = chordsAndNotes();
+        checkRefusedWith(store, {{"cmd", command}, {"trackId", 1},
+                                 {"pattern", bass ? "roots" : "heldTone"}, {"fill", true}},
+                         command, "No empty chords to fill");
+    }
+}
+
+TEST_CASE("fill json: the snapshot's fill is present only with notes and an empty chord") {
+    SUBCASE("no notes") {
+        CHECK_FALSE(firstTrackSnapshot(chordsAndBass()).contains("fill"));
+    }
+    SUBCASE("every chord covered") {
+        CHECK_FALSE(firstTrackSnapshot(chordsAndNotes()).contains("fill"));
+    }
+    SUBCASE("only a dashed note") {
+        DocumentStore store = chordsAndBass();
+        REQUIRE(store.insertNotes(1, {NoteSpec{48, kBarTicks + 2880, 960}}).size() == 1);
+        REQUIRE(store.setLength(2, 2.0));
+        const json track = firstTrackSnapshot(store);
+        CHECK(track.at("notes").at("active") == json::array({false}));
+        REQUIRE(track.contains("fill"));
+        CHECK(track.at("fill") == json{{"chords", 2}});
+    }
+    SUBCASE("a ringing-only chord is covered") {
+        DocumentStore store = chordsAndBass();
+        REQUIRE(store.insertNotes(1, {NoteSpec{48, 0, kBarTicks + 1}}).size() == 1);
+        const json track = firstTrackSnapshot(store);
+        REQUIRE(track.contains("fill"));
+        CHECK(track.at("fill") == json{{"chords", 1}});
+    }
+}
+
+TEST_CASE("fill json: a fill command built before the empty chords changed fills what is empty when applied") {
+    DocumentStore store;
+    REQUIRE(store.appendChord(kC, 4.0) == 1);
+    REQUIRE(store.appendChord(kF, 4.0) == 2);
+    REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+    REQUIRE(store.insertNotes(1, {NoteSpec{48, kBarTicks, 960}}) == std::vector<int>{1});
+    const std::string fill = json{{"schema", kJsonSchema}, {"cmd", "generateBass"}, {"trackId", 1},
+                                  {"pattern", "roots"}, {"fill", true}}.dump();
+    REQUIRE(changes(store, {{"cmd", "updateNotes"}, {"trackId", 1}, {"notes", {{{"id", 1}, {"start", 0}}}}}));
+    const TrackNote moved = notesOfTrack(store).front();
+    std::string error;
+    bool changed = false;
+    REQUIRE_MESSAGE(applyCommandJson(store, fill, error, &changed), error);
+    CHECK(changed);
+    REQUIRE(notesOfTrack(store).size() == 2);
+    CHECK(notesOfTrack(store)[0] == moved);
+    CHECK(notesOfTrack(store)[1].anchorEventId == 2);
+}
+
+TEST_CASE("fill json: the snapshot follows the partial Follow feel fill and the undo state") {
+    SUBCASE("one gap remains after a partial fill") {
+        DocumentStore store;
+        REQUIRE(store.appendChord(kC, 4.0) == 1);
+        REQUIRE(store.appendChord(kC, 0.5) == 2);
+        REQUIRE(store.appendChord(kC, 4.0) == 3);
+        REQUIRE(store.appendChord(kC, 4.0) == 4);
+        REQUIRE(store.appendChord(kC, 4.0) == 5);
+        REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+        const ChordTimeline timeline = chordTimeline(store.doc());
+        const auto& at = timeline.boundaries;
+        REQUIRE(store.insertNotes(1, {NoteSpec{48, at[0], 30}, NoteSpec{48, at[2], 30},
+                                      NoteSpec{48, at[4], 30}}).size() == 3);
+        applyOk(store, arpCmd("down", "half", "one"));
+        REQUIRE(changes(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "followFeel"}, {"fill", true}}));
+        const json track = firstTrackSnapshot(store);
+        REQUIRE(track.contains("fill"));
+        CHECK(track.at("fill").at("chords") == 1);
+    }
+    SUBCASE("a current restored record wins until a hand edit invalidates it") {
+        DocumentStore store = chordsAndBass();
+        REQUIRE(store.appendChord(kC, 4.0) == 4);
+        REQUIRE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{2}));
+        REQUIRE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{3}));
+        REQUIRE(store.undo());
+        REQUIRE(store.appendChord(kF, 4.0) == 5);
+        const json restored = firstTrackSnapshot(store);
+        CHECK(restored.at("takes").at("bass").at("riff") == 3);
+        REQUIRE(restored.contains("fill"));
+        CHECK(restored.at("fill") == json{{"chords", 1},
+                                         {"as", {{"family", "bass"}, {"pattern", "riff"}, {"take", 2}, {"takeCount", 64}}}});
+        const TrackNote first = notesOfTrack(store).front();
+        REQUIRE(store.updateNotes(1, {NoteEdit{first.id, first.pitch + 1, {}, {}, {}}}));
+        const json edited = firstTrackSnapshot(store);
+        CHECK_FALSE(edited.contains("generated"));
+        REQUIRE(store.doc().tracks.front().generated.has_value());
+        REQUIRE(edited.contains("fill"));
+        CHECK(edited.at("fill").at("as").at("take") == 3);
+    }
+}
+
+TEST_CASE("fill json: as from the current record, else the newest recent entry, absent for a hand-drawn track") {
+    DocumentStore store = twoChordsForFill(TrackRole::Bass);
+    const json handDrawn = firstTrackSnapshot(store);
+    REQUIRE(handDrawn.contains("fill"));
+    CHECK(handDrawn.at("fill") == json{{"chords", 1}});
+    REQUIRE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{5}));
+    REQUIRE(store.generateBass(1, BassPattern::Walking, {}));
+    REQUIRE(store.appendChord(kG7, 4.0) == 3);
+    REQUIRE(changes(store, {{"cmd", "patchTrack"}, {"id", 1}, {"role", "lead"}}));
+    const json walking = {{"family", "bass"}, {"pattern", "walking"}, {"take", 0}, {"takeCount", 12}};
+    const json patched = firstTrackSnapshot(store);
+    CHECK(patched.at("generated") == walking);
+    REQUIRE(patched.contains("fill"));
+    CHECK(patched.at("fill").at("as") == walking);
+    const TrackNote first = notesOfTrack(store).front();
+    REQUIRE(store.updateNotes(1, {NoteEdit{first.id, first.pitch + 1, {}, {}, {}}}));
+    const json edited = firstTrackSnapshot(store);
+    CHECK_FALSE(edited.contains("generated"));
+    CHECK(edited.at("recent").size() == 2);
+    REQUIRE(edited.contains("fill"));
+    CHECK(edited.at("fill").at("as") == walking);
+}
+
+TEST_CASE("fill json: after undoing a hand-drawn track's first fill, as is the newest recent entry") {
+    // Undo takes the notes and the record back but leaves `recent` (live state): no record at all, so F4's second
+    // branch alone decides.
+    DocumentStore store = twoChordsForFill(TrackRole::Bass);
+    REQUIRE(firstTrackSnapshot(store).at("fill") == json{{"chords", 1}});
+    REQUIRE(store.fillBass(1, BassPattern::Roots, GenerateOptions{1}));
+    CHECK_FALSE(firstTrackSnapshot(store).contains("fill"));
+    REQUIRE(store.undo());
+    CHECK_FALSE(store.doc().tracks.front().generated.has_value());
+    const json undone = firstTrackSnapshot(store);
+    CHECK_FALSE(undone.contains("generated"));
+    REQUIRE(undone.contains("recent"));
+    REQUIRE(undone.contains("fill"));
+    const json roots = {{"family", "bass"}, {"pattern", "roots"}, {"take", 1}, {"takeCount", 8}};
+    CHECK(undone.at("fill") == json{{"chords", 1}, {"as", roots}});
+    CHECK(undone.at("recent").at(0) == roots);
+}
+
+TEST_CASE("fill json: fill writes what a whole Generate writes there, sevenths on and off") {
+    for (const bool bass : {true, false}) {
+        CAPTURE(bass);
+        const DocumentStore store = bass ? twoChordsForFill(TrackRole::Bass)
+                                         : twoChordsForFill(TrackRole::Lead, chord(2, "min"));
+        json cmd = {{"cmd", bass ? "generateBass" : "generateLead"}, {"trackId", 1},
+                    {"pattern", bass ? "arpeggio" : "motif"}};
+        const auto plain = checkFillAgainstWholeGenerate(store, cmd);
+        cmd["sevenths"] = true;
+        const auto sevenths = checkFillAgainstWholeGenerate(store, cmd);
+        CHECK_FALSE(plain == sevenths);
+    }
+}
+
+TEST_CASE("fill json: the variation reaches the fill") {
+    for (const bool bass : {true, false}) {
+        CAPTURE(bass);
+        const DocumentStore store = twoChordsForFill(bass ? TrackRole::Bass : TrackRole::Lead, kF);
+        json cmd = {{"cmd", bass ? "generateBass" : "generateLead"}, {"trackId", 1},
+                    {"pattern", bass ? "riff" : "motif"}};
+        DocumentStore wholeZero = store;
+        REQUIRE(changes(wholeZero, cmd));
+        cmd["variation"] = bass ? 5 : 7;
+        CHECK_FALSE(checkFillAgainstWholeGenerate(store, cmd) == notesInSecondChord(wholeZero));
+    }
+}
+
+TEST_CASE("fill json: after a fill the track's fill is gone and generated names the fill") {
+    DocumentStore store = twoChordsForFill(TrackRole::Bass);
+    const json before = firstTrackSnapshot(store);
+    CHECK(before.contains("fill"));
+    REQUIRE(changes(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "roots"}, {"fill", true}}));
+    const json after = firstTrackSnapshot(store);
+    CHECK_FALSE(after.contains("fill"));
+    CHECK(after.at("generated") ==
+          json{{"family", "bass"}, {"pattern", "roots"}, {"take", 0}, {"takeCount", 8}});
+    REQUIRE(store.doc().tracks.front().generated.has_value());
+    CHECK(store.doc().tracks.front().generated->chordIds == std::vector<int>{2});
 }
