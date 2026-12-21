@@ -1362,6 +1362,13 @@ resizing the window do not. Logic Pro gets no such signal from an Audio Unit (se
 - **A power chord sounds like one note.** The top palette row holds power chords: root and fifth only,
   two notes that blend into one sound on many instruments. Press a cell in the bottom row (the triads)
   for a full chord.
+- **The dragged clip plays other notes than the plug-in.** The clip holds the same notes. But an
+  instrument set to play one note at a time (mono or legato, as many lead and bass patches are) turns
+  each chord into a single note, and which one depends on the order the chord's notes arrive in. ChordLab
+  sends them low to high, so such an instrument usually plays the top note; Live plays a clip's notes in
+  its own order and can land on another. Set the instrument to poly, with at least as many voices as the
+  chord has notes, to hear the whole chord both ways. For a line of single notes, use a Bass or Lead lane
+  (see [Generate a line](#generate-a-line)).
 - **Nothing plays with the transport.** Follow Live must be on, and the progression must not be
   empty. Without Loop, the progression is silent once Live's position passes its end.
 - **The Heard group never shows.** No MIDI reaches the ChordLab track: arm it or set its Monitor to In, and
