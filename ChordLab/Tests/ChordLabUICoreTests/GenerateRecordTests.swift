@@ -117,12 +117,74 @@ final class GenerateRecordTests: XCTestCase {
     }
   }
 
+  // MARK: - fill (fill the empty chords design F10, plan D5)
+
+  /// snapshot-fill.json: chords 1-4 (C Am F G) and two appended (5, 6). Bass 1: Walking over the four, current, so
+  /// `as` is the record; Lead 2: Motif take 2 made stale by a hand edit, so `as` is the newest recent take; Other 3:
+  /// one hand note in chord 1 ringing through chord 2, no `as`; Bass 4: no notes, no `fill`.
+  func testTheFillFixtureDecodesEachTracksFill() throws {
+    let url = try SnapshotTests.fixturesDirectory().appendingPathComponent("snapshot-fill.json")
+    let tracks = try XCTUnwrap(try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: url)).tracks)
+    XCTAssertEqual(tracks.map(\.id), [1, 2, 3, 4])
+    XCTAssertEqual(tracks[0].fill, TrackFillJSON(chords: 2, asBefore: TrackGeneratedJSON(family: "bass", pattern: "walking",
+                                                                                       take: 0, takeCount: 12)))
+    XCTAssertEqual(tracks[1].fill, TrackFillJSON(chords: 2, asBefore: TrackGeneratedJSON(family: "lead", pattern: "motif",
+                                                                                       take: 2, takeCount: 64)))
+    XCTAssertNil(tracks[1].generated, "the hand edit made the record stale: `as` came from recent")
+    XCTAssertEqual(tracks[2].fill, TrackFillJSON(chords: 4, asBefore: nil), "chord 2 rings: 3-6 are empty")
+    XCTAssertNil(tracks[3].fill, "a track with no notes has no fill")
+  }
+
+  func testTheTracksAndGeneratedFixturesCarryFillWhereAChordIsEmpty() throws {
+    func tracks(_ name: String) throws -> [TrackJSON] {
+      let url = try SnapshotTests.fixturesDirectory().appendingPathComponent(name)
+      return try XCTUnwrap(try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: url)).tracks, name)
+    }
+    XCTAssertEqual(try tracks("snapshot-tracks.json").map(\.fill),
+                   [TrackFillJSON(chords: 1, asBefore: nil), TrackFillJSON(chords: 2, asBefore: nil)])
+    XCTAssertEqual(try tracks("snapshot-fit.json").map(\.fill), [TrackFillJSON(chords: 2, asBefore: nil)])
+    XCTAssertEqual(try tracks("snapshot-generated.json").map(\.fill),
+                   [nil, nil, TrackFillJSON(chords: 3, asBefore: TrackGeneratedJSON(family: "lead", pattern: "arpeggio",
+                                                                                     take: 0, takeCount: 1))])
+  }
+
+  /// The snapshot's convention for a malformed optional member (synthesized decoding, as `presets` and `applied` in
+  /// SnapshotTests): the whole snapshot is rejected, and `ChordLabState.applySnapshot` keeps the one it had. A
+  /// malformed `fill` does exactly what a malformed `generated` or `recent` does; absent or null is no fill.
+  func testAMalformedFillRejectsTheSnapshotAsGeneratedAndRecentDo() throws {
+    let url = try SnapshotTests.fixturesDirectory().appendingPathComponent("snapshot-generated.json")
+    func decodes(_ patch: (inout [String: Any]) -> Void) throws -> Bool {
+      var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+      var tracks = try XCTUnwrap(root["tracks"] as? [[String: Any]])
+      patch(&tracks[0])
+      root["tracks"] = tracks
+      return (try? JSONDecoder().decode(Snapshot.self, from: JSONSerialization.data(withJSONObject: root))) != nil
+    }
+    XCTAssertTrue(try decodes { $0["fill"] = NSNull() }, "null: no fill")
+    XCTAssertTrue(try decodes { $0["fill"] = ["chords": 2] }, "no as")
+    XCTAssertTrue(try decodes { $0["fill"] = ["chords": 2, "as": NSNull()] }, "null as")
+    let malformed: [(String, Any)] = [
+      ("fill a string", "two"), ("fill an array", [2]), ("chords a string", ["chords": "2"]),
+      ("chords missing", ["as": ["family": "bass", "pattern": "riff", "take": 1, "takeCount": 64]]),
+      ("as a string", ["chords": 2, "as": "riff"]),
+      ("as without take", ["chords": 2, "as": ["family": "bass", "pattern": "riff", "takeCount": 64]]),
+      ("as take a string", ["chords": 2, "as": ["family": "bass", "pattern": "riff", "take": "1", "takeCount": 64]]),
+    ]
+    for (what, value) in malformed {
+      XCTAssertFalse(try decodes { $0["fill"] = value }, "\(what): the snapshot is rejected")
+    }
+    XCTAssertFalse(try decodes { $0["generated"] = ["family": "bass", "pattern": "riff", "take": "1", "takeCount": 64] },
+                   "the same convention as a malformed generated record")
+    XCTAssertFalse(try decodes { $0["recent"] = "riff" }, "and a malformed recent list")
+  }
+
   func testTheMemberwiseInitialiserNeedsNeitherMember() {
     let track = TrackJSON(id: 9, name: "x", role: .bass, mute: false, solo: false, audible: true,
                           notes: TrackNotesJSON(id: [], pitch: [], start: [], length: [], velocity: [], anchor: [], offset: [], active: []))
     XCTAssertNil(track.generated)
     XCTAssertNil(track.takes)
     XCTAssertNil(track.recent)
+    XCTAssertNil(track.fill)
   }
 
   func testAnUnknownPatternNameInTheRecordStillDecodesAndTicksNothing() throws {

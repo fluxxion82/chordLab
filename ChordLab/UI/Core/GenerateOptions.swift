@@ -211,16 +211,20 @@ enum GenerateSevenths {
   static let storageKey = "chordlab.generateSevenths"
 }
 
-/// Which chords a generate command writes: every chord of the progression, or the given chord ids in strip order.
+/// Which chords a generate command writes: every chord of the progression, the given chord ids in strip order, or
+/// the chords empty on the track when the engine applies it (Fill, fill the empty chords design F9), `count` of them
+/// when the menu was drawn (what its heading says; part of an entry's equality, never sent).
 enum GenerateScope: Equatable {
   case everyChord
   case chords([Int])
+  case emptyChords(Int)
 
   /// The chords whose notes a choice writes, as the anchors the roll reveals afterwards: the given ids, or nil for
-  /// every chord.
+  /// every chord. Nil for Fill too, whose chords the scope does not know: the roll reveals
+  /// `GenerateOptions.revealAnchors(for:before:)`, which reads them from the snapshot before the send.
   var chordIds: Set<Int>? {
     switch self {
-    case .everyChord: return nil
+    case .everyChord, .emptyChords: return nil
     case .chords(let ids): return Set(ids)
     }
   }
@@ -234,16 +238,22 @@ enum GenerateScope: Equatable {
 /// (the Add sevenths switch it was drawn with), `chordIds` (the chords it writes, as drawn: "every chord" over four
 /// chords is not "every chord" over five), the track and `lineage`, the document it was offered for (the state's
 /// clipboard token, which a state load renews: "every chord" and reused chord ids look the same in any document).
+/// A Fill entry also carries the track's `role` and the `fill.as` it was built from (`asBefore`), which no other
+/// entry has: a role change or another "as before" can leave its id, take and chords as they were.
 struct GenerateEntry: Equatable, Identifiable {
   /// What a click writes: the pattern's take `take` (`.pattern`), the ticked pattern's recorded take again over
   /// the entry's chords (`.again`, generate takes design K5), the take before the recorded one (`.previous`, "Back
   /// to", K14), or a take written on the track earlier (`.recent`, an item of Recent takes, K15). Each writes its
-  /// pattern's take `take` over its group's chords.
+  /// pattern's take `take` over its group's chords. Inside the Fill submenu (fill the empty chords design F1, F5):
+  /// a pattern's stored take into the empty chords (`.fill`, never ticked, never the next take), or the take the
+  /// engine names "as before" (`.fillAsBefore`, "Riff, take 3, as before").
   enum Kind: Equatable {
     case pattern
     case again
     case previous
     case recent
+    case fill
+    case fillAsBefore
   }
 
   let pattern: GeneratePattern
@@ -257,18 +267,20 @@ struct GenerateEntry: Equatable, Identifiable {
   /// takes, except for "Back to" (generate takes design K14): the record's take - 1, before take 0 the record's last
   /// take, computed from the record's take and count. A Recent takes item (K15): the entry's own take. Neither of
   /// those two moves after a refusal (going-back plan Made exact 10). Never shown for a pattern entry (clarification
-  /// 9: after an undo or a refusal it differs from `shownTake` by more than one).
+  /// 9: after an undo or a refusal it differs from `shownTake` by more than one). A Fill row (fill the empty chords
+  /// design F5): the pattern's last take on the track (0 the first time), whatever is ticked or refused; Fill's "as
+  /// before" row: the take `fill.as` names. Neither moves after a refusal.
   let take: Int
   /// The take the title shows, counting from 0: the ticked record's take, for the ticked entry and "again"; `take`
-  /// for "Back to" and a Recent takes item; nil otherwise.
+  /// for "Back to", a Recent takes item and Fill's "as before" row; nil otherwise (a Fill row included).
   let shownTake: Int?
   let kind: Kind
   /// Whether the track's current notes were written by this entry's pattern (generate takes design K2, K7: the
   /// snapshot carries a current `generated` record naming it); for a Recent takes item, by its pattern's take `take`
-  /// (K15: the record names both). Always false for "again" and "Back to".
+  /// (K15: the record names both). Always false for "again", "Back to" and every Fill entry.
   let isTicked: Bool
   /// The pattern's take count: as the record says, for the ticked entry, "again" and "Back to"; as the recent take
-  /// says, for a Recent takes item; 1 otherwise (no number shown).
+  /// says, for a Recent takes item; as `fill.as` says, for Fill's "as before" row; 1 otherwise (no number shown).
   let takeCount: Int
   /// The Add sevenths switch the entry was drawn with (generators design G11): its command carries `"sevenths": true`
   /// when on. Part of the equality, not of `id`.
@@ -281,15 +293,22 @@ struct GenerateEntry: Equatable, Identifiable {
   /// name the chords.
   let chordIds: [Int]
   let lineage: String
+  /// A Fill entry's track role when drawn (part of the equality only): Bass to Other keeps a bass Fill row's id,
+  /// take and chords, yet the menu it was drawn in is gone. Nil for every other entry.
+  let role: TrackRole?
+  /// The track's `fill.as` a Fill entry was built from (part of the equality only): another "as before" with the same
+  /// count leaves a pattern row's own take alone, yet the submenu it was drawn in is gone. Nil for every other entry,
+  /// and for a Fill entry of a track with no `as`.
+  let asBefore: TrackGeneratedJSON?
 
   /// An entry for `pattern` over `scope` on track `trackId` sending `take`, titled from `shownTake`, `kind`,
   /// `isTicked` and `takeCount`, drawn with the switch `sevenths` for the document `lineage`. `chordIds` are the
-  /// chords it writes (sorted here): nil takes a selection's ids from `scope`, and for every chord the menu passes
-  /// every chord id of the progression it was drawn for (none, the default, matches no progression that offers an
-  /// entry).
+  /// chords it writes (sorted here): nil takes a selection's ids from `scope`, and for every chord (and Fill) the menu
+  /// passes every chord id of the progression it was drawn for (none, the default, matches no progression that offers
+  /// an entry). `role` and `asBefore` only for a Fill entry.
   init(pattern: GeneratePattern, scope: GenerateScope, chordIds: [Int]? = nil, trackId: Int, take: Int = 0,
        shownTake: Int? = nil, kind: Kind = .pattern, isTicked: Bool = false, takeCount: Int = 1,
-       sevenths: Bool = false, lineage: String = "") {
+       sevenths: Bool = false, lineage: String = "", role: TrackRole? = nil, asBefore: TrackGeneratedJSON? = nil) {
     self.pattern = pattern
     self.scope = scope
     if let chordIds {
@@ -307,6 +326,8 @@ struct GenerateEntry: Equatable, Identifiable {
     self.takeCount = takeCount
     self.sevenths = sevenths
     self.lineage = lineage
+    self.role = role
+    self.asBefore = asBefore
   }
 
   /// The pattern's family: which command the entry sends.
@@ -315,13 +336,15 @@ struct GenerateEntry: Equatable, Identifiable {
   /// Unique within one menu, across its groups and families (the same pattern appears for the selection and for the
   /// whole progression; Follow feel and Arpeggio in both families; the ticked pattern again as "again", whose id ends
   /// in "/again", and as "Back to", ending in "/previous"; a recent take as
-  /// "<chords>/recent/<family>/<pattern>/<take>", the engine's list holding each (family, pattern, take) once). Not
-  /// what the click-time check compares (that is the whole entry), and the same with the switch on or off.
+  /// "<chords>/recent/<family>/<pattern>/<take>", the engine's list holding each (family, pattern, take) once; inside
+  /// Fill "fill/<family>/<pattern>" and "fill/asBefore/<family>/<pattern>/<take>", whatever the count). Not what the
+  /// click-time check compares (that is the whole entry), and the same with the switch on or off.
   var id: String {
     let chords: String
     switch scope {
     case .everyChord: chords = "all"
     case .chords(let ids): chords = ids.map(String.init).joined(separator: ",")
+    case .emptyChords: chords = "empty"
     }
     let named = "\(family.rawValue)/\(pattern.wireName)"
     switch kind {
@@ -329,8 +352,14 @@ struct GenerateEntry: Equatable, Identifiable {
     case .again: return "\(chords)/\(named)/again"
     case .previous: return "\(chords)/\(named)/previous"
     case .recent: return "\(chords)/recent/\(named)/\(take)"
+    case .fill: return "fill/\(named)"
+    case .fillAsBefore: return "fill/asBefore/\(named)/\(take)"
     }
   }
+
+  /// Whether the entry is a pattern's own row, in a Replace group or in Fill: named by its direction inside the
+  /// Arpeggio submenu.
+  private var isPatternRow: Bool { kind == .pattern || kind == .fill }
 
   /// " · take 3 of 16" for a shown take (counting from 1) of a pattern with more than one take; empty otherwise, so
   /// a one-take pattern shows no number (generate takes design K2).
@@ -339,10 +368,10 @@ struct GenerateEntry: Equatable, Identifiable {
     return " · take \(shownTake + 1) of \(takeCount)"
   }
 
-  /// What names the pattern in its menu item: inside the Arpeggio submenu a lead arpeggio's direction ("Up", "Down",
-  /// "Up and down", "Broken"), else the pattern's title.
+  /// What names the pattern in its menu item: inside the Arpeggio submenu (a Replace group's or Fill's) a lead
+  /// arpeggio's direction ("Up", "Down", "Up and down", "Broken"), else the pattern's title.
   private var itemName: String {
-    if kind == .pattern, case .lead(let lead) = pattern, let direction = lead.arpeggioDirection { return direction }
+    if isPatternRow, case .lead(let lead) = pattern, let direction = lead.arpeggioDirection { return direction }
     return pattern.title
   }
 
@@ -359,11 +388,17 @@ struct GenerateEntry: Equatable, Identifiable {
   /// closed by a comma, `againName`: "Write Arpeggio, down, take 3 again", "Write Arpeggio, down, again"); "Back to"
   /// "Back to Riff take 11" (generate takes design K14; "Back to Arpeggio, down, take 3"; only offered for a pattern
   /// with more than one take); a Recent takes item "Riff · take 12" (K15: no "of", the submenu lists several
-  /// patterns), just the title for a one-take pattern ("Stepwise"), a lead arpeggio by its full title.
+  /// patterns), just the title for a one-take pattern ("Stepwise"), a lead arpeggio by its full title. Inside Fill:
+  /// a pattern row its title alone (never ticked, `shownTake` nil); the "as before" row "Riff, take 3, as before"
+  /// (fill the empty chords design F1 as amended: "Walking, take 1, as before"), "Stepwise, as before" for a one-take
+  /// pattern, a lead arpeggio by its full title ("Arpeggio, down, as before").
   var title: String {
     switch kind {
-    case .pattern:
+    case .pattern, .fill:
       return pattern.title + takeSuffix
+    case .fillAsBefore:
+      guard let shownTake, takeCount > 1 else { return "\(pattern.title), as before" }
+      return "\(pattern.title), take \(shownTake + 1), as before"
     case .again:
       guard let shownTake, takeCount > 1 else { return "Write \(againName) again" }
       return "Write \(againName) take \(shownTake + 1) again"
@@ -376,9 +411,9 @@ struct GenerateEntry: Equatable, Identifiable {
   }
 
   /// What the menu item shows: inside the Arpeggio submenu (whose title names the pattern) the direction, with the
-  /// shown take when ticked ("Down · take 3 of 8"); everywhere else, "again", "Back to" and Recent takes included,
-  /// `title`.
-  var menuTitle: String { kind == .pattern ? itemName + takeSuffix : title }
+  /// shown take when ticked ("Down · take 3 of 8"), Fill's included; everywhere else, "again", "Back to", Recent takes
+  /// and Fill's "as before" included, `title`.
+  var menuTitle: String { isPatternRow ? itemName + takeSuffix : title }
 
   /// What VoiceOver reads for the item (generate takes design K2): for the ticked entry "Stepwise, take 3 of 16,
   /// wrote the current notes" ("Stepwise, wrote the current notes" for a one-take pattern; inside the Arpeggio
@@ -486,12 +521,31 @@ struct GenerateMenu: Equatable {
     }
   }
 
+  /// The Fill submenu (fill the empty chords design F1, F2, F4, F5), drawn under Add sevenths and above the groups:
+  /// titled by the count of empty chords ("Fill both empty chords"), its "as before" row first (then a divider), then
+  /// a section per family the role offers, as in a group (an Other track nests "Lead line" then "Bass line", the
+  /// Walking note last in Bass line). No tick, no "again", no Recent takes.
+  struct Fill: Equatable {
+    /// "Fill the empty chord", "Fill both empty chords", "Fill the 4 empty chords" (`GenerateOptions.fillTitle`).
+    let title: String
+    /// The take the engine names "as before" (`TrackFillJSON.asBefore`), whatever family the role offers; nil when it
+    /// names none, or a pattern this build does not know.
+    let asBefore: GenerateEntry?
+    /// One per family the track offers, in `GenerateMenu.families`' order; each pattern row writes its stored take.
+    let sections: [Section]
+    /// Every entry: "as before", then the sections' (what the click-time check searches).
+    var entries: [GenerateEntry] { (asBefore.map { [$0] } ?? []) + sections.flatMap(\.entries) }
+  }
+
   /// What the Add sevenths item on top shows (generators design G10, G11): the editor-wide switch the entries were
   /// drawn with.
   let sevenths: Bool
   let isEnabled: Bool
   /// The families the track's role offers (`GenerateOptions.families(for:)`).
   let families: [GenerateFamily]
+  /// The Fill submenu: present exactly when the menu is enabled and the snapshot's track carries `fill` (it has notes
+  /// and an empty chord, F2); kept out of `groups`, so the first group stays the first Replace group.
+  let fill: Fill?
   /// The selection's (or every chord's) group, then every chord's only when some, not all, chords are selected;
   /// empty when the menu is disabled.
   let groups: [Group]
@@ -594,13 +648,25 @@ enum GenerateOptions {
     case .everyChord: return "Replace notes in all \(chordCount) chords"
     case .chords(let ids) where ids.count == 1: return "Replace notes in the selected chord"
     case .chords(let ids): return "Replace notes in the \(ids.count) selected chords"
+    case .emptyChords(let count): return fillTitle(count)
     }
   }
 
-  /// `generateBass {trackId, pattern, scope?, variation, sevenths?}` (generators design G12, generate takes design
-  /// K8): `scope` holds the chord ids for a selection and is left out for every chord (the engine reads absent as
-  /// every chord); `variation` is `take`, always sent and never reduced (the engine reduces it modulo the pattern's
-  /// take count); `sevenths` is `true` when on and left out when off. No `baseRevision`.
+  /// The Fill submenu's title for `count` empty chords, worded as `scopeTitle` words every chord: "Fill the empty
+  /// chord", "Fill both empty chords", "Fill the 4 empty chords".
+  static func fillTitle(_ count: Int) -> String {
+    switch count {
+    case 1: return "Fill the empty chord"
+    case 2: return "Fill both empty chords"
+    default: return "Fill the \(count) empty chords"
+    }
+  }
+
+  /// `generateBass {trackId, pattern, scope?, fill?, variation, sevenths?}` (generators design G12, generate takes
+  /// design K8, fill the empty chords design F9): `scope` holds the chord ids for a selection and is left out for
+  /// every chord (the engine reads absent as every chord); for Fill `"fill": true` and no `scope` (the engine fills
+  /// what is empty when it applies it); `variation` is `take`, always sent and never reduced (the engine reduces it
+  /// modulo the pattern's take count); `sevenths` is `true` when on and left out when off. No `baseRevision`.
   static func command(trackId: Int, pattern: BassPattern, scope: GenerateScope, take: Int = 0,
                       sevenths: Bool = false) -> [String: Any] {
     command("generateBass", trackId: trackId, pattern: .bass(pattern), scope: scope, take: take, sevenths: sevenths)
@@ -612,11 +678,15 @@ enum GenerateOptions {
     command("generateLead", trackId: trackId, pattern: .lead(pattern), scope: scope, take: take, sevenths: sevenths)
   }
 
-  /// Both commands' shape: `variation` always, `sevenths` only when on.
+  /// Both commands' shape: `variation` always, `scope` for a selection, `fill` for Fill, `sevenths` only when on.
   private static func command(_ name: String, trackId: Int, pattern: GeneratePattern, scope: GenerateScope, take: Int,
                               sevenths: Bool) -> [String: Any] {
     var command: [String: Any] = ["cmd": name, "trackId": trackId, "pattern": pattern.wireName, "variation": take]
-    if case .chords(let ids) = scope { command["scope"] = ids }
+    switch scope {
+    case .everyChord: break
+    case .chords(let ids): command["scope"] = ids
+    case .emptyChords: command["fill"] = true
+    }
     if sevenths { command["sevenths"] = true }
     return command
   }
@@ -649,16 +719,27 @@ enum GenerateOptions {
   /// the pattern order (G10; generate takes design K1): one entry per pattern, ticked when the record names it (titled
   /// with the record's take, sending the next one); the four lead arpeggios are one Arpeggio submenu at the place of
   /// the first (ticked when it holds the ticked entry, `GenerateMenu.Item.isTicked`).
+  ///
+  /// With `fill` (the Fill submenu, fill the empty chords design F1, F5; `scope` is then `.emptyChords`): every entry
+  /// is a `.fill` row, never ticked and titled by its pattern alone, sending the pattern's stored take
+  /// (`GenerateTrackTakes.take(for:)`), never the next one and whatever was refused, and carrying `fill`'s role and
+  /// `as` (`GenerateEntry.role`, `asBefore`).
   static func items(_ family: GenerateFamily, scope: GenerateScope, chordIds: [Int], trackId: Int,
                     takes: GenerateTrackTakes, refused: [GeneratePattern: Int], sevenths: Bool,
-                    lineage: String) -> [GenerateMenu.Item] {
+                    lineage: String,
+                    fill: (role: TrackRole, asBefore: TrackGeneratedJSON?)? = nil) -> [GenerateMenu.Item] {
     let patterns: [GeneratePattern]
     switch family {
     case .bass: patterns = bassPatterns.map(GeneratePattern.bass)
     case .lead: patterns = leadPatterns.map(GeneratePattern.lead)
     }
-    /// `pattern`'s one entry: ticked, titled with the record's take, when the record names it.
+    /// `pattern`'s one entry: ticked, titled with the record's take, when the record names it; a Fill row otherwise.
     func entry(_ pattern: GeneratePattern) -> GenerateEntry {
+      if let fill {
+        return GenerateEntry(pattern: pattern, scope: scope, chordIds: chordIds, trackId: trackId,
+                             take: takes.take(for: pattern), kind: .fill, sevenths: sevenths, lineage: lineage,
+                             role: fill.role, asBefore: fill.asBefore)
+      }
       let ticked = takes.ticked.flatMap { $0.pattern == pattern ? $0 : nil }
       return GenerateEntry(pattern: pattern, scope: scope, chordIds: chordIds, trackId: trackId,
                            take: sentTake(pattern, isTicked: ticked != nil, takes: takes, refused: refused),
@@ -721,6 +802,49 @@ enum GenerateOptions {
     }
   }
 
+  /// The Fill submenu of track `trackId` (whose role is `role`) for `snapshot` (fill the empty chords design F1, F2,
+  /// F4, F5), drawn with the switch `sevenths` for the document `lineage`: nil unless the track carries `fill` with at
+  /// least one empty chord. Its entries write over `.emptyChords(fill.chords)`, carry every chord id now as their
+  /// chords (`GenerateEntry.chordIds`), the role and `fill.as`; the "as before" row from `fill.as` (no role check:
+  /// the engine names either family on any role, F4 as amended; none for a take outside 0..<takeCount), the take it
+  /// names; the pattern rows from `items` with `fill`, a section per family `role` offers, nested on an Other track
+  /// with the Walking note last in Bass line.
+  static func fillSubmenu(_ snapshot: Snapshot, trackId: Int, role: TrackRole, takes: GenerateTrackTakes,
+                          sevenths: Bool, lineage: String) -> GenerateMenu.Fill? {
+    guard let track = snapshot.track(id: trackId), let fill = track.fill, fill.chords > 0 else { return nil }
+    let scope = GenerateScope.emptyChords(fill.chords)
+    let chordIds = snapshot.events.map(\.id)
+    let families = families(for: role)
+    let nests = families.count > 1
+    // No row for a take outside 0..<takeCount (the engine never sends one): it would misstate, or overflow, its title.
+    let asBefore = fill.asBefore.flatMap { written -> GenerateEntry? in
+      guard written.take >= 0, written.take < written.takeCount else { return nil }
+      return GeneratePattern(family: written.family, wireName: written.pattern).map { pattern in
+        GenerateEntry(pattern: pattern, scope: scope, chordIds: chordIds, trackId: trackId, take: written.take,
+                      shownTake: written.take, kind: .fillAsBefore, takeCount: written.takeCount, sevenths: sevenths,
+                      lineage: lineage, role: role, asBefore: written)
+      }
+    }
+    let sections = families.map {
+      GenerateMenu.Section(family: $0, items: items($0, scope: scope, chordIds: chordIds, trackId: trackId,
+                                                    takes: takes, refused: [:], sevenths: sevenths, lineage: lineage,
+                                                    fill: (role, fill.asBefore)),
+                           note: nests && $0 == .bass ? walkingNote(loop: snapshot.progressionLoop) : nil)
+    }
+    return GenerateMenu.Fill(title: fillTitle(fill.chords), asBefore: asBefore, sections: sections)
+  }
+
+  /// The chords whose notes the roll reveals after `entry` was applied, from `snapshot`, the one current before the
+  /// send: for Fill, the chords that had no note of the entry's track anchored to them (dashed notes included). Exact,
+  /// not the engine's empty rule: a fill writes only into chords with no anchored note, and one it did not fill (a
+  /// note rings into it) still has none afterwards, so the notes anchored to them are exactly the new ones.
+  /// Otherwise the entry's own chords (`GenerateScope.chordIds`: the selection's, nil for every chord).
+  static func revealAnchors(for entry: GenerateEntry, before snapshot: Snapshot) -> Set<Int>? {
+    guard case .emptyChords = entry.scope else { return entry.scope.chordIds }
+    let anchored = snapshot.track(id: entry.trackId).map { Set($0.notes.anchor.prefix($0.notes.count)) } ?? []
+    return Set(snapshot.events.map(\.id)).subtracting(anchored)
+  }
+
   /// The menu of track `trackId`, whose role is `role`, for `snapshot`, with the Add sevenths switch `sevenths` on
   /// top: disabled with `unavailableReason` on an empty progression; otherwise the scope's group, plus every chord's
   /// when the scope is a selection (a click on the strip usually leaves a chord selected, so the whole progression
@@ -729,15 +853,16 @@ enum GenerateOptions {
   /// track's `generated`, `takes` and `recent` in `snapshot` (`GenerateTrackTakes`; the tick in both groups, generate
   /// takes design K4), `refused` the editor's refused takes of the track (`RollViewState.refusedTakes`); the Walking
   /// note when bass patterns are offered (at the end of a flat menu, as the last item of each Bass line submenu of a
-  /// nested one); the tooltip naming the kind of line.
+  /// nested one); the tooltip naming the kind of line; above the groups the Fill submenu when the track carries
+  /// `fill` (`fillSubmenu`; fill the empty chords design F1, F2), which changes neither the groups nor the value.
   /// Every entry carries the track, the switch and `lineage`, the document it is offered for
   /// (`ChordLabState.clipboardToken`; the default is for tests that load no second document).
   static func menu(_ snapshot: Snapshot, trackId: Int, role: TrackRole, refused: [GeneratePattern: Int],
                    sevenths: Bool, lineage: String = "") -> GenerateMenu {
     let families = families(for: role)
     guard isAvailable(snapshot) else {
-      return GenerateMenu(sevenths: sevenths, isEnabled: false, families: families, groups: [], walkingNote: nil,
-                          value: unavailableReason, help: unavailableReason)
+      return GenerateMenu(sevenths: sevenths, isEnabled: false, families: families, fill: nil, groups: [],
+                          walkingNote: nil, value: unavailableReason, help: unavailableReason)
     }
     let takes = snapshot.track(id: trackId).map(GenerateTrackTakes.init) ?? GenerateTrackTakes()
     let scope = scope(snapshot)
@@ -748,7 +873,7 @@ enum GenerateOptions {
     func group(_ scope: GenerateScope) -> GenerateMenu.Group {
       let chordIds: [Int]
       switch scope {
-      case .everyChord: chordIds = snapshot.events.map(\.id)
+      case .everyChord, .emptyChords: chordIds = snapshot.events.map(\.id)
       case .chords(let ids): chordIds = ids
       }
       return GenerateMenu.Group(title: scopeTitle(scope, chordCount: snapshot.events.count), sections: families.map {
@@ -765,8 +890,10 @@ enum GenerateOptions {
     }
     var groups = [group(scope)]
     if scope != .everyChord { groups.append(group(.everyChord)) }
-    return GenerateMenu(sevenths: sevenths, isEnabled: true, families: families, groups: groups,
-                        walkingNote: families.contains(.bass) && !nests ? note : nil,
+    return GenerateMenu(sevenths: sevenths, isEnabled: true, families: families,
+                        fill: fillSubmenu(snapshot, trackId: trackId, role: role, takes: takes, sevenths: sevenths,
+                                          lineage: lineage),
+                        groups: groups, walkingNote: families.contains(.bass) && !nests ? note : nil,
                         value: groups[0].title, help: help(for: families))
   }
 
@@ -783,13 +910,18 @@ enum GenerateOptions {
   /// host state load replaced the document (another lineage: not even "every chord", which any progression offers,
   /// or chord ids the new document happens to reuse, is sent), or the track was removed. A dropped click does
   /// nothing: the reopened menu shows the current choices. Nothing is resolved again at the click: that would write
-  /// something the entry the user just read did not describe.
+  /// something the entry the user just read did not describe. A Fill entry (fill the empty chords design F5) is
+  /// searched in the Fill submenu: dropped when the count of empty chords, the `as`, the chords, the switch, the role
+  /// or the document changed, or no chord is empty any more; a changed selection or refused take leaves it alone
+  /// (Fill reads neither). Which chords it fills the engine reads when it applies it.
   static func command(for entry: GenerateEntry, in snapshot: Snapshot, refused: [GeneratePattern: Int],
                       sevenths: Bool, lineage: String) -> [String: Any]? {
     guard let track = snapshot.track(id: entry.trackId) else { return nil }
     let current = menu(snapshot, trackId: track.id, role: track.role, refused: refused, sevenths: sevenths,
                        lineage: lineage)
-    return current.groups.contains { $0.entries.contains(entry) } ? entry.command : nil
+    let offered = current.groups.contains { $0.entries.contains(entry) }
+      || current.fill?.entries.contains(entry) == true
+    return offered ? entry.command : nil
   }
 }
 
@@ -851,9 +983,10 @@ enum GenerateOutcome: Equatable {
   /// refused it, so the next click on the pattern sends the one after; nil for a refused "again" (it rewrote the
   /// record's take, not a new one, so nothing is remembered and every entry sends what it sent before), a refused
   /// "Back to" or recent take (they chose a take already heard, going-back plan Made exact 10: nothing is remembered,
-  /// as for "again") and for every other outcome (an applied generate, any kind, forgets the pattern's refused take
-  /// instead,
-  /// `forgetsRefusedTake`; one that changed nothing neither remembers nor forgets).
+  /// as for "again"), a refused Fill entry (Fill rows never read a refused take: "No empty chords to fill" or a track
+  /// limit says nothing about the pattern's next take) and for every other outcome (an applied generate, any kind,
+  /// forgets the pattern's refused take instead, `forgetsRefusedTake`; one that changed nothing neither remembers nor
+  /// forgets).
   func refusedTake(for entry: GenerateEntry) -> Int? {
     self == .refused && entry.kind == .pattern ? entry.take : nil
   }

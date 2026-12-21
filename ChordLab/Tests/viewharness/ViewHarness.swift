@@ -2141,8 +2141,11 @@ extension Harness {
   /// `document`'s content revision as `revision`. Each track carries `document`'s record as `generated`, its takes as
   /// `takes` and its recent takes as `recent` (each with `takeCount`), as the engine writes them (generate takes
   /// design K16); the empty document (the first snapshot of every state) carries none of the three members, so no
-  /// entry is ticked, no group has "again", and an entry with nothing refused sends take 0.
-  func generateSnapshot(_ document: GenerateDocument = GenerateDocument(), otherRole: TrackRole = .other) -> Data {
+  /// entry is ticked, no group has "again", and an entry with nothing refused sends take 0. No track carries the
+  /// fixture's `fill` (the stub cannot derive it, and a copied one would be stale after its writes) unless `fill`
+  /// gives it, by track id, as the engine writes it (`{"chords": n, "as": {...}}`; fill the empty chords design F10).
+  func generateSnapshot(_ document: GenerateDocument = GenerateDocument(), otherRole: TrackRole = .other,
+                        fill: [Int: [String: Any]] = [:]) -> Data {
     json("snapshot-tracks.json") { object in
       var tracks = object["tracks"] as! [[String: Any]]
       var other = tracks[1]
@@ -2155,6 +2158,7 @@ extension Harness {
         if let record = document.records[id] { tracks[i]["generated"] = record.json }
         if let takes = document.takes[id] { tracks[i]["takes"] = takes }
         if let recent = document.recent[id], !recent.isEmpty { tracks[i]["recent"] = recent.map(\.json) }
+        tracks[i]["fill"] = fill[id]
       }
       object["tracks"] = tracks
       object["revision"] = document.revision
@@ -2262,15 +2266,20 @@ extension Harness {
   /// The whole generate command the editor sends for `pattern` on track `trackId` for the selection (chords 2 and 3),
   /// as `ChordLabState.send(command:)` stamps it (generators design G12; `CommandLineage`): `cmd`, `trackId`,
   /// `pattern`, `scope`, `variation` `take` (every pattern, generate takes design K8), `"sevenths": true` when
-  /// `sevenths` (no key otherwise), `lineage` the document the menu was drawn for, and `"schema": 1`.
+  /// `sevenths` (no key otherwise), `lineage` the document the menu was drawn for, and `"schema": 1`. With `fill` (a
+  /// Fill row or Fill's "as before", fill the empty chords design F9): `"fill": true` in place of `scope`.
   static func expectedGenerate(_ pattern: GeneratePattern, trackId: Int, take: Int, sevenths: Bool,
-                               lineage: String) -> [String: Any] {
+                               lineage: String, fill: Bool = false) -> [String: Any] {
     var command: [String: Any] = ["cmd": pattern.family == .bass ? "generateBass" : "generateLead",
-                                  "trackId": trackId, "pattern": pattern.wireName, "scope": [2, 3],
+                                  "trackId": trackId, "pattern": pattern.wireName,
                                   "variation": take, "lineage": lineage, "schema": 1]
+    if fill { command["fill"] = true } else { command["scope"] = [2, 3] }
     if sevenths { command["sevenths"] = true }
     return command
   }
+
+  /// Whether `entry` is one of the Fill submenu's (a pattern row or "as before").
+  static func isFill(_ entry: GenerateEntry) -> Bool { entry.kind == .fill || entry.kind == .fillAsBefore }
 
   /// Whether `sent` is exactly one message, a command (`kMsgTagCommand`) whose JSON is `expected` as a whole (the
   /// same keys and values, JSON booleans as booleans), and whose `sevenths`, when present, is a JSON boolean
@@ -2298,6 +2307,10 @@ extension Harness {
     checkGenerateUnchanged()
     checkGenerateOtherDocument()
     checkGenerateMenuMarks()
+    checkGenerateFillMenu()
+    checkGenerateFillClick()
+    checkGenerateFillStale()
+    checkGenerateFillOther()
   }
 
   /// `pattern` clicked on track `trackId`, every clicked pattern's refused take seeded (`seedRefusedTakes`): the
@@ -2588,9 +2601,9 @@ extension Harness {
 
   /// Clicks `entry` as the roll's menu item does: a pattern or Recent takes entry flips its toggle
   /// (`RollToolbar.generateToggle` with the roll's actions, as AppKit sets a menu `Toggle` to the opposite of its
-  /// check), "again" and "Back to" call the roll's generate action as their `Button` does; then checks the click sent
-  /// exactly one message, the whole generate command of the entry's pattern for the selection with variation `take`
-  /// and the lineage the menu was drawn for.
+  /// check), "again", "Back to" and the Fill entries call the roll's generate action as their `Button` does; then
+  /// checks the click sent exactly one message, the whole generate command of the entry's pattern for the selection
+  /// (for a Fill entry `"fill": true` and no scope) with variation `take` and the lineage the menu was drawn for.
   func clickGenerate(_ state: ChordLabState, _ shell: ShellStub, _ entry: GenerateEntry?, sends take: Int,
                      _ what: String) {
     guard let entry else {
@@ -2604,12 +2617,12 @@ extension Harness {
       case .pattern, .recent:
         let toggle = RollToolbar.generateToggle(entry, choose: actions.generate)
         toggle.wrappedValue = !toggle.wrappedValue
-      case .again, .previous:
+      case .again, .previous, .fill, .fillAsBefore:
         actions.generate(entry)
       }
     }
     check(Self.isOnly(sent, Self.expectedGenerate(entry.pattern, trackId: entry.trackId, take: take, sevenths: false,
-                                                  lineage: lineage)),
+                                                  lineage: lineage, fill: Self.isFill(entry))),
           "\(what): one message, the command with variation \(take) (\(Self.describe(sent)))")
   }
 
@@ -2630,16 +2643,18 @@ extension Harness {
     (menu?.items ?? []).filter { $0.title == "Recent takes" && $0.state == .off }.compactMap(\.submenu)
   }
 
-  /// Invokes the native item for the first scope by title and checks the whole command, including the wire take.
+  /// Invokes the native item for the first scope by title and checks the whole command, including the wire take;
+  /// `fill` for an item of the Fill submenu (`"fill": true`, no scope).
   func clickGenerateItem(_ menu: NSMenu?, title: String, state: ChordLabState, shell: ShellStub,
-                         pattern: GeneratePattern, trackId: Int, sends take: Int, _ what: String) {
+                         pattern: GeneratePattern, trackId: Int, sends take: Int, fill: Bool = false, _ what: String) {
     guard let menu, let index = menu.items.firstIndex(where: { $0.title == title }) else {
       check(false, "\(what): the menu draws \"\(title)\"")
       return
     }
     let lineage = state.clipboardToken
     let sent = messages(shell) { menu.performActionForItem(at: index) }
-    let expected = Self.expectedGenerate(pattern, trackId: trackId, take: take, sevenths: false, lineage: lineage)
+    let expected = Self.expectedGenerate(pattern, trackId: trackId, take: take, sevenths: false, lineage: lineage,
+                                         fill: fill)
     check(Self.isOnly(sent, expected), "\(what): one command with variation \(take) (\(Self.describe(sent)))")
   }
 
@@ -2999,5 +3014,184 @@ extension Harness {
             && familyTitles(state, 1) == [[nil], [nil]] && toggledTitles(state, 1) == ["Riff · take 1 of 64"],
           "marks 3: on the flat Bass menu the ticked section draws no submenu title "
             + "(\(describeFamilyTitles(state, 1))); Riff's own toggle carries the check (\(toggledTitles(state, 1)))")
+  }
+}
+
+// MARK: - Fill the empty chords (fill the empty chords plan Task 6)
+
+extension Harness {
+  /// A track's `fill` as the engine writes it (fill the empty chords design F10): `chords` empty chords and, when
+  /// given, the take `as` names.
+  static func fillJSON(_ chords: Int, as written: GenerateDocument.Record? = nil) -> [String: Any] {
+    var fill: [String: Any] = ["chords": chords]
+    if let written { fill["as"] = written.json }
+    return fill
+  }
+
+  /// The submenu of `menu`'s top-level item titled `title`; nil when it draws none.
+  func submenu(_ menu: NSMenu?, _ title: String) -> NSMenu? {
+    menu?.items.first { $0.title == title }?.submenu
+  }
+
+  /// The nine bass patterns' menu titles, in menu order.
+  static var bassMenuTitles: [String] { GenerateOptions.bassPatterns.map(\.title) }
+
+  /// `snapshot` (JSON) with one more active note on track `trackId`: what the engine's snapshot carries after a fill
+  /// wrote that note.
+  static func adding(noteId id: Int, pitch: Int, start: Int, length: Int, anchor: Int, trackId: Int,
+                     to snapshot: Data) -> Data {
+    guard var object = try? JSONSerialization.jsonObject(with: snapshot) as? [String: Any],
+          var tracks = object["tracks"] as? [[String: Any]],
+          let i = tracks.firstIndex(where: { ($0["id"] as? Int) == trackId }),
+          var notes = tracks[i]["notes"] as? [String: [Any]] else { return snapshot }
+    for (key, value) in [("id", id), ("pitch", pitch), ("start", start), ("length", length), ("velocity", 100),
+                         ("anchor", anchor), ("offset", 0)] as [(String, Any)] {
+      notes[key, default: []].append(value)
+    }
+    notes["active", default: []].append(true)
+    tracks[i]["notes"] = notes
+    object["tracks"] = tracks
+    return (try? JSONSerialization.data(withJSONObject: object)) ?? snapshot
+  }
+
+  /// Bass (1) with `fill {chords 1, as riff take 2 of 64}`, built through `NSHostingMenu`: under Add sevenths (only a
+  /// divider between) a "Fill the empty chord" submenu, holding "Riff, take 3, as before", a separator, then the nine
+  /// bass rows, none checked; the Replace group follows as it does without Fill. No Fill on a track without `fill`.
+  func checkGenerateFillMenu() {
+    print("  -- the Fill submenu")
+    let (state, _) = generateState()
+    let plain = menuTitles(nativeGenerateMenu(state, 1))
+    check(!plain.contains { $0.hasPrefix("Fill") }, "fill menu: without `fill` the menu draws no Fill item (\(plain))")
+    let riff = GenerateDocument.Record(family: "bass", pattern: "riff", take: 2, takeCount: 64)
+    state.applySnapshot(json: generateSnapshot(fill: [1: Self.fillJSON(1, as: riff)]))
+    let native = nativeGenerateMenu(state, 1)
+    let titles = menuTitles(native)
+    let replaceTitle = "Replace notes in the 2 selected chords"
+    guard let sevenths = titles.firstIndex(of: "Add sevenths"), let fill = titles.firstIndex(of: "Fill the empty chord"),
+          let replace = titles.firstIndex(of: replaceTitle), let plainReplace = plain.firstIndex(of: replaceTitle),
+          sevenths < fill, fill < replace else {
+      check(false, "fill menu: Add sevenths, then \"Fill the empty chord\", then the Replace group (\(titles))")
+      return
+    }
+    check(native?.items[(sevenths + 1)..<fill].allSatisfy(\.isSeparatorItem) == true,
+          "fill menu: only a divider between Add sevenths and the Fill submenu (\(titles[(sevenths + 1)..<fill]))")
+    let items = submenu(native, "Fill the empty chord")?.items ?? []
+    check(items.map(\.title) == ["Riff, take 3, as before", ""] + Self.bassMenuTitles
+            && items[1].isSeparatorItem && items.allSatisfy { $0.state == .off && $0.submenu == nil },
+          "fill menu: inside it \"Riff, take 3, as before\", a separator, then the nine bass rows, none checked "
+            + "(\(items.map { "\($0.title)\($0.state == .on ? " [on]" : "")" }))")
+    check(Array(titles[replace...]) == Array(plain[plainReplace...]),
+          "fill menu: the Replace group and everything after it are drawn as without Fill")
+    check(!menuTitles(nativeGenerateMenu(state, 2)).contains { $0.hasPrefix("Fill") },
+          "fill menu: Lead (2), which this snapshot gives no `fill`, draws no Fill item")
+  }
+
+  /// Bass (1), the record Riff take 3 (wire 2) after an undo, Riff's stored take 4 (wire 3), `fill {chords 1, as the
+  /// record}`: three Riff actions that each send another take. The Fill submenu's Riff row sends its stored take, 3,
+  /// with `"fill": true` and no scope, and refused remembers no take; the ticked Replace Riff row sends 4 with the
+  /// selection's scope; "Riff, take 3, as before" sends 2, `"fill": true`; the stub answers with a snapshot without
+  /// `fill` and one new note on chord 4: the next menu has no Fill item, and the roll, its viewport narrow with chord
+  /// 4 outside it, scrolls to `revealedScroll` of that note alone.
+  func checkGenerateFillClick() {
+    print("  -- a Fill click")
+    let box = GenerateAnswerBox()
+    let (state, shell) = generateState(box: box)
+    let riff = GenerateDocument.Record(family: "bass", pattern: "riff", take: 2, takeCount: 64)
+    box.document = GenerateDocument(records: [1: riff], takes: [1: ["bass": ["riff": 3]]], recent: [1: [riff]],
+                                    revision: 16)
+    state.applySnapshot(json: generateSnapshot(box.document, fill: [1: Self.fillJSON(1, as: riff)]))
+    var refuse = true
+    let pitch = 28, start = 9 * 960   // chord 4 starts at beat 9
+    shell.onCommand = { [weak state, unowned self] message in
+      guard let state, Self.isGenerate(message) else { return }
+      if refuse {
+        state.applyError(json: Data(#"{"schema":1,"error":"a track holds at most 1024 notes"}"#.utf8))
+        return
+      }
+      box.document.apply(message.json ?? [:])
+      state.applySnapshot(json: Self.adding(noteId: 99, pitch: pitch, start: start, length: 960, anchor: 4, trackId: 1,
+                                            to: generateSnapshot(box.document)))
+    }
+    let errors = state.errorSerial
+    clickGenerateItem(submenu(nativeGenerateMenu(state, 1), "Fill the empty chord"), title: "Riff", state: state,
+                      shell: shell, pattern: .bass(.riff), trackId: 1, sends: 3, fill: true,
+                      "fill click: the Fill submenu's Riff row sends its stored take, 3")
+    check(state.errorSerial == errors + 1 && refusedTakes(state).isEmpty,
+          "fill click: the refused Fill row remembers no take (\(refusedTakes(state)))")
+    clickGenerateItem(nativeGenerateMenu(state, 1), title: "Riff · take 3 of 64", state: state, shell: shell,
+                      pattern: .bass(.riff), trackId: 1, sends: 4,
+                      "fill click: the ticked Replace Riff row sends the next take, 4, over the selection")
+
+    let viewport = CGSize(width: 300, height: 200)
+    state.setRollViewport(trackId: 1, viewport)
+    let before = state.rollState(trackId: 1)
+    let chord4 = 9 * before.pxPerBeat
+    check(chord4 < before.scroll.x || chord4 >= before.scroll.x + viewport.width,
+          String(format: "fill click: chord 4 (x %.0f) starts outside the viewport (%.0f..<%.0f)", chord4,
+                 before.scroll.x, before.scroll.x + viewport.width))
+    refuse = false
+    clickGenerateItem(submenu(nativeGenerateMenu(state, 1), "Fill the empty chord"), title: "Riff, take 3, as before",
+                      state: state, shell: shell, pattern: .bass(.riff), trackId: 1, sends: 2, fill: true,
+                      "fill click: \"Riff, take 3, as before\" sends Riff's take 3")
+    check(generateMenu(state, trackId: 1)?.fill == nil
+            && !menuTitles(nativeGenerateMenu(state, 1)).contains { $0.hasPrefix("Fill") },
+          "fill click: the snapshot after the fill has no `fill`, and the next menu no Fill item")
+    var expected = before
+    if let timing = state.rollTiming {
+      expected.reveal(RollNoteSpan(pitches: pitch...pitch, firstStart: start), viewport: viewport, timing: timing)
+    }
+    let after = state.rollState(trackId: 1).scroll
+    check(after == expected.scroll && after != before.scroll,
+          "fill click: the roll scrolled to the new note alone (\(before.scroll) -> \(after), expected "
+            + "\(expected.scroll))")
+  }
+
+  /// An entry drawn for "Fill both empty chords" clicked after the snapshot says one chord is empty sends nothing,
+  /// and so does one clicked after a lineage change; the entry of the menu drawn now sends.
+  func checkGenerateFillStale() {
+    print("  -- a stale Fill click")
+    do {
+      let (state, shell) = generateState()
+      state.applySnapshot(json: generateSnapshot(fill: [1: Self.fillJSON(2)]))
+      let drawn = generateMenu(state, trackId: 1)?.fill
+      check(drawn?.title == "Fill both empty chords" && drawn?.asBefore == nil,
+            "fill stale: the menu drawn for two empty chords reads \"Fill both empty chords\" (\(drawn?.title ?? "none"))")
+      state.applySnapshot(json: generateSnapshot(fill: [1: Self.fillJSON(1)]))
+      let sent = messages(shell) { if let entry = drawn?.entries.first { state.generate(entry) } }
+      check(drawn?.entries.first != nil && sent.isEmpty,
+            "fill stale: clicked after one chord is left, it sends nothing (\(Self.describe(sent)))")
+      clickGenerate(state, shell, generateMenu(state, trackId: 1)?.fill?.entries.first, sends: 0,
+                    "fill stale: the Roots row of the menu drawn now sends")
+    }
+    do {
+      let (state, shell) = generateState()
+      state.applySnapshot(json: generateSnapshot(fill: [1: Self.fillJSON(2)]))
+      let drawn = generateMenu(state, trackId: 1)?.fill?.entries.first
+      state.clipboardToken = "doc-2"
+      state.applySnapshot(json: generateSnapshot(fill: [1: Self.fillJSON(2)]))
+      let sent = messages(shell) { if let drawn { state.generate(drawn) } }
+      check(drawn != nil && sent.isEmpty,
+            "fill stale: clicked after another document was loaded, it sends nothing (\(Self.describe(sent)))")
+    }
+  }
+
+  /// The Other track (3) with `fill {chords 3}`: its Fill submenu holds "Lead line" then "Bass line" (no "as before",
+  /// no divider); Lead line the lead rows with the Arpeggio submenu of directions; Bass line the nine bass rows, then
+  /// the Walking note last.
+  func checkGenerateFillOther() {
+    print("  -- Fill on the Other track")
+    let (state, _) = generateState()
+    state.applySnapshot(json: generateSnapshot(fill: [3: Self.fillJSON(3)]))
+    let fill = submenu(nativeGenerateMenu(state, 3), "Fill the 3 empty chords")
+    check(fill?.items.map(\.title) == ["Lead line", "Bass line"],
+          "fill other: \"Fill the 3 empty chords\" holds Lead line then Bass line (\(fill?.items.map(\.title) ?? []))")
+    let lead = submenu(fill, "Lead line")?.items.filter { !$0.isSeparatorItem }.map(\.title) ?? []
+    let arpeggio = submenu(submenu(fill, "Lead line"), "Arpeggio")?.items.map(\.title) ?? []
+    check(lead == ["Motif", "Pentatonic riff", "Held tone", "Colour tone", "Guide tones", "Arpeggio", "Stepwise",
+                   "Follow feel"] && arpeggio == ["Up", "Down", "Up and down", "Broken"],
+          "fill other: Lead line holds the lead rows, the Arpeggio submenu its directions (\(lead), \(arpeggio))")
+    let bass = submenu(fill, "Bass line")?.items.filter { !$0.isSeparatorItem }.map(\.title) ?? []
+    check(bass == Self.bassMenuTitles + [GenerateOptions.walkingNote(loop: true)],
+          "fill other: Bass line holds the nine bass rows, then the Walking note last (\(bass))")
   }
 }
