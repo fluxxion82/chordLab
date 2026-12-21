@@ -86,6 +86,17 @@ bool generatedIsCurrent(const Document& doc, const Track& track) {
     return noteFingerprint(track.notes, track.generated->chordIds) == track.generated->fingerprint;
 }
 
+std::optional<RecentTake> fillAsBefore(const Track& track, bool recordIsCurrent) {
+    if (recordIsCurrent) {
+        const GeneratedRecord& record = *track.generated;
+        return RecentTake{record.family, record.pattern, record.take};
+    }
+    if (track.recent.count > 0) {
+        return track.recent.entries.front();
+    }
+    return std::nullopt;
+}
+
 std::vector<std::int32_t> chordBoundaryTicks(const Document& doc) {
     std::vector<std::int32_t> ticks;
     ticks.reserve(doc.events.size() + 1);
@@ -151,6 +162,46 @@ bool noteActive(const ChordTimeline& timeline, const TrackNote& note) {
 
 bool noteActive(const Document& doc, const TrackNote& note) {
     return noteActive(chordTimeline(doc), note);
+}
+
+std::vector<int> soundingChordIds(const Track& track, const ChordTimeline& timeline) {
+    const std::size_t chords = timeline.eventIds.size();
+    std::vector<bool> has(chords, false);
+    for (const TrackNote& note : track.notes) {
+        if (!noteActive(timeline, note)) continue;
+        const std::int64_t start = noteStart(timeline, note);
+        const std::int64_t end = start + note.lengthTicks;
+        std::size_t i = static_cast<std::size_t>(timeline.indexOf(note.anchorEventId));
+        // The anchor chord: an active note starts in it, so it overlaps it whenever it has a length.
+        if (std::min<std::int64_t>(end, timeline.boundaries[i + 1]) - start >= 1) has[i] = true;
+        while (i + 1 < chords && timeline.boundaries[i + 1] < end) {
+            ++i;
+            has[i] = true;
+        }
+    }
+    std::vector<int> out;
+    for (std::size_t i = 0; i < chords; ++i) {
+        if (has[i]) out.push_back(timeline.eventIds[i]);
+    }
+    return out;
+}
+
+std::vector<int> emptyChordIds(const Track& track, const ChordTimeline& timeline) {
+    const std::size_t chords = timeline.eventIds.size();
+    std::vector<bool> occupied(chords, false);
+    for (const TrackNote& note : track.notes) {
+        const int index = timeline.indexOf(note.anchorEventId);
+        assert(index >= 0);
+        occupied[static_cast<std::size_t>(index)] = true;
+    }
+    for (int id : soundingChordIds(track, timeline)) {
+        occupied[static_cast<std::size_t>(timeline.indexOf(id))] = true;
+    }
+    std::vector<int> out;
+    for (std::size_t i = 0; i < chords; ++i) {
+        if (!occupied[i]) out.push_back(timeline.eventIds[i]);
+    }
+    return out;
 }
 
 void sortTrackNotes(std::vector<TrackNote>& notes, const ChordTimeline& timeline) {

@@ -389,7 +389,9 @@ struct RollToolbar: View, Equatable {
   }()
 
   /// Generate ▸ (`GenerateOptions.menu`, generators design G10): first the checkable Add sevenths, in a section of its
-  /// own, bound to `GenerateMenu.sevenths` and `actions.setGenerateSevenths`; then a header per group naming what it
+  /// own, bound to `GenerateMenu.sevenths` and `actions.setGenerateSevenths`; then, when the track has notes and an
+  /// empty chord, the Fill submenu (`GenerateMenu.fill`, fill the empty chords design F1: its "as before" button and a
+  /// divider, then the families as below, every row a plain button); then a header per group naming what it
   /// replaces; under it the items of the track's one family listed flat, or, when the track offers two
   /// (`nestsFamilies`, an Other track), a submenu per family ("Lead line", "Bass line", its title ending in the
   /// trailing check mark when it holds the ticked entry, `Self.generateFamilyTitle`): a pattern entry as a checkable
@@ -432,27 +434,29 @@ struct RollToolbar: View, Equatable {
     .accessibilityValue(generate.value)
   }
 
-  /// The items shared by both Generate menu buttons. Each scope draws its families, then "again", "Back to"
-  /// (generate takes design K14) and the Recent takes submenu (generate takes design K15) when offered.
+  /// The items shared by both Generate menu buttons. Under Add sevenths the Fill submenu when offered (fill the empty
+  /// chords design F1: "Fill both empty chords", its "as before" row and a divider first, then the families as a
+  /// group draws them). Each scope draws its families, then "again", "Back to" (generate takes design K14) and the
+  /// Recent takes submenu (generate takes design K15) when offered.
   @ViewBuilder static func generateMenuItems(_ generate: GenerateMenu, actions: RollToolbarActions) -> some View {
     Section {
       Toggle("Add sevenths", isOn: Binding(get: { generate.sevenths },
                                            set: { actions.setGenerateSevenths($0) }))
     }
+    if let fill = generate.fill {
+      Section {
+        Menu(fill.title) {
+          if let asBefore = fill.asBefore {
+            generateEntry(asBefore, choose: actions.generate)
+            Divider()
+          }
+          generateSections(fill.sections, nests: generate.nestsFamilies, choose: actions.generate)
+        }
+      }
+    }
     ForEach(generate.groups) { group in
       Section(group.title) {
-        ForEach(group.sections) { section in
-          if let title = generateFamilyTitle(section, nests: generate.nestsFamilies) {
-            Menu(title) {
-              generateItems(section.items, choose: actions.generate)
-              if let note = section.note {
-                Section { Text(note) }
-              }
-            }
-          } else {
-            generateItems(section.items, choose: actions.generate)
-          }
-        }
+        generateSections(group.sections, nests: generate.nestsFamilies, choose: actions.generate)
         if let again = group.again {
           generateEntry(again, choose: actions.generate)
         }
@@ -468,6 +472,24 @@ struct RollToolbar: View, Equatable {
     }
     if let note = generate.walkingNote {
       Section { Text(note) }
+    }
+  }
+
+  /// A group's (or Fill's) family sections: each in its own "Lead line" / "Bass line" submenu, the Walking note last
+  /// inside Bass line, when the menu nests its families (`generateFamilyTitle`); listed flat otherwise.
+  @ViewBuilder private static func generateSections(_ sections: [GenerateMenu.Section], nests: Bool,
+                                                    choose: @escaping @MainActor (GenerateEntry) -> Void) -> some View {
+    ForEach(sections) { section in
+      if let title = generateFamilyTitle(section, nests: nests) {
+        Menu(title) {
+          generateItems(section.items, choose: choose)
+          if let note = section.note {
+            Section { Text(note) }
+          }
+        }
+      } else {
+        generateItems(section.items, choose: choose)
+      }
     }
   }
 
@@ -493,14 +515,15 @@ struct RollToolbar: View, Equatable {
   /// take 3 of 64, wrote the current notes"); any change of the toggle, on or off, is one click and chooses the
   /// entry, and the tick moves only with the snapshot that follows (`generateToggle`). A Recent takes item likewise
   /// (K15: on when it names the record's pattern and take, "Riff · take 12, wrote the current notes"). "Again" and
-  /// "Back to" (K14) as plain buttons.
+  /// "Back to" (K14) as plain buttons, and so every Fill row and Fill's "as before" (fill the empty chords design F1:
+  /// never ticked, so never a check to read).
   @ViewBuilder private static func generateEntry(_ entry: GenerateEntry,
                                                  choose: @escaping @MainActor (GenerateEntry) -> Void) -> some View {
     switch entry.kind {
     case .pattern, .recent:
       Toggle(entry.menuTitle, isOn: generateToggle(entry, choose: choose))
         .accessibilityLabel(entry.accessibilityLabel)
-    case .again, .previous:
+    case .again, .previous, .fill, .fillAsBefore:
       Button(entry.menuTitle) { choose(entry) }
     }
   }

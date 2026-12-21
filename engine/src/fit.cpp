@@ -93,30 +93,6 @@ FitNotes countingNotes(const Document& doc, const Track& track, const ChordTimel
     return result;
 }
 
-/// `chordsWithNotes` on a timeline already built. An active note starts inside its anchor chord, so each note is
-/// walked forward from there while the next boundary lies below its end: every note costs the chords it reaches.
-std::vector<int> chordIdsWithNotes(const Track& track, const ChordTimeline& timeline) {
-    const std::size_t chords = timeline.eventIds.size();
-    std::vector<bool> has(chords, false);
-    for (const TrackNote& note : track.notes) {
-        if (!noteActive(timeline, note)) continue;
-        const std::int64_t start = noteStart(timeline, note);
-        const std::int64_t end = start + note.lengthTicks;
-        std::size_t i = static_cast<std::size_t>(timeline.indexOf(note.anchorEventId));
-        // The anchor chord: an active note starts in it, so it overlaps it whenever it has a length.
-        if (std::min<std::int64_t>(end, timeline.boundaries[i + 1]) - start >= 1) has[i] = true;
-        while (i + 1 < chords && timeline.boundaries[i + 1] < end) {
-            ++i;
-            has[i] = true;
-        }
-    }
-    std::vector<int> out;
-    for (std::size_t i = 0; i < chords; ++i) {
-        if (has[i]) out.push_back(timeline.eventIds[i]);
-    }
-    return out;
-}
-
 /// A pitch class of the counting notes and its summed weight.
 struct ClassWeight {
     int pc;
@@ -204,7 +180,7 @@ FitNotes fitNotes(const Document& doc, int trackId, int eventId, const NoteSelec
 std::vector<int> chordsWithNotes(const Document& doc, int trackId) {
     const Track* track = findTrack(doc, trackId);
     if (track == nullptr) return {};
-    return chordIdsWithNotes(*track, chordTimeline(doc));
+    return soundingChordIds(*track, chordTimeline(doc));
 }
 
 int fitOpening(const Document& doc, int trackId, const NoteSelection& selection, int anchorEventId) {
@@ -220,7 +196,7 @@ int fitOpening(const Document& doc, int trackId, const NoteSelection& selection,
             }
         }
     }
-    const std::vector<int> withNotes = chordIdsWithNotes(*track, timeline);
+    const std::vector<int> withNotes = soundingChordIds(*track, timeline);
     if (withNotes.empty()) return kNoEventId;
     if (std::find(withNotes.begin(), withNotes.end(), anchorEventId) != withNotes.end()) return anchorEventId;
     return withNotes.front();
@@ -268,7 +244,7 @@ std::optional<FitList> fitChords(const Document& doc, const FitTarget& target, c
     if (index < 0) return std::nullopt;
     const std::size_t at = static_cast<std::size_t>(index);
 
-    FitList list{target.trackId, target.eventId, chordIdsWithNotes(*track, timeline), 0, false, {}};
+    FitList list{target.trackId, target.eventId, soundingChordIds(*track, timeline), 0, false, {}};
     if (std::find(list.targets.begin(), list.targets.end(), target.eventId) == list.targets.end()) {
         const auto later = std::find_if(list.targets.begin(), list.targets.end(),
                                         [&](int id) { return timeline.indexOf(id) > index; });

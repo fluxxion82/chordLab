@@ -1133,8 +1133,11 @@ class ChordLabState: NSObject, ObservableObject {
   /// Recent takes item remembers nothing; an applied generate, these three included, forgets the pattern's refused
   /// take (`GenerateOutcome.forgetsRefusedTake`); an accepted generate that changed nothing (the revision did not
   /// move, clarification 8) neither remembers nor forgets. Only an applied generate reveals what was written: the
-  /// track's active notes in the entry's chords (every chord's for a whole-progression entry), from the snapshot
-  /// current now (`RollViewState.reveal`); nothing scrolls when those chords hold no active note.
+  /// track's active notes in the entry's chords (every chord's for a whole-progression entry; for Fill, the chords
+  /// that had no note of the track before the send, `GenerateOptions.revealAnchors(for:before:)`, so only the new
+  /// notes), from the snapshot current now (`RollViewState.reveal`); nothing scrolls when those chords hold no active
+  /// note. A Fill entry (fill the empty chords design F5) sends `"fill": true` and no scope; a refused one remembers
+  /// no take.
   @MainActor func generate(_ entry: GenerateEntry) {
     let trackId = entry.trackId
     guard let snapshot,
@@ -1144,6 +1147,7 @@ class ChordLabState: NSObject, ObservableObject {
     let snapshots = snapshotSerial
     let revision = snapshot.revision
     let lineage = clipboardToken
+    let anchors = GenerateOptions.revealAnchors(for: entry, before: snapshot)
     send(command: command)
     let outcome = GenerateOutcome(errorsBefore: errors, errorsAfter: errorSerial, snapshotsBefore: snapshots,
                                   snapshotsAfter: snapshotSerial, revisionBefore: revision,
@@ -1155,7 +1159,7 @@ class ChordLabState: NSObject, ObservableObject {
       editRoll(trackId: trackId) { state, _, _ in state.refusedTakes[entry.pattern] = nil }
     }
     guard outcome.reveals, let written = self.snapshot?.track(id: trackId),
-          let span = RollNoteSpan(notes: written.notes, anchors: entry.scope.chordIds) else { return }
+          let span = RollNoteSpan(notes: written.notes, anchors: anchors) else { return }
     editRoll(trackId: trackId) { $0.reveal(span, viewport: $1, timing: $2) }
   }
 

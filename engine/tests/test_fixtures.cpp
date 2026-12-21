@@ -2,12 +2,11 @@
 // Swift side decodes; this test builds the same documents through the public API and compares the engine's
 // output with them byte for byte, so a change to the wire format has to update the fixtures on purpose.
 //
-// To regenerate after a deliberate contract change:
-//     CHORDLAB_UPDATE_FIXTURES=1 build/engine_tests -tc="golden fixtures*"
-// (the test rewrites the files, still passes, and a second run without the variable proves equality).
-// snapshot-generated.json and state-generated.json have a test case each, so either can be written alone by naming
-// exactly that test case with -tc (update mode rewrites whatever the filter selects).
-//
+// To regenerate after a deliberate contract change, name exactly one test case:
+//     CHORDLAB_UPDATE_FIXTURES=1 build/engine_tests -tc="<the test case>"
+// Then run the same case with CHORDLAB_UPDATE_FIXTURES=0 to prove equality. The generated and fill fixtures have
+// individual test cases so they can be written on their own.
+
 // The four link-state-*.json files are `linkStateJson` of views of real registries and endpoints (link.h), built
 // with fixed instance ids, fixed lineages, a counting uid generator and a registry clock the test drives, so they
 // are the same on every run.
@@ -34,8 +33,11 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iterator>
@@ -258,6 +260,29 @@ std::string snapshotGenerated() {
     return snapshotOf(generatedFixtureStore());
 }
 
+/// The Fill fixture (fill design F10): Walking is current, Motif is stale, a hand note rings into chord 2,
+/// and the last track is empty. The two generated tracks have two chords appended after their writes.
+DocumentStore fillFixtureStore() {
+    DocumentStore store;
+    REQUIRE(store.appendChord(chordOf(0, "maj"), 4.0) == 1);
+    REQUIRE(store.appendChord(chordOf(9, "min"), 4.0) == 2);
+    REQUIRE(store.appendChord(chordOf(5, "maj"), 4.0) == 3);
+    REQUIRE(store.appendChord(chordOf(7, "maj"), 4.0) == 4);
+    REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+    REQUIRE(store.addTrack(TrackRole::Lead) == 2);
+    REQUIRE(store.addTrack(TrackRole::Other) == 3);
+    REQUIRE(store.addTrack(TrackRole::Bass) == 4);
+    REQUIRE(store.generateBass(1, BassPattern::Walking, {}));
+    REQUIRE(store.generateLead(2, LeadPattern::Motif, {}, GenerateOptions{2}));
+    const TrackNote first = store.doc().tracks.at(1).notes.at(0);
+    REQUIRE(store.updateNotes(2, {NoteEdit{first.id, first.pitch + 1, {}, {}, {}}}));
+    REQUIRE(store.appendChord(chordOf(0, "maj"), 4.0) == 5);
+    REQUIRE(store.appendChord(chordOf(9, "min"), 4.0) == 6);
+    REQUIRE(store.insertNotes(3, {NoteSpec{60, 0, 8 * kFeelTicksPerBeat}}).size() == 1);
+    store.setNoteSelection(kNoTrackId, {});
+    return store;
+}
+
 }  // namespace
 
 TEST_CASE("golden fixtures: snapshots and state match the committed files byte for byte") {
@@ -289,6 +314,76 @@ TEST_CASE("golden fixtures: snapshot-generated.json matches the committed file b
 
 TEST_CASE("golden fixtures: state-generated.json matches the committed file byte for byte") {
     checkGolden("state-generated.json", stateGenerated());
+}
+
+TEST_CASE("golden fixtures: snapshot-fill.json matches the committed file byte for byte") {
+    const std::string text = snapshotOf(fillFixtureStore());
+    checkGolden("snapshot-fill.json", text);
+    const json tracks = json::parse(text).at("tracks");
+    REQUIRE(tracks.size() == 4);
+    CHECK(tracks.at(0).at("fill") == json{{"chords", 2},
+                                          {"as", {{"family", "bass"}, {"pattern", "walking"}, {"take", 0}, {"takeCount", 12}}}});
+    CHECK(tracks.at(1).at("fill") == json{{"chords", 2},
+                                          {"as", {{"family", "lead"}, {"pattern", "motif"}, {"take", 2}, {"takeCount", 64}}}});
+    CHECK(tracks.at(2).at("fill") == json{{"chords", 4}});
+    CHECK_FALSE(tracks.at(3).contains("fill"));
+}
+
+TEST_CASE("golden fixtures: every snapshot fixture's fill matches the empty chords its notes leave") {
+    for (const auto& entry : std::filesystem::directory_iterator(kFixtureDir)) {
+        const std::string name = entry.path().filename().string();
+        if (name.compare(0, 9, "snapshot-") != 0 || entry.path().extension() != ".json") continue;
+        CAPTURE(name);
+        std::string text;
+        REQUIRE(readFile(name, text));
+        const json snap = json::parse(text);
+        const auto tracks = snap.find("tracks");
+        if (tracks == snap.end() || tracks->empty()) continue;  // includes the Phase 1 snapshot, before tracks
+
+        const int ticksPerBeat = snap.at("ticksPerBeat").get<int>();
+        const json& events = snap.at("events");
+        for (const json& track : *tracks) {
+            CAPTURE(track.at("id"));
+            const json& notes = track.at("notes");
+            const json& anchors = notes.at("anchor");
+            const json& starts = notes.at("start");
+            const json& lengths = notes.at("length");
+            const json& active = notes.at("active");
+            REQUIRE(starts.size() == anchors.size());
+            REQUIRE(lengths.size() == anchors.size());
+            REQUIRE(active.size() == anchors.size());
+
+            std::size_t empty = 0;
+            double beat = 0.0;
+            std::int64_t from = 0;
+            for (const json& event : events) {
+                beat += event.at("lengthBeats").get<double>();
+                const std::int64_t to = std::llround(beat * ticksPerBeat);
+                bool occupied = false;
+                for (std::size_t i = 0; i < anchors.size(); ++i) {
+                    const auto start = starts.at(i).get<std::int64_t>();
+                    const auto end = start + lengths.at(i).get<std::int64_t>();
+                    if (anchors.at(i) == event.at("id") ||
+                        (active.at(i).get<bool>() && start < to && from < end)) {
+                        occupied = true;
+                        break;
+                    }
+                }
+                if (!occupied) ++empty;
+                from = to;
+            }
+
+            const auto fill = track.find("fill");
+            const bool offered = !anchors.empty() && empty != 0;
+            CHECK((fill != track.end()) == offered);
+            if (fill != track.end()) {
+                CHECK(fill->at("chords") == empty);
+                if (!track.contains("generated") && !track.contains("recent")) {
+                    CHECK_FALSE(fill->contains("as"));
+                }
+            }
+        }
+    }
 }
 
 TEST_CASE("golden fixtures: snapshot-contrary.json matches the committed file byte for byte") {

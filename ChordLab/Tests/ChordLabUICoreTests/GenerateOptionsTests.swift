@@ -71,6 +71,23 @@ final class GenerateOptionsTests: XCTestCase {
     }
   }
 
+  /// Track `trackId`'s `fill` as the engine writes it (fill design F10): `chords` empty chords and, when given, `as`
+  /// `(family, pattern, take, takeCount)`. The fixture's own: Bass 1 `{chords 1}`, Lead 2 `{chords 2}`, no `as`.
+  private func filling(_ chords: Int, as written: (String, String, Int, Int)? = nil, on trackId: Int) -> Patch {
+    track(trackId) { track in
+      var fill: [String: Any] = ["chords": chords]
+      if let written {
+        fill["as"] = ["family": written.0, "pattern": written.1, "take": written.2, "takeCount": written.3]
+      }
+      track["fill"] = fill
+    }
+  }
+
+  /// Track `trackId` without `fill`: every chord holds a note of it, or it has none.
+  private func noFill(on trackId: Int) -> Patch {
+    track(trackId) { $0.removeValue(forKey: "fill") }
+  }
+
   private func all(_ patches: Patch...) -> Patch {
     { object in for patch in patches { patch(&object) } }
   }
@@ -1688,6 +1705,358 @@ final class GenerateOptionsTests: XCTestCase {
     XCTAssertNil(GenerateScope.everyChord.chordIds)
     XCTAssertEqual(GenerateScope.chords([3, 1]).chordIds, [1, 3])
     XCTAssertEqual(GenerateEntry(pattern: .bass(.roots), scope: .chords([2]), trackId: 1).scope.chordIds, [2])
+  }
+
+  // MARK: - Fill the empty chords (fill design F1-F7, F10, F11; plan D7, Task 5)
+
+  /// The Fill submenu of track `trackId`'s menu in `snapshot`; fails when the menu has none.
+  private func fillMenu(_ snapshot: Snapshot, trackId: Int, refused: [GeneratePattern: Int] = [:],
+                        sevenths: Bool = false, lineage: String = "",
+                        file: StaticString = #filePath, line: UInt = #line) throws -> GenerateMenu.Fill {
+    try XCTUnwrap(try menu(snapshot, trackId: trackId, refused: refused, sevenths: sevenths, lineage: lineage).fill,
+                  "track \(trackId) offers Fill", file: file, line: line)
+  }
+
+  /// The lead family's items as `shape` reads them: the Arpeggio submenu by its directions.
+  private let leadShape = ["Motif", "Pentatonic riff", "Held tone", "Colour tone", "Guide tones",
+                           "Arpeggio > Up | Down | Up and down | Broken", "Stepwise", "Follow feel"]
+
+  func testTheFillTitleCountsTheEmptyChords() throws {
+    XCTAssertEqual(GenerateOptions.fillTitle(1), "Fill the empty chord")
+    XCTAssertEqual(GenerateOptions.fillTitle(2), "Fill both empty chords")
+    XCTAssertEqual(GenerateOptions.fillTitle(4), "Fill the 4 empty chords")
+    for (count, title) in [(1, "Fill the empty chord"), (2, "Fill both empty chords"), (4, "Fill the 4 empty chords")] {
+      XCTAssertEqual(GenerateOptions.scopeTitle(.emptyChords(count), chordCount: 6), title,
+                     "the heading does not depend on how many chords the progression has")
+    }
+    XCTAssertEqual(try fillMenu(try fixture(), trackId: 1).title, "Fill the empty chord", "the fixture's Bass: chord 4")
+    XCTAssertEqual(try fillMenu(try fixture(), trackId: 2).title, "Fill both empty chords", "the fixture's Lead: 2, 3")
+    XCTAssertEqual(try fillMenu(try fixture(filling(4, on: 1)), trackId: 1).title, "Fill the 4 empty chords")
+    XCTAssertTrue(try fillMenu(try fixture(filling(4, on: 1)), trackId: 1).entries.allSatisfy { $0.scope == .emptyChords(4) })
+  }
+
+  func testTheFillSubmenuIsAbsentWithoutFillAndOnAnEmptyProgression() throws {
+    for trackId in [1, 2] {
+      XCTAssertNotNil(try menu(try fixture(), trackId: trackId).fill)
+      XCTAssertNil(try menu(try fixture(noFill(on: trackId)), trackId: trackId).fill,
+                   "track \(trackId): no fill in the snapshot, no submenu (absent, not greyed)")
+      let empty = try menu(try fixture(emptyProgression), trackId: trackId)
+      XCTAssertFalse(empty.isEnabled)
+      XCTAssertNil(empty.fill, "track \(trackId): a disabled menu offers no Fill, whatever the snapshot says")
+    }
+    XCTAssertNotNil(try menu(try fixture(noFill(on: 1)), trackId: 2).fill, "another track's fill is its own")
+    XCTAssertNil(try menu(try fixture(filling(0, on: 1)), trackId: 1).fill, "no empty chord: nothing to fill")
+  }
+
+  func testAsBeforeTitlesAndTake() throws {
+    let cases: [(role: String, written: (String, String, Int, Int), title: String, cmd: String)] = [
+      ("bass", ("bass", "riff", 2, 64), "Riff, take 3, as before", "generateBass"),
+      ("lead", ("lead", "stepwise", 0, 1), "Stepwise, as before", "generateLead"),
+      ("lead", ("lead", "arpeggioDown", 0, 1), "Arpeggio, down, as before", "generateLead"),
+      ("bass", ("bass", "walking", 0, 12), "Walking, take 1, as before", "generateBass"),
+    ]
+    for c in cases {
+      let snapshot = try fixture(both(role(c.role, of: 2), filling(1, as: c.written, on: 2)))
+      let row = try XCTUnwrap(try fillMenu(snapshot, trackId: 2).asBefore, c.title)
+      XCTAssertEqual(row.kind, .fillAsBefore, c.title)
+      XCTAssertEqual(row.title, c.title)
+      XCTAssertEqual(row.menuTitle, c.title, "the full name, also for a lead arpeggio")
+      XCTAssertEqual(row.accessibilityLabel, c.title)
+      XCTAssertFalse(row.isTicked, c.title)
+      XCTAssertEqual(row.take, c.written.2, c.title)
+      XCTAssertEqual(row.scope, .emptyChords(1), c.title)
+      let sent = try XCTUnwrap(command(row, in: snapshot), c.title)
+      XCTAssertEqual(sent["cmd"] as? String, c.cmd, c.title)
+      XCTAssertEqual(sent["pattern"] as? String, c.written.1, c.title)
+      XCTAssertEqual(sent["variation"] as? Int, c.written.2, "\(c.title) sends the take it names")
+    }
+  }
+
+  func testWithoutAsThereIsNoAsBeforeRow() throws {
+    let fill = try fillMenu(try fixture(), trackId: 1)
+    XCTAssertNil(fill.asBefore, "a track only drawn by hand: just the patterns")
+    XCTAssertEqual(fill.entries.count, 9)
+    XCTAssertEqual(fill.entries, fill.sections.flatMap(\.entries))
+    for written in [("bass", "futurePattern", 0, 4), ("drums", "riff", 0, 64), ("bass", "motif", 0, 64)] {
+      let unknown = try fillMenu(try fixture(filling(1, as: written, on: 1)), trackId: 1)
+      XCTAssertNil(unknown.asBefore, "\(written.0) \(written.1): a name this build cannot name draws no row")
+      XCTAssertEqual(unknown.entries.count, 9)
+    }
+  }
+
+  func testAnAsBeforeTakeOutsideItsCountDrawsNoRow() throws {
+    // The engine never sends these; the editor draws no row that could misstate (or overflow) its take.
+    let bad: [(String, Int, Int)] = [("negative take", -1, 64), ("take equal to the count", 64, 64),
+                                     ("take past the count", 70, 64), ("huge take", Int.max, 64),
+                                     ("zero count", 0, 0), ("negative count", 0, -3), ("huge negative", Int.min, 64)]
+    for (what, take, count) in bad {
+      let fill = try fillMenu(try fixture(filling(1, as: ("bass", "riff", take, count), on: 1)), trackId: 1)
+      XCTAssertNil(fill.asBefore, what)
+      XCTAssertEqual(fill.entries.count, 9, "\(what): the pattern rows stay")
+    }
+    for (take, count, title) in [(0, 64, "Riff, take 1, as before"), (63, 64, "Riff, take 64, as before"),
+                                 (0, 1, "Riff, as before")] {
+      let fill = try fillMenu(try fixture(filling(1, as: ("bass", "riff", take, count), on: 1)), trackId: 1)
+      XCTAssertEqual(fill.asBefore?.title, title, "the edges inside 0..<count draw their row")
+    }
+  }
+
+  func testFillRowsSendTheStoredTakeNeverTheNext() throws {
+    // Riff ticked at take 3, its stored take 3.
+    let snapshot = try fixture(all(selecting([]), record("bass", "riff", take: 3, of: 64, on: 1),
+                                   taken(["bass": ["riff": 3]], on: 1)))
+    XCTAssertEqual(try entry(.bass(.riff), in: try menu(snapshot, trackId: 1).groups[0].entries).take, 4,
+                   "the ticked Replace row sends the next take")
+    let fill = try fillMenu(snapshot, trackId: 1)
+    XCTAssertEqual(try entry(.bass(.riff), .fill, in: fill.entries).take, 3, "the Fill row sends the stored take")
+    XCTAssertEqual(try entry(.bass(.roots), .fill, in: fill.entries).take, 0, "never written: take 1")
+    // A refused take moves the Replace row only.
+    let refused: [GeneratePattern: Int] = [.bass(.riff): 7]
+    XCTAssertEqual(try entry(.bass(.riff), in: try menu(snapshot, trackId: 1, refused: refused).groups[0].entries).take, 8)
+    XCTAssertEqual(try entry(.bass(.riff), .fill, in: try fillMenu(snapshot, trackId: 1, refused: refused).entries).take, 3)
+    XCTAssertEqual(try fillMenu(snapshot, trackId: 1, refused: refused), fill, "Fill reads no refused take")
+  }
+
+  func testAfterAnUndoAsBeforeSendsTheRecordAndFillRowsTheCursor() throws {
+    // Riff take 3 (wire 2) is the record again after an undo; the stored take is 4 (wire 3, live); take 5 (wire 4)
+    // was refused. The engine's fill.as is the current record.
+    let snapshot = try fixture(all(selecting([]), record("bass", "riff", take: 2, of: 64, on: 1),
+                                   taken(["bass": ["riff": 3]], on: 1), filling(1, as: ("bass", "riff", 2, 64), on: 1)))
+    let refused: [GeneratePattern: Int] = [.bass(.riff): 4]
+    let menu = try menu(snapshot, trackId: 1, refused: refused)
+    let fill = try XCTUnwrap(menu.fill)
+    let asBefore = try XCTUnwrap(fill.asBefore)
+    XCTAssertEqual(asBefore.title, "Riff, take 3, as before")
+    XCTAssertEqual(asBefore.take, 2, "the record's take")
+    let riff = try entry(.bass(.riff), .fill, in: fill.entries)
+    XCTAssertEqual(riff.take, 3, "the stored take, whatever is ticked or refused")
+    XCTAssertEqual(riff.menuTitle, "Riff", "no number: it could misstate what it writes")
+    let group = menu.groups[0]
+    XCTAssertEqual(try entry(.bass(.riff), in: group.entries).take, 5, "Replace: the refused take + 1, as today")
+    XCTAssertEqual(try entry(.bass(.riff), in: group.entries).title, "Riff · take 3 of 64")
+    XCTAssertEqual(group.again?.take, 2)
+    XCTAssertEqual(group.previous?.take, 1)
+    for (row, take) in [(asBefore, 2), (riff, 3)] {
+      XCTAssertEqual(try json(command(row, in: snapshot, refused: refused)),
+                     #"{"cmd":"generateBass","fill":true,"pattern":"riff","trackId":1,"variation":\#(take)}"#)
+    }
+  }
+
+  func testFillRowsAreNeverTicked() throws {
+    let bass = try fixture(all(record("bass", "riff", take: 3, of: 64, on: 1), taken(["bass": ["riff": 3]], on: 1),
+                               filling(1, as: ("bass", "riff", 3, 64), on: 1)))
+    let fill = try fillMenu(bass, trackId: 1)
+    XCTAssertTrue(fill.entries.allSatisfy { !$0.isTicked })
+    XCTAssertTrue(fill.sections.allSatisfy { !$0.isTicked })
+    XCTAssertEqual(shape(fill.sections[0].items), bassPatternTitles, "no number on any row")
+    XCTAssertEqual(try entry(.bass(.riff), .fill, in: fill.entries).accessibilityLabel, "Riff")
+    XCTAssertTrue(try entry(.bass(.riff), in: try menu(bass, trackId: 1).groups[0].entries).isTicked,
+                  "the Replace row still is")
+    let lead = try fixture(record("lead", "arpeggioDown", take: 0, of: 1, on: 2))
+    let leadFill = try fillMenu(lead, trackId: 2)
+    XCTAssertEqual(shape(leadFill.sections[0].items), leadShape, "the Arpeggio submenu carries no mark in Fill")
+    XCTAssertFalse(leadFill.sections[0].items.contains(where: \.isTicked))
+    XCTAssertTrue(try menu(lead, trackId: 2).groups[0].sections[0].items.contains(where: \.isTicked))
+  }
+
+  func testFillCommandsCarryFillAndNoScope() throws {
+    let snapshot = try fixture(both(filling(1, as: ("bass", "riff", 2, 64), on: 1),
+                                    filling(2, as: ("lead", "motif", 5, 64), on: 2)))
+    XCTAssertEqual(GenerateOptions.scope(snapshot), .chords([2, 3]), "chords are selected: Fill ignores them")
+    for sevenths in [false, true] {
+      let on = sevenths ? #""sevenths":true,"# : ""
+      let bass = try fillMenu(snapshot, trackId: 1, sevenths: sevenths)
+      let lead = try fillMenu(snapshot, trackId: 2, sevenths: sevenths)
+      XCTAssertEqual(try json(command(try entry(.bass(.walking), .fill, in: bass.entries), in: snapshot,
+                                      sevenths: sevenths)),
+                     #"{"cmd":"generateBass","fill":true,"pattern":"walking","# + on + #""trackId":1,"variation":0}"#)
+      XCTAssertEqual(try json(command(try XCTUnwrap(bass.asBefore), in: snapshot, sevenths: sevenths)),
+                     #"{"cmd":"generateBass","fill":true,"pattern":"riff","# + on + #""trackId":1,"variation":2}"#)
+      XCTAssertEqual(try json(command(try entry(.lead(.arpeggioBroken), .fill, in: lead.entries), in: snapshot,
+                                      sevenths: sevenths)),
+                     #"{"cmd":"generateLead","fill":true,"pattern":"arpeggioBroken","# + on + #""trackId":2,"variation":0}"#)
+      XCTAssertEqual(try json(command(try XCTUnwrap(lead.asBefore), in: snapshot, sevenths: sevenths)),
+                     #"{"cmd":"generateLead","fill":true,"pattern":"motif","# + on + #""trackId":2,"variation":5}"#)
+    }
+    assertCommand(GenerateOptions.command(trackId: 3, pattern: BassPattern.roots, scope: .emptyChords(3), take: 4),
+                  ["cmd": "generateBass", "trackId": 3, "pattern": "roots", "variation": 4, "fill": true])
+    assertCommand(GenerateOptions.command(trackId: 3, pattern: LeadPattern.stepwise, scope: .emptyChords(1),
+                                          sevenths: true),
+                  ["cmd": "generateLead", "trackId": 3, "pattern": "stepwise", "variation": 0, "fill": true,
+                   "sevenths": true])
+  }
+
+  func testAnOtherTracksFillNestsLeadThenBassWithTheWalkingNote() throws {
+    let snapshot = try fixture(both(role("other", of: 2), filling(2, as: ("lead", "arpeggioDown", 0, 1), on: 2)))
+    let menu = try menu(snapshot, trackId: 2)
+    let fill = try XCTUnwrap(menu.fill)
+    XCTAssertEqual(fill.sections.map(\.family), [.lead, .bass])
+    XCTAssertEqual(fill.sections.map(\.title), ["Lead line", "Bass line"])
+    XCTAssertEqual(shape(fill.sections[0].items), leadShape, "the four direction titles inside Arpeggio")
+    XCTAssertEqual(fill.sections[0].entries.map(\.title), leadTitles, "their full titles")
+    XCTAssertEqual(shape(fill.sections[1].items), bassPatternTitles)
+    XCTAssertNil(fill.sections[0].note)
+    XCTAssertEqual(fill.sections[1].note, GenerateOptions.walkingNote(loop: true), "the Walking note last in Bass line")
+    XCTAssertEqual(fill.asBefore?.menuTitle, "Arpeggio, down, as before", "the as-before row keeps the full name")
+    XCTAssertEqual(fill.entries.count, 21)
+    XCTAssertTrue(fill.sections.flatMap(\.entries).allSatisfy { $0.kind == .fill })
+    // A flat Bass or Lead track: one section, and no note inside Fill (the menu's own note is at its end).
+    let bass = try fillMenu(try fixture(), trackId: 1)
+    XCTAssertEqual(bass.sections.map(\.family), [.bass])
+    XCTAssertNil(bass.sections[0].note)
+    XCTAssertNotNil(try self.menu(try fixture(), trackId: 1).walkingNote)
+    let lead = try fillMenu(try fixture(), trackId: 2)
+    XCTAssertEqual(lead.sections.map(\.family), [.lead])
+    XCTAssertEqual(shape(lead.sections[0].items), leadShape)
+  }
+
+  func testAnAsBeforeRowKeepsItsFamilyWhateverTheRole() throws {
+    // A Bass track with a current Walking record made Lead: the engine still names Walking (F4 as amended).
+    let snapshot = try fixture(filling(2, as: ("bass", "walking", 0, 12), on: 2))
+    let fill = try fillMenu(snapshot, trackId: 2)
+    let row = try XCTUnwrap(fill.asBefore)
+    XCTAssertEqual(row.pattern, .bass(.walking))
+    XCTAssertEqual(row.title, "Walking, take 1, as before")
+    XCTAssertEqual(fill.sections.map(\.family), [.lead], "the pattern rows are the ones the role offers")
+    XCTAssertEqual(try json(command(row, in: snapshot)),
+                   #"{"cmd":"generateBass","fill":true,"pattern":"walking","trackId":2,"variation":0}"#)
+    let bass = try fixture(filling(1, as: ("lead", "motif", 5, 64), on: 1))
+    XCTAssertEqual(try json(command(try XCTUnwrap(try fillMenu(bass, trackId: 1).asBefore), in: bass)),
+                   #"{"cmd":"generateLead","fill":true,"pattern":"motif","trackId":1,"variation":5}"#)
+  }
+
+  func testFillIdsAreUniqueAcrossTheMenu() throws {
+    let snapshot = try fixture(all(role("other", of: 2), record("lead", "followFeel", take: 0, of: 1, on: 2),
+                                   recent([("lead", "followFeel", 0, 1), ("bass", "riff", 4, 64)], on: 2),
+                                   filling(2, as: ("lead", "followFeel", 0, 1), on: 2)))
+    let menu = try menu(snapshot, trackId: 2)
+    let fill = try XCTUnwrap(menu.fill)
+    let ids = menu.groups.flatMap(\.entries).map(\.id) + fill.entries.map(\.id)
+    XCTAssertEqual(Set(ids).count, ids.count)
+    XCTAssertEqual(fill.asBefore?.id, "fill/asBefore/lead/followFeel/0")
+    XCTAssertEqual(try entry(.lead(.followFeel), .fill, in: fill.entries).id, "fill/lead/followFeel")
+    XCTAssertEqual(try entry(.bass(.followFeel), .fill, in: fill.entries).id, "fill/bass/followFeel")
+    let items = fill.sections.flatMap { $0.items.map(\.id) } + menu.groups.flatMap { $0.sections.flatMap { $0.items.map(\.id) } }
+    XCTAssertEqual(Set(items).count, items.count)
+    XCTAssertEqual(try fillMenu(try fixture(filling(3, as: ("lead", "followFeel", 0, 1), on: 2)), trackId: 2).asBefore?.id,
+                   fill.asBefore?.id, "the count is not part of the id")
+  }
+
+  func testTheReplaceGroupsAndValueAreUnchangedByFill() throws {
+    let history = all(record("bass", "riff", take: 3, of: 64, on: 1), taken(["bass": ["riff": 3]], on: 1),
+                      recent([("bass", "riff", 3, 64)], on: 1), record("lead", "motif", take: 1, of: 64, on: 2))
+    for selection in [[], [2, 3]] {
+      for (trackId, roleName) in [(1, "bass"), (2, "lead"), (2, "other")] {
+        let base = all(selecting(selection), history, role(roleName, of: trackId))
+        let with = try menu(try fixture(all(base, filling(2, as: ("bass", "riff", 3, 64), on: trackId))), trackId: trackId)
+        let without = try menu(try fixture(all(base, noFill(on: trackId))), trackId: trackId)
+        let what = "track \(trackId) \(roleName) \(selection)"
+        XCTAssertNotNil(with.fill, what)
+        XCTAssertNil(without.fill, what)
+        XCTAssertEqual(with.groups, without.groups, what)
+        XCTAssertEqual(with.value, without.value, what)
+        XCTAssertEqual(with.help, without.help, what)
+        XCTAssertEqual(with.walkingNote, without.walkingNote, what)
+        XCTAssertEqual(with.families, without.families, what)
+        XCTAssertEqual(with.value, with.groups[0].title, what)
+      }
+    }
+  }
+
+  func testAFillClickIsDroppedWhenItsMenuChanged() throws {
+    let walking = ("bass", "walking", 0, 12)
+    let base = all(selecting([]), record("bass", "walking", take: 0, of: 12, on: 1), filling(2, as: walking, on: 1))
+    let drawnAt = try fixture(base)
+    let drawn = try fillMenu(drawnAt, trackId: 1, lineage: "A").entries
+    XCTAssertEqual(drawn.count, 10)
+    for entry in drawn {
+      XCTAssertNotNil(command(entry, in: drawnAt, lineage: "A"), entry.title)
+      XCTAssertNotNil(command(entry, in: try fixture(all(base, selecting([2]))), lineage: "A"),
+                      "\(entry.title): the selection is no part of Fill")
+    }
+    let asOther = try fixture(all(base, role("other", of: 1)))
+    let anotherAs = try fixture(all(base, filling(2, as: ("bass", "roots", 0, 8), on: 1)))
+    let changes: [(String, Snapshot, Bool, String)] = [
+      ("the count", try fixture(all(base, filling(1, as: walking, on: 1))), false, "A"),
+      ("the as's take", try fixture(all(base, filling(2, as: ("bass", "walking", 1, 12), on: 1))), false, "A"),
+      ("the as's pattern", anotherAs, false, "A"),
+      ("no as", try fixture(all(base, filling(2, on: 1))), false, "A"),
+      ("a chord added", try fixture(all(base, addingChord5)), false, "A"),
+      ("the switch", drawnAt, true, "A"),
+      ("the role", asOther, false, "A"),
+      ("the lineage", drawnAt, false, "B"),
+      ("no empty chord", try fixture(all(base, noFill(on: 1))), false, "A"),
+    ]
+    for (what, snapshot, sevenths, lineage) in changes {
+      for entry in drawn {
+        XCTAssertNil(command(entry, in: snapshot, sevenths: sevenths, lineage: lineage), "\(what): \(entry.title)")
+      }
+    }
+    // The two that only the entry's role and `as` catch: the Walking row looks the same in the new menu.
+    let walkingRow = try entry(.bass(.walking), .fill, in: drawn)
+    for (what, snapshot) in [("Bass to Other", asOther), ("as names Roots now", anotherAs)] {
+      let now = try entry(.bass(.walking), .fill, in: try fillMenu(snapshot, trackId: 1, lineage: "A").entries)
+      XCTAssertEqual(now.id, walkingRow.id, what)
+      XCTAssertEqual(now.take, walkingRow.take, what)
+      XCTAssertEqual(now.chordIds, walkingRow.chordIds, what)
+      XCTAssertEqual(now.scope, walkingRow.scope, what)
+      XCTAssertNotEqual(now, walkingRow, what)
+    }
+  }
+
+  func testAFillClickStillSendsAfterARefusedTakeChanged() throws {
+    let snapshot = try fixture(filling(2, as: ("bass", "riff", 2, 64), on: 1))
+    let drawn = try fillMenu(snapshot, trackId: 1).entries
+    let refused: [GeneratePattern: Int] = [.bass(.riff): 9, .bass(.roots): 1]
+    for entry in drawn {
+      XCTAssertNotNil(command(entry, in: snapshot, refused: refused), entry.title)
+    }
+    XCTAssertEqual(command(try entry(.bass(.riff), .fill, in: drawn), in: snapshot, refused: refused)?["variation"] as? Int, 0)
+    XCTAssertEqual(command(try XCTUnwrap(drawn.first), in: snapshot, refused: refused)?["variation"] as? Int, 2,
+                   "the as-before row, first, sends its take")
+  }
+
+  func testARefusedFillRemembersNothing() throws {
+    let fill = try fillMenu(try fixture(filling(2, as: ("bass", "riff", 2, 64), on: 1)), trackId: 1)
+    XCTAssertEqual(Set(fill.entries.map(\.kind)), [.fill, .fillAsBefore])
+    for entry in fill.entries {
+      for result in [GenerateOutcome.applied, .unchanged, .refused, .otherDocument, .noReply] {
+        XCTAssertNil(result.refusedTake(for: entry), "\(entry.title), \(result)")
+      }
+    }
+  }
+
+  func testFillRevealAnchorsAreTheChordsWithoutNotesBefore() throws {
+    // snapshot-fill.json: Bass 1 owns chords 1-4; Other 3 one note on chord 1 ringing through chord 2.
+    let before = try load("snapshot-fill.json")
+    let bassRow = try XCTUnwrap(try fillMenu(before, trackId: 1).asBefore)
+    XCTAssertEqual(GenerateOptions.revealAnchors(for: bassRow, before: before), [5, 6])
+    let otherRow = try entry(.lead(.motif), .fill, in: try fillMenu(before, trackId: 3).entries)
+    let anchors = GenerateOptions.revealAnchors(for: otherRow, before: before)
+    XCTAssertEqual(anchors, [2, 3, 4, 5, 6], "chord 2 rings, is not filled, and still has no note of its own after")
+    // snapshot-tracks.json: Bass's dashed note keeps chord 3; Lead owns 1 and 4.
+    let tracks = try fixture()
+    XCTAssertEqual(GenerateOptions.revealAnchors(for: try fillMenu(tracks, trackId: 1).entries[0], before: tracks), [4])
+    XCTAssertEqual(GenerateOptions.revealAnchors(for: try fillMenu(tracks, trackId: 2).entries[0], before: tracks), [2, 3])
+    // After the fill, the Other track's notes on 3-6 are exactly those anchored to the reveal's chords.
+    let after = try load("snapshot-fill.json", track(3) { track in
+      var notes = track["notes"] as! [String: [Any]]
+      for (id, pitch, start, anchor) in [(40, 45, 7680, 3), (41, 50, 11520, 4), (42, 43, 15360, 5), (43, 48, 19200, 6)] {
+        for (key, value) in [("id", id), ("pitch", pitch), ("start", start), ("length", 960), ("velocity", 100),
+                             ("anchor", anchor), ("offset", 0)] as [(String, Any)] {
+          notes[key]!.append(value)
+        }
+        notes["active"]!.append(true)
+      }
+      track["notes"] = notes
+    })
+    let written = try XCTUnwrap(after.track(id: 3)).notes
+    XCTAssertEqual(RollNoteSpan(notes: written, anchors: anchors), RollNoteSpan(pitches: 43...50, firstStart: 7680),
+                   "the new notes only: the old one (pitch 60 at 0) is anchored to chord 1")
+    // A Replace entry still reveals its own chords (the selection's, every chord's).
+    let replace = try menu(tracks, trackId: 1)
+    XCTAssertEqual(GenerateOptions.revealAnchors(for: replace.groups[0].entries[0], before: tracks), [2, 3])
+    XCTAssertNil(GenerateOptions.revealAnchors(for: replace.groups[1].entries[0], before: tracks))
   }
 
   // MARK: - Add sevenths

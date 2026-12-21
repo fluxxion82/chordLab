@@ -255,6 +255,10 @@ std::uint64_t noteFingerprint(const std::vector<TrackNote>& notes, const std::ve
 /// `track.notes` over the recorded chords equals the stored one.
 bool generatedIsCurrent(const Document& doc, const Track& track);
 
+/// "As before" for a fill (fill design F4, F10): the current record, else the newest recent take when there is one.
+/// `recordIsCurrent` is the result of `generatedIsCurrent` for this track. The track's role does not filter it.
+std::optional<RecentTake> fillAsBefore(const Track& track, bool recordIsCurrent);
+
 /// The canonical chord boundaries in ticks (D3): size `doc.events.size() + 1` ({0} for an empty progression),
 /// entry i the start of chord i and the last entry the end. The cumulative authored beats, accumulated exactly
 /// as `Document::startBeatOf` does, each rounded once (`lround(beat * 960)`), so adjacent chords share their
@@ -297,6 +301,15 @@ std::int64_t noteStart(const Document& doc, const TrackNote& note);
 /// must be a chord of the document (asserted).
 bool noteActive(const ChordTimeline& timeline, const TrackNote& note);
 bool noteActive(const Document& doc, const TrackNote& note);
+
+/// The chords over which at least one active note of `track` sounds: [start, start + length) overlaps the chord's
+/// span [boundary, next boundary) by at least one tick; strip order. Inactive notes never count. Every anchor must be
+/// a chord of `timeline` (asserted, as noteActive). Fit's rule (fit design F2), shared with Fill.
+std::vector<int> soundingChordIds(const Track& track, const ChordTimeline& timeline);
+
+/// The chords on which `track` is empty (fill design F3): no note of the track anchored to it, inactive (dashed)
+/// ones included, and not in `soundingChordIds`. Strip order. Same precondition.
+std::vector<int> emptyChordIds(const Track& track, const ChordTimeline& timeline);
 
 /// Sorts `notes` by (derived start, pitch, id), the order every track keeps (D4); each start is computed once.
 /// Every anchor must be a chord of `timeline` (asserted).

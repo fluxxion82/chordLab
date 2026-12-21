@@ -514,6 +514,8 @@ std::vector<std::string> trackCommandCorpus(std::uint64_t revision) {
     const std::vector<json> bodies = {
         {{"cmd", "addTrack"}, {"role", "lead"}},
         {{"cmd", "addTrack"}, {"role", "other"}, {"name", "Pad \xCE\x94"}},
+        {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "roots"}, {"fill", true}},
+        {{"cmd", "generateLead"}, {"trackId", 2}, {"pattern", "heldTone"}, {"fill", true}},
         {{"cmd", "removeTrack"}, {"id", 2}},
         {{"cmd", "patchTrack"}, {"id", 3}, {"name", "Keys"}, {"role", "lead"}},
         {{"cmd", "patchTrack"}, {"id", 1}, {"role", "other"}},
@@ -878,8 +880,12 @@ TEST_CASE("json robustness: every track and note command is accepted on a prepar
         DocumentStore cmdStore = prefilledTrackStore(false);
         DocumentStore stateStore = prefilledStore();
         for (const std::string& m : corpus) {
-            const std::string problem = feed(cmdStore, stateStore, m);
+            bool commandAccepted = false;
+            const std::string problem = feed(cmdStore, stateStore, m, &commandAccepted);
             CHECK_MESSAGE(problem.empty(), problem << " input=" << escaped(m));
+            if (json::parse(m).contains("fill")) {
+                CHECK_MESSAGE(commandAccepted, "fill corpus entry rejected: " << escaped(m));
+            }
         }
     }
     Rng rng{0xE7037ED1A0B428DBull};

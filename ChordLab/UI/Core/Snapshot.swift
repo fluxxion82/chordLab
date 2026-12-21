@@ -356,6 +356,23 @@ struct TrackJSON: Codable, Equatable, Identifiable {
   /// design K15, K16), each with the engine's current take count for its pattern; absent when empty and from older
   /// builds.
   var recent: [TrackGeneratedJSON]? = nil
+  /// What Fill would fill (fill the empty chords design F2, F10): present only while the track has notes and at least
+  /// one chord is empty on it (the engine's rule, F3; the editor never computes it); absent otherwise and from older
+  /// builds.
+  var fill: TrackFillJSON? = nil
+}
+
+/// A track's `fill` (fill the empty chords design F10): how many chords are empty on it and, when the engine finds
+/// one (F4: the current record, else the newest recent take), the take Fill's "as before" row writes (`as` on the
+/// wire), absent for a track only ever drawn by hand.
+struct TrackFillJSON: Codable, Equatable {
+  let chords: Int
+  let asBefore: TrackGeneratedJSON?
+
+  enum CodingKeys: String, CodingKey {
+    case chords
+    case asBefore = "as"
+  }
 }
 
 /// One take a Generate wrote on a track, as the snapshot carries it in two places: the track's current record

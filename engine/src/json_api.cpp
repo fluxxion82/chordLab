@@ -467,11 +467,19 @@ json recentJson(const TrackRecent& recent, bool withCount) {
     return out;
 }
 
+/// The four take fields shared by a snapshot's `generated` and `fill.as`.
+json snapshotTakeJson(GenerateFamily family, int pattern, int take) {
+    return {{"family", generateFamilyName(family)},
+            {"pattern", generatedPatternName(family, pattern)},
+            {"take", take},
+            {"takeCount", generatedTakeCount(family, pattern)}};
+}
+
 /// The snapshot's `tracks` (tracks design D6): each track with its audibility and its notes column-wise
 /// (`snapshotNoteColumnsJson`: derived start, anchor, offset, active), and (generate takes design K7) `generated`
 /// `{family, pattern, take, takeCount}` only while `generatedIsCurrent`, `takes` (`takesJson`) only when a take is
-/// non-zero, and `recent` (`recentJson`, generate takes design K16) only when non-empty. The chord timeline is built
-/// once for all notes.
+/// non-zero, and `recent` (`recentJson`, generate takes design K16) only when non-empty. `fill` is present on tracks
+/// with both notes and empty chords (fill design F2, F10). The chord timeline is built once for all notes.
 json snapshotTracksJson(const Document& doc) {
     const ChordTimeline timeline = chordTimeline(doc);
     json tracks = json::array();
@@ -484,12 +492,20 @@ json snapshotTracksJson(const Document& doc) {
                       {"solo", t.solo},
                       {"audible", trackAudible(doc, i)},
                       {"notes", snapshotNoteColumnsJson(timeline, t)}};
-        if (generatedIsCurrent(doc, t)) {
+        const bool current = generatedIsCurrent(doc, t);
+        if (current) {
             const GeneratedRecord& g = *t.generated;
-            track["generated"] = {{"family", generateFamilyName(g.family)},
-                                  {"pattern", generatedPatternName(g.family, g.pattern)},
-                                  {"take", g.take},
-                                  {"takeCount", generatedTakeCount(g.family, g.pattern)}};
+            track["generated"] = snapshotTakeJson(g.family, g.pattern, g.take);
+        }
+        if (!t.notes.empty()) {
+            const std::size_t empty = emptyChordIds(t, timeline).size();
+            if (empty != 0) {
+                json fill = {{"chords", empty}};
+                if (const auto take = fillAsBefore(t, current)) {
+                    fill["as"] = snapshotTakeJson(take->family, take->pattern, take->take);
+                }
+                track["fill"] = std::move(fill);
+            }
         }
         json takes = takesJson(t.takes);
         if (!takes.empty()) {
@@ -1233,6 +1249,7 @@ struct Command {
     LeadPattern leadPattern = LeadPattern::Motif;     // GenerateLead (its scope travels in `CommandLists::ids`)
     int variation = 0;                                // GenerateBass, GenerateLead: 0..INT_MAX, 0 when absent
     bool sevenths = false;                            // GenerateBass, GenerateLead: false when absent
+    bool fill = false;                                // GenerateBass, GenerateLead: false when absent
     // SetFitTarget (fit design F8): JSON null for `trackId` is `fitClear`, never the integer -1 (`kNoTrackId`), which
     // names a track that does not exist and changes nothing; `id` is the track and `eventId` the chord (`hasEventId`:
     // an `eventId` was given, an integer; absent opens the track, and -1 is a chord that does not exist). ReplaceChord
@@ -1810,14 +1827,15 @@ bool parseRemoveNotes(Fields& fields, Command& out, std::vector<int>& ids, std::
            parseBaseRevision(fields, out);
 }
 
-/// `generateBass {trackId, pattern, scope?, variation?, sevenths?}`: `pattern` one of the `bassPatternName` names
+/// `generateBass {trackId, pattern, scope?, variation?, sevenths?, fill?}`: `pattern` one of the `bassPatternName` names
 /// (missing is "missing \"pattern\"", anything else one message listing the nine); `scope` absent, or an array of at
 /// most `kMaxChords` integers read as `ids` are (absent or empty: every chord), into `ids`; `variation` read exactly as
 /// `generateLead`'s, absent (0) or a JSON integer in 0..INT_MAX read at 64 bits before narrowing (anything else is an
 /// error naming the field); every pattern accepts it and the store reduces it modulo the pattern's `takeCount`
 /// (generate takes design K8). `sevenths` absent (false) or a JSON boolean
 /// (anything else is `"sevenths" must be true or false`), accepted with every pattern and ignored where the pattern
-/// does not read it (generators design G9). No `baseRevision`: not a drag.
+/// does not read it (generators design G9). `fill` is a boolean (false when absent) and cannot be used with `scope`.
+/// No `baseRevision`: not a drag.
 bool parseGenerateBass(Fields& fields, Command& out, std::vector<int>& ids, std::string& error) {
     out.kind = Command::Kind::GenerateBass;
     if (!fields.getInt("trackId", out.id)) {
@@ -1850,18 +1868,26 @@ bool parseGenerateBass(Fields& fields, Command& out, std::vector<int>& ids, std:
     if (fields.has("sevenths") && !fields.getBool("sevenths", out.sevenths)) {
         return false;
     }
+    out.fill = false;
+    if (fields.has("fill") && fields.has("scope")) {
+        return fields.fail("fill", "cannot be used with \"scope\"");
+    }
+    if (fields.has("fill") && !fields.getBool("fill", out.fill)) {
+        return false;
+    }
     ids.clear();
     return !fields.has("scope") ||
            parseIds(fields, true, ids, error, static_cast<std::size_t>(kMaxChords), "scope");
 }
 
-/// `generateLead {trackId, pattern, scope?, variation?, sevenths?}`: `pattern` one of the `leadPatternName` names (missing is
+/// `generateLead {trackId, pattern, scope?, variation?, sevenths?, fill?}`: `pattern` one of the `leadPatternName` names (missing is
 /// "missing \"pattern\"", anything else one message listing the eleven); `scope` as `generateBass`'s; `variation`
 /// absent (0) or a JSON integer in 0..INT_MAX, read at 64 bits before narrowing (a negative, fractional, boolean,
 /// null, string or larger value is an error naming the field). Every pattern accepts it and the store reduces it modulo
 /// the pattern's `takeCount` (generate takes design K8). `sevenths` absent (false)
 /// or a JSON boolean (anything else is `"sevenths" must be true or false`), accepted with every pattern and ignored
-/// where the pattern does not read it (generators design G9). No `baseRevision`: not a drag.
+/// where the pattern does not read it (generators design G9). `fill` as `generateBass`'s.
+/// No `baseRevision`: not a drag.
 bool parseGenerateLead(Fields& fields, Command& out, std::vector<int>& ids, std::string& error) {
     out.kind = Command::Kind::GenerateLead;
     if (!fields.getInt("trackId", out.id)) {
@@ -1892,6 +1918,13 @@ bool parseGenerateLead(Fields& fields, Command& out, std::vector<int>& ids, std:
     }
     out.sevenths = false;
     if (fields.has("sevenths") && !fields.getBool("sevenths", out.sevenths)) {
+        return false;
+    }
+    out.fill = false;
+    if (fields.has("fill") && fields.has("scope")) {
+        return fields.fail("fill", "cannot be used with \"scope\"");
+    }
+    if (fields.has("fill") && !fields.getBool("fill", out.fill)) {
         return false;
     }
     ids.clear();
@@ -2670,16 +2703,20 @@ Refusal applyCommand(DocumentStore& store, const Command& command, std::string& 
                 return Refusal::Store;
             }
             return storeRefusal(store.updateNotes(command.id, lists.edits, &reason), reason);
-        case Command::Kind::GenerateBass:
-            return storeRefusal(
-                store.generateBass(command.id, command.bassPattern, lists.ids,
-                                   GenerateOptions{command.variation, command.sevenths}, &reason),
-                reason);
-        case Command::Kind::GenerateLead:
-            return storeRefusal(
-                store.generateLead(command.id, command.leadPattern, lists.ids,
-                                   GenerateOptions{command.variation, command.sevenths}, &reason),
-                reason);
+        case Command::Kind::GenerateBass: {
+            const GenerateOptions options{command.variation, command.sevenths};
+            return storeRefusal(command.fill ? store.fillBass(command.id, command.bassPattern, options, &reason)
+                                             : store.generateBass(command.id, command.bassPattern, lists.ids, options,
+                                                                  &reason),
+                                reason);
+        }
+        case Command::Kind::GenerateLead: {
+            const GenerateOptions options{command.variation, command.sevenths};
+            return storeRefusal(command.fill ? store.fillLead(command.id, command.leadPattern, options, &reason)
+                                             : store.generateLead(command.id, command.leadPattern, lists.ids, options,
+                                                                  &reason),
+                                reason);
+        }
         case Command::Kind::SelectNotes:
             store.setNoteSelection(command.id, lists.ids);  // live state; an unknown track is a no-op, as selectEvent
             return Refusal::None;

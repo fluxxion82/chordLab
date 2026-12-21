@@ -345,6 +345,10 @@ struct SnapshotExtras {
 ///   state's shape (below), present only when one is non-zero.
 ///   `recent` (generate takes design K16) is present only when non-empty. It lists the track's recent takes newest
 ///   first with `{family, pattern, take, takeCount}` for each entry, using the engine's current count for its pattern.
+///   `fill` (fill design F2, F10) is present when a track has notes and at least one empty chord. Its `chords`
+///   is the count of chords with neither an anchored note (dashed notes included) nor an active note sounding in
+///   them. Its optional `as` has the same fields as `generated` and names that entry when current or the newest
+///   recent take otherwise, regardless of track role.
 /// - `chordsMuted`, `chordsSolo`: `Document::chordsMuted` / `chordsSolo`; `chordsAudible`: `chordsAudible(doc)`.
 /// - `noteSelection`: `extras.noteSelection` as `{"trackId":n,"ids":[...]}`, normalised against `doc` as
 ///   `selectedEventIds` is: the ids the track holds, in its note order, once each; null when the selection is empty,
@@ -582,7 +586,7 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 ///   - `updateNotes {trackId, notes, baseRevision?}`: `updateNotes`, one undo step; `notes` at most `kMaxNotesPerTrack`
 ///     objects `{id, pitch?, start?, length?, velocity?}` with absolute values (an absent field keeps the note's, null
 ///     is an error); an empty array is a valid no-op, an unknown or repeated id the store's refusal.
-///   - `generateBass {trackId, pattern, scope?, variation?, sevenths?}` (D16): `DocumentStore::generateBass`, ONE undo
+///   - `generateBass {trackId, pattern, scope?, variation?, sevenths?, fill?}` (D16): `DocumentStore::generateBass`, ONE undo
 ///     step: the notes the scope's chords own in the track are replaced by the bass line `pattern` gives them
 ///     (generate.h), anchored to their chords; notes of other chords and other tracks stay. `pattern` is one of
 ///     "roots", "rootPulse", "rootFifth", "octaves", "followFeel", "walking", "arpeggio", "rootFifthSeventh", "riff"
@@ -590,7 +594,10 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 ///     must be "roots", "rootPulse", "rootFifth", "octaves", "followFeel", "walking", "arpeggio", "rootFifthSeventh" or
 ///     "riff"`). `scope` is absent or an array of at most `kMaxChords` chord ids (integers as `ids`, errors naming the
 ///     entry: "scope[2] must be an integer"; longer is an error before the store is touched); absent or empty means
-///     every chord, a repeat counts once. `variation` is read exactly as `generateLead`'s: absent (0) or a JSON integer
+///     every chord, a repeat counts once. `fill` (fill design F9) is absent (false) or a JSON boolean. With `true`,
+///     the store writes only into the chords that are empty at apply time, keeping all existing notes, and refuses
+///     with "No empty chords to fill" when there are none. Supplying both keys gives `"fill" cannot be used with
+///     "scope"` regardless of their values. `variation` is read as `generateLead`'s: absent (0) or a JSON integer
 ///     in 0..2147483647, anything else `"variation" must be an integer in 0..2147483647`; every pattern accepts it and
 ///     reduces it modulo the pattern's take count (`takeCount` in generate.h, generate takes design K8: with 64 takes,
 ///     73 plays as 9; with one, any variation plays as 0). `sevenths` is absent (false) or a JSON boolean
@@ -603,14 +610,14 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 ///     Nothing owned and nothing generated (Follow feel finding no bass-class hit) is a valid no-op, `documentChanged`
 ///     false; generating the same pattern again is a new step (fresh note ids). Walking reads the document's Loop when
 ///     it runs: the line is baked.
-///   - `generateLead {trackId, pattern, scope?, variation?, sevenths?}` (D22): `DocumentStore::generateLead`, ONE undo
+///   - `generateLead {trackId, pattern, scope?, variation?, sevenths?, fill?}` (D22): `DocumentStore::generateLead`, ONE undo
 ///     step, the same transaction as `generateBass` with the lead line `pattern` gives (generate.h): the line runs over
 ///     the whole progression and the scope's chords keep their part of it. `pattern` is one of "heldTone",
 ///     "guideTones", "arpeggio", "stepwise", "motif", "followFeel", "colourTone", "arpeggioDown", "arpeggioUpDown",
 ///     "arpeggioBroken", "pentatonicRiff" (`leadPatternName`; missing is `missing "pattern"`, anything else, a
 ///     bass-only name such as "roots", a wrong case or type included, `"pattern" must be "heldTone", "guideTones",
 ///     "arpeggio", "stepwise", "motif", "followFeel", "colourTone", "arpeggioDown", "arpeggioUpDown",
-///     "arpeggioBroken" or "pentatonicRiff"`). `scope` exactly as `generateBass`'s.
+///     "arpeggioBroken" or "pentatonicRiff"`). `scope` and `fill` exactly as `generateBass`'s.
 ///     `variation` is absent (0) or a JSON integer in 0..2147483647, read at 64 bits before narrowing: a negative,
 ///     boolean, null, string, fractional representation (`1.0` and `-0.0` included) or larger value is `"variation"
 ///     must be an integer in 0..2147483647`; `-0`, written without a fraction or exponent, is the JSON integer 0 and

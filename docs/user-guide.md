@@ -820,7 +820,8 @@ and keeps its distance from that chord's start. So when the progression changes,
   same tracks. Pasted into another ChordLab, each note goes to the track with the same name and role, or to a
   new track when there is none and fewer than four exist; when two tracks there have that name and role the
   paste is refused (`Lane "Bass" (bass) matches more than one track`).
-- **Presets**: **Add to end** leaves the notes alone (the new chords have none). **Replace** removes every note
+- **Presets**: **Add to end** leaves the notes alone (the new chords have none; Generate's
+  [Fill](#generate-a-line) writes them). **Replace** removes every note
   (the tracks stay), and while any track has notes the choice reads **Replace progression and notes**.
 - **Transposing**: with **Transpose with key**, **Move once**, **Move and always transpose**, or the block
   menu's **Transpose all chords**, the notes move by the same interval as the chords, in the same undo step. A
@@ -845,6 +846,20 @@ are selected; with some chords selected, a second group below does the same for 
 replaces the track's notes that start in those chords (dashed ones too) with the new line and leaves every other
 note alone. The roll then scrolls to the new notes if they are out of view. There is no confirmation: ⌘Z takes the whole line back in one step. On an empty progression the menu
 is greyed ("Add chords first").
+
+**Fill the empty chords.** When the open track has notes and some chords have none (after **Add to end** of a
+preset, say), the menu has a **Fill both empty chords** submenu under **Add sevenths** (**Fill the empty chord** for
+one, **Fill the 4 empty chords** for four). A chord counts as empty when no note of the track belongs to it (a dashed
+note belongs to the chord it was written for, even when it now sits under the next one) and no note rings into it
+from the chord before. When the track has been generated before, the first item writes that pattern and take again
+("Riff, take 3, as before"); below it are all the patterns, each writing its last take on this track (take 1 the
+first time). Fill writes only into the empty chords, never moves or removes a note, and ⌘Z takes it back in one
+step; it writes what choosing that pattern and take for every chord would write there. Follow feel can leave chords
+empty, and when Fill writes no notes there is nothing to undo. Two seams can show: a Walking line written before
+the new chords keeps the approach note its last chord was written with, if it has one (with **Loop** on, back to
+the first chord rather than into the new ones), and a lead fill carries on from the line Generate would write over
+the whole song, not from notes you edited before the gap (after an untouched line of the same pattern and take,
+with the same chords and settings, there is no seam). To try other takes, use the Replace groups below it.
 
 **Bass patterns.** Common to all nine: the bass note is the lowest note of the chord as voiced (so its inversion, and
 **Voices: Smooth**, count), placed between E1 and D♯2. With **Voices: Contrary** it is the chord's root instead, which
