@@ -1,6 +1,7 @@
 #pragma once
 
 #include "chordlab/link_state.h"
+#include "chordlab/preset_follow.h"
 #include "chordlab/tracks.h"
 
 #include <cstddef>
@@ -371,6 +372,25 @@ std::string snapshotJson(const Document& doc, const Palette& palette, int select
 /// (the `projectKeyName` / `browsedKeyName` fields; the plug-in names its MIDI export after it).
 /// Allocates: not for the audio thread.
 std::string keyName(const Key& key);
+
+/// Read-only preset suggestions, separate from commands. Schema 1, request 1..INT_MAX,
+/// place "before", "after" or "replace" with sectionId 1..INT_MAX, or "end" with
+/// sectionId absent or null. The host handles lineage. A malformed request sets error.
+struct SuggestionRequest {
+    std::int64_t request;
+    FollowAt at;
+};
+
+std::optional<SuggestionRequest> parseSuggestionRequest(std::string_view json, std::string& error);
+
+/// Echoes request, place and sectionId with revision, loop, key, meter, reference and
+/// up to three rows. Each row carries resolved chord symbols and structured reason
+/// arguments in the project key. A missing reference gives null and an empty row list.
+/// Allocates on the model thread, with store held stable for the call.
+std::string presetSuggestionsJson(const DocumentStore& store, const SuggestionRequest& request);
+
+/// For stale lineage, returns only schema, request, stale:true and an empty row list.
+std::string staleSuggestionsJson(const SuggestionRequest& request);
 
 /// The `kMsgTagHeard` payload (design D14): {"schema":1,"active":bool,"held":[..],"heldNames":[..],
 /// "chord":{"root","type","symbol","roman","inversion","bass"}|null,"chordHeld":bool,

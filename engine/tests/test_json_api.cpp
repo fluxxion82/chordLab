@@ -1,4 +1,5 @@
 #include "doctest.h"
+#include "follow_cases.h"
 
 #include "chordlab/applied.h"
 #include "chordlab/chord.h"
@@ -8639,4 +8640,146 @@ TEST_CASE("snapshot: recent takes include the pattern take count and are omitted
         {"family":"lead","pattern":"motif","take":3,"takeCount":64}
     ])"));
     CHECK_FALSE(tracks.at(1).contains("recent"));
+}
+
+TEST_CASE("follow json: parse accepts the four places") {
+    for (const auto place : {FollowPlace::End, FollowPlace::Before, FollowPlace::After, FollowPlace::Replace}) {
+        json message = {{"schema", 1}, {"place", follow_cases::placeName(place)}, {"request", INT_MAX}};
+        if (place != FollowPlace::End) message["sectionId"] = INT_MAX;
+        std::string error = "previous failure";
+        const auto request = parseSuggestionRequest(message.dump(), error);
+        REQUIRE_MESSAGE(request.has_value(), error);
+        CHECK(error.empty());
+        CHECK(request->request == INT_MAX);
+        CHECK(request->at.place == place);
+        if (place != FollowPlace::End) CHECK(request->at.sectionId == INT_MAX);
+    }
+    std::string error;
+    const auto end = parseSuggestionRequest(R"({"schema":1,"request":1,"place":"end","sectionId":null})", error);
+    REQUIRE(end);
+    CHECK(end->at.place == FollowPlace::End);
+    CHECK(end->request == 1);
+}
+
+TEST_CASE("follow json: lineage ignored") {
+    for (const auto& value : json::array({"stamp", nullptr, 42, json::object()})) {
+        const json message = {{"schema", 1}, {"request", 7}, {"place", "before"}, {"sectionId", 1}, {"lineage", value}};
+        std::string error;
+        const auto request = parseSuggestionRequest(message.dump(), error);
+        REQUIRE_MESSAGE(request.has_value(), error);
+        CHECK(request->request == 7);
+        CHECK(request->at.place == FollowPlace::Before);
+        CHECK(request->at.sectionId == 1);
+    }
+}
+
+TEST_CASE("follow json: result fields and cardinalities") {
+    std::set<std::string> forms;
+    for (const auto& item : follow_cases::followCases()) {
+        if (item.synthetic) continue;
+        CAPTURE(item.id);
+        const auto& store = item.store;
+        const auto& doc = store.doc();
+        const auto revision = store.revision();
+        const auto result = json::parse(presetSuggestionsJson(store, {7, item.at}));
+        CHECK(store.revision() == revision);
+        CHECK(result.at("schema") == 1);
+        CHECK(result.at("request") == 7);
+        CHECK(result.at("revision") == revision);
+        CHECK(result.at("loop") == doc.progressionLoop);
+        CHECK(result.at("key") == keyName(doc.projectKey));
+        CHECK(result.at("meter") == json{{"num", doc.meter.num}, {"den", doc.meter.den}});
+        CHECK(result.at("place") == follow_cases::placeName(item.at.place));
+        const bool end = item.at.place == FollowPlace::End;
+        CHECK(result.at("sectionId") == (end ? json(nullptr) : json(item.at.sectionId)));
+        const auto& section = end ? doc.sections.back() : doc.sections.at(store.findSectionIndex(item.at.sectionId));
+        CHECK(result.at("reference") == json{{"sectionId", section.id}, {"name", section.name}});
+        const auto expected = item.rows();
+        const auto& rows = result.at("rows");
+        REQUIRE(rows.is_array());
+        REQUIRE(rows.size() == expected.size());
+        REQUIRE(rows.size() <= 3);
+        auto checkChord = [&](const json& object, const Chord& ch) {
+            CHECK(object == json{{"root", ch.root}, {"type", ch.type->id}, {"symbol", chordSymbol(ch, doc.projectKey)}});
+        };
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            const auto& row = rows[i];
+            const auto& source = expected[i];
+            CHECK(row.at("presetId") == source.presetId);
+            CHECK(row.at("name") == source.name);
+            CHECK(row.at("genre") == source.genre);
+            CHECK(row.at("kind") == follow_cases::kindName(source.kind));
+            const auto& chords = row.at("chords");
+            REQUIRE(chords.is_array());
+            REQUIRE(chords.size() == source.steps.size());
+            for (std::size_t j = 0; j < chords.size(); ++j) checkChord(chords[j], source.steps[j].first);
+            const auto& reason = row.at("reason");
+            const auto form = reason.at("form").get<std::string>();
+            CHECK(form == follow_cases::reasonName(source.reason));
+            forms.insert(form);
+            const bool join = form == "startsOn" || form == "endsOn";
+            const bool names = join || form == "keeps" || form == "sameRoots";
+            const auto& named = reason.at("chords");
+            REQUIRE(named.is_array());
+            REQUIRE(named.size() == (names ? 2 : 0));
+            REQUIRE(named.size() == source.named.size());
+            for (std::size_t j = 0; j < named.size(); ++j) checkChord(named[j], source.named[j]);
+            if (join || form == "sharedNote") {
+                REQUIRE(source.note);
+                CHECK(reason.at("note") == json{{"pc", *source.note}, {"name", spell(*source.note, doc.projectKey).text()}});
+            } else {
+                CHECK(reason.at("note").is_null());
+            }
+        }
+    }
+    CHECK(forms == std::set<std::string>{"reorder", "sameSet", "keeps", "startsOn", "endsOn", "sharedNote", "sameRoots"});
+
+    DocumentStore store;
+    const SuggestionRequest end{7, {FollowPlace::End, 0}};
+    const auto empty = json::parse(presetSuggestionsJson(store, end));
+    CHECK(empty.at("reference").is_null());
+    CHECK(empty.at("rows") == json::array());
+    store.appendChord(kC);
+    const auto unsectioned = json::parse(presetSuggestionsJson(store, end));
+    CHECK(unsectioned.at("reference") == json{{"sectionId", nullptr}, {"name", nullptr}});
+    const auto missing = json::parse(presetSuggestionsJson(store, {7, {FollowPlace::After, 42}}));
+    CHECK(missing.at("reference").is_null());
+    CHECK(missing.at("sectionId") == 42);
+    CHECK(missing.at("rows") == json::array());
+    CHECK(json::parse(staleSuggestionsJson(end)) == json{{"schema", 1}, {"request", 7}, {"stale", true}, {"rows", json::array()}});
+}
+
+TEST_CASE("follow json: no numerical advice") {
+    using Allowed = std::set<std::string>;
+    const Allowed kinds{"close", "start", "sharedNote", "sameRoots", "secondClose"};
+    const Allowed forms{"reorder", "sameSet", "keeps", "startsOn", "endsOn", "sharedNote", "sameRoots"};
+    auto checkFields = [](const json& object, const Allowed& names) {
+        REQUIRE(object.is_object());
+        CHECK(object.size() == names.size());
+        for (auto it = object.begin(); it != object.end(); ++it) CHECK(names.count(it.key()) == 1);
+    };
+    for (auto& item : follow_cases::followCases()) {
+        if (item.synthetic) continue;
+        CAPTURE(item.id);
+        const auto& sections = item.store.doc().sections;
+        const auto id = item.at.place == FollowPlace::End ? sections.back().id : item.at.sectionId;
+        item.store.renameSection(id, "50% up");
+        const auto result = json::parse(presetSuggestionsJson(item.store, {7, item.at}));
+        checkFields(result, {"schema", "request", "revision", "loop", "key", "meter", "place", "sectionId", "reference", "rows"});
+        checkFields(result.at("meter"), {"num", "den"});
+        checkFields(result.at("reference"), {"sectionId", "name"});
+        CHECK(result.at("reference").at("name") == "50% up");
+        for (const auto& row : result.at("rows")) {
+            checkFields(row, {"presetId", "name", "genre", "kind", "chords", "reason"});
+            CHECK(kinds.count(row.at("kind").get<std::string>()) == 1);
+            const auto& reason = row.at("reason");
+            checkFields(reason, {"form", "chords", "note"});
+            CHECK(forms.count(reason.at("form").get<std::string>()) == 1);
+            if (!reason.at("note").is_null()) checkFields(reason.at("note"), {"pc", "name"});
+            for (const auto* parent : {&row, &reason}) {
+                for (const auto& ch : parent->at("chords")) checkFields(ch, {"root", "type", "symbol"});
+            }
+        }
+    }
+    checkFields(json::parse(staleSuggestionsJson({7, {FollowPlace::End, 0}})), {"schema", "request", "stale", "rows"});
 }

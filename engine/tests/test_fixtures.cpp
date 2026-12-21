@@ -17,6 +17,7 @@
 // tracks (a copy of state-progression.json as it was then); they are never rewritten.
 
 #include "doctest.h"
+#include "follow_cases.h"
 #include "golden_file.h"
 
 #include "chordlab/chord.h"
@@ -1018,4 +1019,77 @@ TEST_CASE("golden fixtures: the link states carry the documented members and wha
     CHECK(itsOriginal.at("lanes").at(1).at("followers") == 1);
     CHECK(itsOriginal.at("lanes").at(2).at("name") == "Lead");
     CHECK(itsOriginal.at("lanes").at(2).at("followers") == 0);
+}
+
+namespace {
+
+const follow_cases::FollowCase& suggestionCase(std::string_view id) {
+    static const auto cases = follow_cases::followCases();
+    for (const auto& item : cases) {
+        if (item.id == id) return item;
+    }
+    throw std::logic_error("Missing suggestion case " + std::string(id));
+}
+
+std::string suggestionFixture(const DocumentStore& store, FollowAt at) {
+    return presetSuggestionsJson(store, {7, at});
+}
+
+}  // namespace
+
+TEST_CASE("golden: follow suggestions after-axis") {
+    DocumentStore store;
+    REQUIRE(store.appendProgression(follow_cases::catalogueSteps("axis", store.doc().projectKey), "Axis"));
+    checkGolden("suggestions-after-axis.json", suggestionFixture(store, {FollowPlace::After, 1}));
+}
+
+TEST_CASE("golden: follow suggestions end-transport") {
+    const auto& loop = suggestionCase("place-end-song-loop");
+    const auto& noLoop = suggestionCase("place-end-song-noloop");
+    const auto text = suggestionFixture(loop.store, loop.at);
+    // PLAN-GAP: D17 specifies one reply file for two transport cases. Store Loop on
+    // and verify the Loop-off reply against the same rows with its own echo.
+    auto expected = json::parse(text);
+    REQUIRE(expected.at("loop") == true);
+    expected["loop"] = false;
+    REQUIRE(json::parse(suggestionFixture(noLoop.store, noLoop.at)) == expected);
+    checkGolden("suggestions-end-transport.json", text);
+}
+
+TEST_CASE("golden: follow suggestions end-unsectioned") {
+    DocumentStore store;
+    for (const auto& step : follow_cases::catalogueSteps("axis", store.doc().projectKey)) {
+        REQUIRE(store.appendChord(step.first, step.second) != kNoEventId);
+    }
+    checkGolden("suggestions-end-unsectioned.json", suggestionFixture(store, {FollowPlace::End, 0}));
+}
+
+TEST_CASE("golden: follow suggestions end-blues") {
+    DocumentStore store;
+    REQUIRE(store.appendProgression(follow_cases::catalogueSteps("blues-12", store.doc().projectKey), "12-bar blues"));
+    checkGolden("suggestions-end-blues.json", suggestionFixture(store, {FollowPlace::End, 0}));
+}
+
+TEST_CASE("golden: follow suggestions replace-sole") {
+    const auto& item = suggestionCase("base-axis");
+    checkGolden("suggestions-replace-sole.json", suggestionFixture(item.store, {FollowPlace::Replace, 1}));
+}
+
+TEST_CASE("golden: follow suggestions before-first-noloop") {
+    const auto& item = suggestionCase("place-before-first-noloop");
+    checkGolden("suggestions-before-first-noloop.json", suggestionFixture(item.store, item.at));
+}
+
+TEST_CASE("golden: follow suggestions empty-song") {
+    const DocumentStore store;
+    checkGolden("suggestions-empty-song.json", suggestionFixture(store, {FollowPlace::End, 0}));
+}
+
+TEST_CASE("golden: follow suggestions missing-section") {
+    const auto& item = suggestionCase("base-axis");
+    checkGolden("suggestions-missing-section.json", suggestionFixture(item.store, {FollowPlace::After, 42}));
+}
+
+TEST_CASE("golden: follow suggestions stale") {
+    checkGolden("suggestions-stale.json", staleSuggestionsJson({7, {FollowPlace::After, 1}}));
 }

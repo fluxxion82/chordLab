@@ -1,0 +1,940 @@
+# base-deep-elevens | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Am11{9:m11}@4 FΔ9{5:maj9}@4 Dm9{2:m9}@4 G13{7:13}@4
+# reference: Am11{9:m11}@4 FΔ9{5:maj9}@4 Dm9{2:m9}@4 G13{7:13}@4
+# before: G13{7:13} | after: Am11{9:m11}
+base-deep-elevens | after | neo-soul-minor | close | keeps | named: Am11{9:m11} Dm9{2:m9} | note: - | steps: Am11{9:m11}@4 Dm9{2:m9}@4 G13{7:13}@4 CΔ9{0:maj9}@4
+base-deep-elevens | after | sunset-house | start | startsOn | named: FΔ9{5:maj9} G13{7:13} | note: E{4} | steps: FΔ9{5:maj9}@4 G6/9{7:69}@4 Am11{9:m11}@4 Em7{4:m7}@4
+base-deep-elevens | after | detroit-strings | sharedNote | sharedNote | named: - | note: E{4} | steps: Am9{9:m9}@4 FΔ9{5:maj9}@4 G6/9{7:69}@4 Em7{4:m7}@4
+# base-parallel-ninths | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Am9{9:m9}@4 Cm9{0:m9}@4 Dm9{2:m9}@4 Cm9{0:m9}@4
+# reference: Am9{9:m9}@4 Cm9{0:m9}@4 Dm9{2:m9}@4 Cm9{0:m9}@4
+# before: Cm9{0:m9} | after: Am9{9:m9}
+base-parallel-ninths | after | late-night | close | keeps | named: Am9{9:m9} Dm9{2:m9} | note: - | steps: Am9{9:m9}@4 Dm9{2:m9}@4 Bm7b5{11:m7b5}@4 E7#5#9{4:7#5#9}@4
+base-parallel-ninths | after | sunset-house | start | startsOn | named: FΔ9{5:maj9} Cm9{0:m9} | note: C{0} | steps: FΔ9{5:maj9}@4 G6/9{7:69}@4 Am11{9:m11}@4 Em7{4:m7}@4
+base-parallel-ninths | after | drum-and-bass | sharedNote | sharedNote | named: - | note: C{0} | steps: Am9{9:m9}@4 CΔ9{0:maj9}@4 G13sus4{7:13sus4}@4 Dm11{2:m11}@4
+# base-sus-stabs | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: A11{9:11}@4 C11{0:11}@4 G11{7:11}@4 D11{2:11}@4
+# reference: A11{9:11}@4 C11{0:11}@4 G11{7:11}@4 D11{2:11}@4
+# before: D11{2:11} | after: A11{9:11}
+base-sus-stabs | after | sunset-house | start | startsOn | named: FΔ9{5:maj9} D11{2:11} | note: A{9} | steps: FΔ9{5:maj9}@4 G6/9{7:69}@4 Am11{9:m11}@4 Em7{4:m7}@4
+base-sus-stabs | after | detroit-strings | sharedNote | sharedNote | named: - | note: G{7} | steps: Am9{9:m9}@4 FΔ9{5:maj9}@4 G6/9{7:69}@4 Em7{4:m7}@4
+base-sus-stabs | after | drum-and-bass | sameRoots | sameRoots | named: A11{9:11} Am9{9:m9} | note: - | steps: Am9{9:m9}@4 CΔ9{0:maj9}@4 G13sus4{7:13sus4}@4 Dm11{2:m11}@4
+# base-chicago-house | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Am7{9:m7}@4 Dm7{2:m7}@4 Em7{4:m7}@4 Dm7{2:m7}@4
+# reference: Am7{9:m7}@4 Dm7{2:m7}@4 Em7{4:m7}@4 Dm7{2:m7}@4
+# before: Dm7{2:m7} | after: Am7{9:m7}
+base-chicago-house | after | sunset-house | start | startsOn | named: FΔ9{5:maj9} Dm7{2:m7} | note: A{9} | steps: FΔ9{5:maj9}@4 G6/9{7:69}@4 Am11{9:m11}@4 Em7{4:m7}@4
+# base-late-night | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Am9{9:m9}@4 Dm9{2:m9}@4 Bm7b5{11:m7b5}@4 E7#5#9{4:7#5#9}@4
+# reference: Am9{9:m9}@4 Dm9{2:m9}@4 Bm7b5{11:m7b5}@4 E7#5#9{4:7#5#9}@4
+# before: E7#5#9{4:7#5#9} | after: Am9{9:m9}
+base-late-night | after | parallel-ninths | close | keeps | named: Am9{9:m9} Dm9{2:m9} | note: - | steps: Am9{9:m9}@4 Cm9{0:m9}@4 Dm9{2:m9}@4 Cm9{0:m9}@4
+base-late-night | after | sunset-house | start | startsOn | named: FΔ9{5:maj9} E7#5#9{4:7#5#9} | note: C{0} | steps: FΔ9{5:maj9}@4 G6/9{7:69}@4 Am11{9:m11}@4 Em7{4:m7}@4
+# base-sunset-house | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: FΔ9{5:maj9}@4 G6/9{7:69}@4 Am11{9:m11}@4 Em7{4:m7}@4
+# reference: FΔ9{5:maj9}@4 G6/9{7:69}@4 Am11{9:m11}@4 Em7{4:m7}@4
+# before: Em7{4:m7} | after: FΔ9{5:maj9}
+base-sunset-house | after | detroit-strings | close | keeps | named: FΔ9{5:maj9} G6/9{7:69} | note: - | steps: Am9{9:m9}@4 FΔ9{5:maj9}@4 G6/9{7:69}@4 Em7{4:m7}@4
+base-sunset-house | after | minor-ii-v-i | start | startsOn | named: Bm7b5{11:m7b5} Em7{4:m7} | note: B{11} | steps: Bm7b5{11:m7b5}@4 E7{4:7}@4 Am7{9:m7}@4 Am7{9:m7}@4
+base-sunset-house | after | deep-elevens | sharedNote | sharedNote | named: - | note: E{4} | steps: Am11{9:m11}@4 FΔ9{5:maj9}@4 Dm9{2:m9}@4 G13{7:13}@4
+# base-organ-house | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Am9{9:m9}@4 G9{7:9}@4 FΔ7{5:maj7}@4 E7#9{4:7#9}@4
+# reference: Am9{9:m9}@4 G9{7:9}@4 FΔ7{5:maj7}@4 E7#9{4:7#9}@4
+# before: E7#9{4:7#9} | after: Am9{9:m9}
+base-organ-house | after | sunset-house | start | startsOn | named: FΔ9{5:maj9} E7#9{4:7#9} | note: E{4} | steps: FΔ9{5:maj9}@4 G6/9{7:69}@4 Am11{9:m11}@4 Em7{4:m7}@4
+base-organ-house | after | andalusian | sameRoots | sameRoots | named: Am9{9:m9} Am{9:min} | note: - | steps: Am{9:min}@4 G{7:maj}@4 F{5:maj}@4 E7{4:7}@4
+# base-piano-house | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+# reference: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+# before: G7sus4{7:7sus4} | after: Am7{9:m7}
+base-piano-house | after | open-add9 | close | keeps | named: Am7{9:m7} Cadd9{0:add9} | note: - | steps: Cadd9{0:add9}@4 Gsus4{7:sus4}@4 Am7{9:m7}@4 Fadd9{5:add9}@4
+base-piano-house | after | soulful-house | start | startsOn | named: FΔ9{5:maj9} G7sus4{7:7sus4} | note: C{0} | steps: FΔ9{5:maj9}@4 Em7{4:m7}@4 Am9{9:m9}@4 G11{7:11}@4
+base-piano-house | after | ambient-sixths | sharedNote | sharedNote | named: - | note: C{0} | steps: C6/9{0:69}@4 F6/9{5:69}@4 Am11{9:m11}@4 FΔ7#11{5:maj7#11}@4
+# base-filter-house | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: FΔ7{5:maj7}@4 Em7{4:m7}@4 Am7{9:m7}@4 CΔ7{0:maj7}@4
+# reference: FΔ7{5:maj7}@4 Em7{4:m7}@4 Am7{9:m7}@4 CΔ7{0:maj7}@4
+# before: CΔ7{0:maj7} | after: FΔ7{5:maj7}
+base-filter-house | after | royal-road | close | keeps | named: FΔ7{5:maj7} Em7{4:m7} | note: - | steps: FΔ7{5:maj7}@4 G7{7:7}@4 Em7{4:m7}@4 Am7{9:m7}@4
+base-filter-house | after | garage-lift | start | startsOn | named: Dm9{2:m9} CΔ7{0:maj7} | note: C{0} | steps: Dm9{2:m9}@4 G13{7:13}@4 CΔ9{0:maj9}@4 Am7{9:m7}@4
+base-filter-house | after | smooth-seven | sharedNote | sharedNote | named: - | note: E{4} | steps: FΔ7{5:maj7}@4 E7{4:7}@4 Am7{9:m7}@4 C7{0:7}@4
+# base-soulful-house | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: FΔ9{5:maj9}@4 Em7{4:m7}@4 Am9{9:m9}@4 G11{7:11}@4
+# reference: FΔ9{5:maj9}@4 Em7{4:m7}@4 Am9{9:m9}@4 G11{7:11}@4
+# before: G11{7:11} | after: FΔ9{5:maj9}
+base-soulful-house | after | future-bass | close | keeps | named: FΔ9{5:maj9} Em7{4:m7} | note: - | steps: FΔ9{5:maj9}@4 G7sus4{7:7sus4}@4 Am9{9:m9}@4 Em7{4:m7}@4
+base-soulful-house | after | piano-house | start | startsOn | named: Am7{9:m7} G11{7:11} | note: C{0} | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+base-soulful-house | after | thirteenth-ii-v-i | sharedNote | sharedNote | named: - | note: G{7} | steps: Dm11{2:m11}@4 G13{7:13}@4 CΔ13{0:maj13}@4 CΔ13{0:maj13}@4
+# base-gospel-house | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C6/9{0:69}@4 Bb9{10:9}@4 FΔ9{5:maj9}@4 Fm6{5:m6}@4
+# reference: C6/9{0:69}@4 Bb9{10:9}@4 FΔ9{5:maj9}@4 Fm6{5:m6}@4
+# before: Fm6{5:m6} | after: C6/9{0:69}
+base-gospel-house | after | piano-house | start | startsOn | named: Am7{9:m7} Fm6{5:m6} | note: C{0} | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+base-gospel-house | after | ambient-sixths | sharedNote | sharedNote | named: - | note: C{0} | steps: C6/9{0:69}@4 F6/9{5:69}@4 Am11{9:m11}@4 FΔ7#11{5:maj7#11}@4
+base-gospel-house | after | mixolydian-rock | sameRoots | sameRoots | named: C6/9{0:69} C{0:maj} | note: - | steps: C{0:maj}@4 Bb{10:maj}@4 F{5:maj}@4 F{5:maj}@4
+# base-garage-lift | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: Dm9{2:m9}@4 G13{7:13}@4 CΔ9{0:maj9}@4 Am7{9:m7}@4
+# reference: Dm9{2:m9}@4 G13{7:13}@4 CΔ9{0:maj9}@4 Am7{9:m7}@4
+# before: Am7{9:m7} | after: Dm9{2:m9}
+base-garage-lift | after | rnb-ii-v | close | keeps | named: Dm9{2:m9} CΔ9{0:maj9} | note: - | steps: Dm9{2:m9}@4 G7{7:7}@4 CΔ9{0:maj9}@4 Am7{9:m7}@4
+base-garage-lift | after | filter-house | start | startsOn | named: FΔ7{5:maj7} Am7{9:m7} | note: C{0} | steps: FΔ7{5:maj7}@4 Em7{4:m7}@4 Am7{9:m7}@4 CΔ7{0:maj7}@4
+base-garage-lift | after | neo-soul | sharedNote | sharedNote | named: - | note: E{4} | steps: CΔ7{0:maj7}@4 Em7{4:m7}@4 Am7{9:m7}@4 FΔ7{5:maj7}@4
+# base-jazz-house | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: Dm11{2:m11}@4 G7b9{7:7b9}@4 CΔ13{0:maj13}@4 A7b13{9:7b13}@4
+# reference: Dm11{2:m11}@4 G7b9{7:7b9}@4 CΔ13{0:maj13}@4 A7b13{9:7b13}@4
+# before: A7b13{9:7b13} | after: Dm11{2:m11}
+base-jazz-house | after | thirteenth-ii-v-i | close | keeps | named: Dm11{2:m11} CΔ13{0:maj13} | note: - | steps: Dm11{2:m11}@4 G13{7:13}@4 CΔ13{0:maj13}@4 CΔ13{0:maj13}@4
+base-jazz-house | after | piano-house | start | startsOn | named: Am7{9:m7} A7b13{9:7b13} | note: E{4} | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+base-jazz-house | after | soulful-house | sharedNote | sharedNote | named: - | note: G{7} | steps: FΔ9{5:maj9}@4 Em7{4:m7}@4 Am9{9:m9}@4 G11{7:11}@4
+# base-dark-mediants | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Am{9:min}@4 Cm{0:min}@4 Am{9:min}@4 Fm{5:min}@4
+# reference: Am{9:min}@4 Cm{0:min}@4 Am{9:min}@4 Fm{5:min}@4
+# before: Fm{5:min} | after: Am{9:min}
+base-dark-mediants | after | rave-stabs | close | keeps | named: Am{9:min} Fm{5:min} | note: - | steps: Am{9:min}@4 Fm{5:min}@4 Dm{2:min}@4 Gm{7:min}@4
+base-dark-mediants | after | trance | start | startsOn | named: F{5:maj} Fm{5:min} | note: C{0} | steps: F{5:maj}@4 G{7:maj}@4 Am{9:min}@4 Am{9:min}@4
+base-dark-mediants | after | melodic-techno | sharedNote | sharedNote | named: - | note: C{0} | steps: Amadd9{9:madd9}@4 FΔ7{5:maj7}@4 Cadd9{0:add9}@4 Gsus4{7:sus4}@4
+# base-warehouse | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: A5{9:5}@4 Bb5{10:5}@4 A5{9:5}@4 G5{7:5}@4
+# reference: A5{9:5}@4 Bb5{10:5}@4 A5{9:5}@4 G5{7:5}@4
+# before: G5{7:5} | after: A5{9:5}
+base-warehouse | after | sunset-house | start | startsOn | named: FΔ9{5:maj9} G5{7:5} | note: G{7} | steps: FΔ9{5:maj9}@4 G6/9{7:69}@4 Am11{9:m11}@4 Em7{4:m7}@4
+# base-detroit-stabs | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Am7{9:m7}@4 Gm7{7:m7}@4 Fm7{5:m7}@4 Gm7{7:m7}@4
+# reference: Am7{9:m7}@4 Gm7{7:m7}@4 Fm7{5:m7}@4 Gm7{7:m7}@4
+# before: Gm7{7:m7} | after: Am7{9:m7}
+base-detroit-stabs | after | sunset-house | start | startsOn | named: FΔ9{5:maj9} Gm7{7:m7} | note: F{5} | steps: FΔ9{5:maj9}@4 G6/9{7:69}@4 Am11{9:m11}@4 Em7{4:m7}@4
+base-detroit-stabs | after | edm-minor-2 | sameRoots | sameRoots | named: Am7{9:m7} Am{9:min} | note: - | steps: Am{9:min}@4 G{7:maj}@4 F{5:maj}@4 G{7:maj}@4
+# base-detroit-strings | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Am9{9:m9}@4 FΔ9{5:maj9}@4 G6/9{7:69}@4 Em7{4:m7}@4
+# reference: Am9{9:m9}@4 FΔ9{5:maj9}@4 G6/9{7:69}@4 Em7{4:m7}@4
+# before: Em7{4:m7} | after: Am9{9:m9}
+base-detroit-strings | after | sunset-house | close | keeps | named: FΔ9{5:maj9} G6/9{7:69} | note: - | steps: FΔ9{5:maj9}@4 G6/9{7:69}@4 Am11{9:m11}@4 Em7{4:m7}@4
+base-detroit-strings | after | altered-minor-ii-v-i | start | startsOn | named: Bm7b5{11:m7b5} Em7{4:m7} | note: B{11} | steps: Bm7b5{11:m7b5}@4 E7b9{4:7b9}@4 Am6{9:m6}@4 AmΔ9{9:mMaj9}@4
+base-detroit-strings | after | deep-elevens | sharedNote | sharedNote | named: - | note: E{4} | steps: Am11{9:m11}@4 FΔ9{5:maj9}@4 Dm9{2:m9}@4 G13{7:13}@4
+# base-hypnotic-line | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Am{9:min}@4 Amadd9{9:madd9}@4 Am6{9:m6}@4 Amadd9{9:madd9}@4
+# reference: Am{9:min}@4 Amadd9{9:madd9}@4 Am6{9:m6}@4 Amadd9{9:madd9}@4
+# before: Amadd9{9:madd9} | after: Am{9:min}
+base-hypnotic-line | after | trance | start | startsOn | named: F{5:maj} Amadd9{9:madd9} | note: A{9} | steps: F{5:maj}@4 G{7:maj}@4 Am{9:min}@4 Am{9:min}@4
+base-hypnotic-line | after | melodic-techno | sharedNote | sharedNote | named: - | note: C{0} | steps: Amadd9{9:madd9}@4 FΔ7{5:maj7}@4 Cadd9{0:add9}@4 Gsus4{7:sus4}@4
+# base-diminished-tension | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Am{9:min}@4 Am{9:min}@4 G#dim7{8:dim7}@4 G#dim7{8:dim7}@4
+# reference: Am{9:min}@4 Am{9:min}@4 G#dim7{8:dim7}@4 G#dim7{8:dim7}@4
+# before: G#dim7{8:dim7} | after: Am{9:min}
+base-diminished-tension | after | trance | start | startsOn | named: F{5:maj} G#dim7{8:dim7} | note: F{5} | steps: F{5:maj}@4 G{7:maj}@4 Am{9:min}@4 Am{9:min}@4
+# base-rave-stabs | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Am{9:min}@4 Fm{5:min}@4 Dm{2:min}@4 Gm{7:min}@4
+# reference: Am{9:min}@4 Fm{5:min}@4 Dm{2:min}@4 Gm{7:min}@4
+# before: Gm{7:min} | after: Am{9:min}
+base-rave-stabs | after | film-minor-iv | close | keeps | named: Am{9:min} Dm{2:min} | note: - | steps: Am{9:min}@4 Dm{2:min}@4 G{7:maj}@4 C{0:maj}@4
+base-rave-stabs | after | sunset-house | start | startsOn | named: FΔ9{5:maj9} Gm{7:min} | note: G{7} | steps: FΔ9{5:maj9}@4 G6/9{7:69}@4 Am11{9:m11}@4 Em7{4:m7}@4
+base-rave-stabs | after | deep-elevens | sameRoots | sameRoots | named: Am{9:min} Am11{9:m11} | note: - | steps: Am11{9:m11}@4 FΔ9{5:maj9}@4 Dm9{2:m9}@4 G13{7:13}@4
+# base-peak-time | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Am{9:min}@4 F{5:maj}@4 Dm{2:min}@4 E7b9{4:7b9}@4
+# reference: Am{9:min}@4 F{5:maj}@4 Dm{2:min}@4 E7b9{4:7b9}@4
+# before: E7b9{4:7b9} | after: Am{9:min}
+base-peak-time | after | epic-minor | close | keeps | named: Am{9:min} F{5:maj} | note: - | steps: Am{9:min}@4 F{5:maj}@4 Dm{2:min}@4 E{4:maj}@4
+base-peak-time | after | sunset-house | start | startsOn | named: FΔ9{5:maj9} E7b9{4:7b9} | note: E{4} | steps: FΔ9{5:maj9}@4 G6/9{7:69}@4 Am11{9:m11}@4 Em7{4:m7}@4
+# base-melodic-techno | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Amadd9{9:madd9}@4 FΔ7{5:maj7}@4 Cadd9{0:add9}@4 Gsus4{7:sus4}@4
+# reference: Amadd9{9:madd9}@4 FΔ7{5:maj7}@4 Cadd9{0:add9}@4 Gsus4{7:sus4}@4
+# before: Gsus4{7:sus4} | after: Amadd9{9:madd9}
+base-melodic-techno | after | trance | start | startsOn | named: F{5:maj} Gsus4{7:sus4} | note: C{0} | steps: F{5:maj}@4 G{7:maj}@4 Am{9:min}@4 Am{9:min}@4
+base-melodic-techno | after | drum-and-bass | sharedNote | sharedNote | named: - | note: C{0} | steps: Am9{9:m9}@4 CΔ9{0:maj9}@4 G13sus4{7:13sus4}@4 Dm11{2:m11}@4
+base-melodic-techno | after | edm-minor | sameRoots | sameRoots | named: Amadd9{9:madd9} Am{9:min} | note: - | steps: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+# base-acid-sharp-nine | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: A7#9{9:7#9}@4 A7#9{9:7#9}@4 C7#9{0:7#9}@4 Bb7#9{10:7#9}@4
+# reference: A7#9{9:7#9}@4 A7#9{9:7#9}@4 C7#9{0:7#9}@4 Bb7#9{10:7#9}@4
+# before: Bb7#9{10:7#9} | after: A7#9{9:7#9}
+base-acid-sharp-nine | after | sunset-house | start | startsOn | named: FΔ9{5:maj9} Bb7#9{10:7#9} | note: F{5} | steps: FΔ9{5:maj9}@4 G6/9{7:69}@4 Am11{9:m11}@4 Em7{4:m7}@4
+# base-edm-minor | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+# reference: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+# before: G{7:maj} | after: Am{9:min}
+base-edm-minor | after | edm-minor-2 | close | keeps | named: Am{9:min} F{5:maj} | note: - | steps: Am{9:min}@4 G{7:maj}@4 F{5:maj}@4 G{7:maj}@4
+base-edm-minor | after | sunset-house | start | startsOn | named: FΔ9{5:maj9} G{7:maj} | note: G{7} | steps: FΔ9{5:maj9}@4 G6/9{7:69}@4 Am11{9:m11}@4 Em7{4:m7}@4
+base-edm-minor | after | melodic-techno | sameRoots | sameRoots | named: Am{9:min} Amadd9{9:madd9} | note: - | steps: Amadd9{9:madd9}@4 FΔ7{5:maj7}@4 Cadd9{0:add9}@4 Gsus4{7:sus4}@4
+# base-edm-major | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: Am{9:min}@2 F{5:maj}@2 C{0:maj}@2 G{7:maj}@2
+# reference: Am{9:min}@2 F{5:maj}@2 C{0:maj}@2 G{7:maj}@2
+# before: G{7:maj} | after: Am{9:min}
+base-edm-major | after | doo-wop | close | reorder | named: - | note: - | steps: C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4
+base-edm-major | after | future-bass | start | startsOn | named: FΔ9{5:maj9} G{7:maj} | note: G{7} | steps: FΔ9{5:maj9}@4 G7sus4{7:7sus4}@4 Am9{9:m9}@4 Em7{4:m7}@4
+base-edm-major | after | piano-house | sameRoots | sameRoots | named: Am{9:min} Am7{9:m7} | note: - | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+# base-edm-minor-2 | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Am{9:min}@4 G{7:maj}@4 F{5:maj}@4 G{7:maj}@4
+# reference: Am{9:min}@4 G{7:maj}@4 F{5:maj}@4 G{7:maj}@4
+# before: G{7:maj} | after: Am{9:min}
+base-edm-minor-2 | after | trance | close | sameSet | named: - | note: - | steps: F{5:maj}@4 G{7:maj}@4 Am{9:min}@4 Am{9:min}@4
+base-edm-minor-2 | after | minor-ii-v-i | start | startsOn | named: Bm7b5{11:m7b5} G{7:maj} | note: B{11} | steps: Bm7b5{11:m7b5}@4 E7{4:7}@4 Am7{9:m7}@4 Am7{9:m7}@4
+base-edm-minor-2 | after | detroit-stabs | sameRoots | sameRoots | named: Am{9:min} Am7{9:m7} | note: - | steps: Am7{9:m7}@4 Gm7{7:m7}@4 Fm7{5:m7}@4 Gm7{7:m7}@4
+# base-trance | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: F{5:maj}@4 G{7:maj}@4 Am{9:min}@4 Am{9:min}@4
+# reference: F{5:maj}@4 G{7:maj}@4 Am{9:min}@4 Am{9:min}@4
+# before: Am{9:min} | after: F{5:maj}
+base-trance | after | edm-minor-2 | close | sameSet | named: - | note: - | steps: Am{9:min}@4 G{7:maj}@4 F{5:maj}@4 G{7:maj}@4
+base-trance | after | minor-ii-v-i | start | startsOn | named: Bm7b5{11:m7b5} Am{9:min} | note: A{9} | steps: Bm7b5{11:m7b5}@4 E7{4:7}@4 Am7{9:m7}@4 Am7{9:m7}@4
+base-trance | after | lament | secondClose | keeps | named: F{5:maj} G{7:maj} | note: - | steps: Am{9:min}@4 G{7:maj}@4 F{5:maj}@4 E{4:maj}@4
+# base-future-bass | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: FΔ9{5:maj9}@4 G7sus4{7:7sus4}@4 Am9{9:m9}@4 Em7{4:m7}@4
+# reference: FΔ9{5:maj9}@4 G7sus4{7:7sus4}@4 Am9{9:m9}@4 Em7{4:m7}@4
+# before: Em7{4:m7} | after: FΔ9{5:maj9}
+base-future-bass | after | soulful-house | close | keeps | named: FΔ9{5:maj9} Am9{9:m9} | note: - | steps: FΔ9{5:maj9}@4 Em7{4:m7}@4 Am9{9:m9}@4 G11{7:11}@4
+base-future-bass | after | edm-major | start | startsOn | named: Am{9:min} Em7{4:m7} | note: E{4} | steps: Am{9:min}@2 F{5:maj}@2 C{0:maj}@2 G{7:maj}@2
+base-future-bass | after | thirteenth-ii-v-i | sharedNote | sharedNote | named: - | note: G{7} | steps: Dm11{2:m11}@4 G13{7:13}@4 CΔ13{0:maj13}@4 CΔ13{0:maj13}@4
+# base-drum-and-bass | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Am9{9:m9}@4 CΔ9{0:maj9}@4 G13sus4{7:13sus4}@4 Dm11{2:m11}@4
+# reference: Am9{9:m9}@4 CΔ9{0:maj9}@4 G13sus4{7:13sus4}@4 Dm11{2:m11}@4
+# before: Dm11{2:m11} | after: Am9{9:m9}
+base-drum-and-bass | after | trance | start | startsOn | named: F{5:maj} Dm11{2:m11} | note: A{9} | steps: F{5:maj}@4 G{7:maj}@4 Am{9:min}@4 Am{9:min}@4
+base-drum-and-bass | after | detroit-strings | sharedNote | sharedNote | named: - | note: G{7} | steps: Am9{9:m9}@4 FΔ9{5:maj9}@4 G6/9{7:69}@4 Em7{4:m7}@4
+base-drum-and-bass | after | sus-stabs | sameRoots | sameRoots | named: Am9{9:m9} A11{9:11} | note: - | steps: A11{9:11}@4 C11{0:11}@4 G11{7:11}@4 D11{2:11}@4
+# base-ambient-sus | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: Csus2{0:sus2}@4 Fadd9{5:add9}@4 Am7{9:m7}@4 Gsus4{7:sus4}@4
+# reference: Csus2{0:sus2}@4 Fadd9{5:add9}@4 Am7{9:m7}@4 Gsus4{7:sus4}@4
+# before: Gsus4{7:sus4} | after: Csus2{0:sus2}
+base-ambient-sus | after | open-add9 | close | keeps | named: Fadd9{5:add9} Am7{9:m7} | note: - | steps: Cadd9{0:add9}@4 Gsus4{7:sus4}@4 Am7{9:m7}@4 Fadd9{5:add9}@4
+base-ambient-sus | after | edm-major | start | startsOn | named: Am{9:min} Gsus4{7:sus4} | note: C{0} | steps: Am{9:min}@2 F{5:maj}@2 C{0:maj}@2 G{7:maj}@2
+base-ambient-sus | after | ambient-sixths | sharedNote | sharedNote | named: - | note: C{0} | steps: C6/9{0:69}@4 F6/9{5:69}@4 Am11{9:m11}@4 FΔ7#11{5:maj7#11}@4
+# base-ambient-sixths | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C6/9{0:69}@4 F6/9{5:69}@4 Am11{9:m11}@4 FΔ7#11{5:maj7#11}@4
+# reference: C6/9{0:69}@4 F6/9{5:69}@4 Am11{9:m11}@4 FΔ7#11{5:maj7#11}@4
+# before: FΔ7#11{5:maj7#11} | after: C6/9{0:69}
+base-ambient-sixths | after | piano-house | start | startsOn | named: Am7{9:m7} FΔ7#11{5:maj7#11} | note: C{0} | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+base-ambient-sixths | after | ambient-sus | sharedNote | sharedNote | named: - | note: C{0} | steps: Csus2{0:sus2}@4 Fadd9{5:add9}@4 Am7{9:m7}@4 Gsus4{7:sus4}@4
+# base-axis | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4
+# reference: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4
+# before: F{5:maj} | after: C{0:maj}
+base-axis | after | sensitive | close | reorder | named: - | note: - | steps: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+base-axis | after | royal-road | start | startsOn | named: FΔ7{5:maj7} F{5:maj} | note: C{0} | steps: FΔ7{5:maj7}@4 G7{7:7}@4 Em7{4:m7}@4 Am7{9:m7}@4
+base-axis | after | open-add9 | sameRoots | sameRoots | named: C{0:maj} Cadd9{0:add9} | note: - | steps: Cadd9{0:add9}@4 Gsus4{7:sus4}@4 Am7{9:m7}@4 Fadd9{5:add9}@4
+# base-sensitive | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+# reference: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+# before: G{7:maj} | after: Am{9:min}
+base-sensitive | after | doo-wop | close | reorder | named: - | note: - | steps: C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4
+base-sensitive | after | iii-vi-ii-v | start | startsOn | named: Em7{4:m7} G{7:maj} | note: D{2} | steps: Em7{4:m7}@2 Am7{9:m7}@2 Dm7{2:m7}@2 G7{7:7}@2
+base-sensitive | after | piano-house | sameRoots | sameRoots | named: Am{9:min} Am7{9:m7} | note: - | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+# base-doo-wop | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4
+# before: G{7:maj} | after: C{0:maj}
+base-doo-wop | after | sensitive | close | reorder | named: - | note: - | steps: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+base-doo-wop | after | iii-vi-ii-v | start | startsOn | named: Em7{4:m7} G{7:maj} | note: D{2} | steps: Em7{4:m7}@2 Am7{9:m7}@2 Dm7{2:m7}@2 G7{7:7}@2
+base-doo-wop | after | pachelbel | secondClose | keeps | named: C{0:maj} Am{9:min} | note: - | steps: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# base-three-chord | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C{0:maj}@4 F{5:maj}@4 G{7:maj}@4 F{5:maj}@4
+# reference: C{0:maj}@4 F{5:maj}@4 G{7:maj}@4 F{5:maj}@4
+# before: F{5:maj} | after: C{0:maj}
+base-three-chord | after | folk-i-iv-i-v | close | sameSet | named: - | note: - | steps: C{0:maj}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+base-three-chord | after | royal-road | start | startsOn | named: FΔ7{5:maj7} F{5:maj} | note: C{0} | steps: FΔ7{5:maj7}@4 G7{7:7}@4 Em7{4:m7}@4 Am7{9:m7}@4
+base-three-chord | after | sensitive | secondClose | keeps | named: C{0:maj} F{5:maj} | note: - | steps: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+# base-pachelbel | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# before: G{7:maj} | after: C{0:maj}
+base-pachelbel | after | circle | close | keeps | named: C{0:maj} G{7:maj} | note: - | steps: C{0:maj}@4 F{5:maj}@4 Bmb5{11:dim}@4 Em{4:min}@4 Am{9:min}@4 Dm{2:min}@4 G{7:maj}@4 C{0:maj}@4
+base-pachelbel | after | piano-house | start | startsOn | named: Am7{9:m7} G{7:maj} | note: G{7} | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+# base-royal-road | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: FΔ7{5:maj7}@4 G7{7:7}@4 Em7{4:m7}@4 Am7{9:m7}@4
+# reference: FΔ7{5:maj7}@4 G7{7:7}@4 Em7{4:m7}@4 Am7{9:m7}@4
+# before: Am7{9:m7} | after: FΔ7{5:maj7}
+base-royal-road | after | filter-house | close | keeps | named: FΔ7{5:maj7} Em7{4:m7} | note: - | steps: FΔ7{5:maj7}@4 Em7{4:m7}@4 Am7{9:m7}@4 CΔ7{0:maj7}@4
+base-royal-road | after | open-add9 | start | startsOn | named: Cadd9{0:add9} Am7{9:m7} | note: C{0} | steps: Cadd9{0:add9}@4 Gsus4{7:sus4}@4 Am7{9:m7}@4 Fadd9{5:add9}@4
+# base-major-third-lift | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C{0:maj}@4 E{4:maj}@4 F{5:maj}@4 Fm{5:min}@4
+# reference: C{0:maj}@4 E{4:maj}@4 F{5:maj}@4 Fm{5:min}@4
+# before: Fm{5:min} | after: C{0:maj}
+base-major-third-lift | after | doo-wop | close | keeps | named: C{0:maj} F{5:maj} | note: - | steps: C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4
+base-major-third-lift | after | sensitive | start | startsOn | named: Am{9:min} Fm{5:min} | note: C{0} | steps: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+# base-minor-plagal | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C{0:maj}@4 CΔ7{0:maj7}@4 F{5:maj}@4 Fm6{5:m6}@4
+# reference: C{0:maj}@4 CΔ7{0:maj7}@4 F{5:maj}@4 Fm6{5:m6}@4
+# before: Fm6{5:m6} | after: C{0:maj}
+base-minor-plagal | after | doo-wop | close | keeps | named: C{0:maj} F{5:maj} | note: - | steps: C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4
+base-minor-plagal | after | sensitive | start | startsOn | named: Am{9:min} Fm6{5:m6} | note: C{0} | steps: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+base-minor-plagal | after | open-add9 | sharedNote | sharedNote | named: - | note: C{0} | steps: Cadd9{0:add9}@4 Gsus4{7:sus4}@4 Am7{9:m7}@4 Fadd9{5:add9}@4
+# base-open-add9 | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: Cadd9{0:add9}@4 Gsus4{7:sus4}@4 Am7{9:m7}@4 Fadd9{5:add9}@4
+# reference: Cadd9{0:add9}@4 Gsus4{7:sus4}@4 Am7{9:m7}@4 Fadd9{5:add9}@4
+# before: Fadd9{5:add9} | after: Cadd9{0:add9}
+base-open-add9 | after | ambient-sus | close | keeps | named: Gsus4{7:sus4} Am7{9:m7} | note: - | steps: Csus2{0:sus2}@4 Fadd9{5:add9}@4 Am7{9:m7}@4 Gsus4{7:sus4}@4
+base-open-add9 | after | royal-road | start | startsOn | named: FΔ7{5:maj7} Fadd9{5:add9} | note: C{0} | steps: FΔ7{5:maj7}@4 G7{7:7}@4 Em7{4:m7}@4 Am7{9:m7}@4
+base-open-add9 | after | piano-house | sharedNote | sharedNote | named: - | note: C{0} | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+# base-mixolydian-rock | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C{0:maj}@4 Bb{10:maj}@4 F{5:maj}@4 F{5:maj}@4
+# reference: C{0:maj}@4 Bb{10:maj}@4 F{5:maj}@4 F{5:maj}@4
+# before: F{5:maj} | after: C{0:maj}
+base-mixolydian-rock | after | classic-rock | close | reorder | named: - | note: - | steps: C{0:maj}@4 F{5:maj}@4 Bb{10:maj}@4 F{5:maj}@4
+base-mixolydian-rock | after | edm-major | start | startsOn | named: Am{9:min} F{5:maj} | note: C{0} | steps: Am{9:min}@2 F{5:maj}@2 C{0:maj}@2 G{7:maj}@2
+base-mixolydian-rock | after | gospel-house | sameRoots | sameRoots | named: C{0:maj} C6/9{0:69} | note: - | steps: C6/9{0:69}@4 Bb9{10:9}@4 FΔ9{5:maj9}@4 Fm6{5:m6}@4
+# base-classic-rock | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C{0:maj}@4 F{5:maj}@4 Bb{10:maj}@4 F{5:maj}@4
+# reference: C{0:maj}@4 F{5:maj}@4 Bb{10:maj}@4 F{5:maj}@4
+# before: F{5:maj} | after: C{0:maj}
+base-classic-rock | after | mixolydian-rock | close | reorder | named: - | note: - | steps: C{0:maj}@4 Bb{10:maj}@4 F{5:maj}@4 F{5:maj}@4
+base-classic-rock | after | edm-major | start | startsOn | named: Am{9:min} F{5:maj} | note: C{0} | steps: Am{9:min}@2 F{5:maj}@2 C{0:maj}@2 G{7:maj}@2
+base-classic-rock | after | doo-wop | secondClose | keeps | named: C{0:maj} F{5:maj} | note: - | steps: C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4
+# base-power-ballad | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C{0:maj}@4 G{7:maj}@4 Dm{2:min}@4 F{5:maj}@4
+# reference: C{0:maj}@4 G{7:maj}@4 Dm{2:min}@4 F{5:maj}@4
+# before: F{5:maj} | after: C{0:maj}
+base-power-ballad | after | circle | close | keeps | named: C{0:maj} G{7:maj} | note: - | steps: C{0:maj}@4 F{5:maj}@4 Bmb5{11:dim}@4 Em{4:min}@4 Am{9:min}@4 Dm{2:min}@4 G{7:maj}@4 C{0:maj}@4
+base-power-ballad | after | piano-house | start | startsOn | named: Am7{9:m7} F{5:maj} | note: C{0} | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+# base-grunge | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: A5{9:5}@4 D5{2:5}@4 C5{0:5}@4 F5{5:5}@4
+# reference: A5{9:5}@4 D5{2:5}@4 C5{0:5}@4 F5{5:5}@4
+# before: F5{5:5} | after: A5{9:5}
+base-grunge | after | trance | start | startsOn | named: F{5:maj} F5{5:5} | note: C{0} | steps: F{5:maj}@4 G{7:maj}@4 Am{9:min}@4 Am{9:min}@4
+# base-sharp-nine-rock-major | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C7#9{0:7#9}@4 C7#9{0:7#9}@4 Eb{3:maj}@4 F{5:maj}@4
+# reference: C7#9{0:7#9}@4 C7#9{0:7#9}@4 Eb{3:maj}@4 F{5:maj}@4
+# before: F{5:maj} | after: C7#9{0:7#9}
+base-sharp-nine-rock-major | after | edm-major | start | startsOn | named: Am{9:min} F{5:maj} | note: C{0} | steps: Am{9:min}@2 F{5:maj}@2 C{0:maj}@2 G{7:maj}@2
+# base-sharp-nine-rock-minor | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: A7#9{9:7#9}@4 A7#9{9:7#9}@4 C{0:maj}@4 D{2:maj}@4
+# reference: A7#9{9:7#9}@4 A7#9{9:7#9}@4 C{0:maj}@4 D{2:maj}@4
+# before: D{2:maj} | after: A7#9{9:7#9}
+base-sharp-nine-rock-minor | after | trance | start | startsOn | named: F{5:maj} D{2:maj} | note: A{9} | steps: F{5:maj}@4 G{7:maj}@4 Am{9:min}@4 Am{9:min}@4
+# base-blues-12-major | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C7{0:7}@4 C7{0:7}@4 C7{0:7}@4 C7{0:7}@4 F7{5:7}@4 F7{5:7}@4 C7{0:7}@4 C7{0:7}@4 G7{7:7}@4 F7{5:7}@4 C7{0:7}@4 G7{7:7}@4
+# reference: C7{0:7}@4 C7{0:7}@4 C7{0:7}@4 C7{0:7}@4 F7{5:7}@4 F7{5:7}@4 C7{0:7}@4 C7{0:7}@4 G7{7:7}@4 F7{5:7}@4 C7{0:7}@4 G7{7:7}@4
+# before: G7{7:7} | after: C7{0:7}
+base-blues-12-major | after | blues-quick | close | sameSet | named: - | note: - | steps: C7{0:7}@4 F7{5:7}@4 C7{0:7}@4 C7{0:7}@4 F7{5:7}@4 F7{5:7}@4 C7{0:7}@4 C7{0:7}@4 G7{7:7}@4 F7{5:7}@4 C7{0:7}@4 G7{7:7}@4
+base-blues-12-major | after | jazz-blues | secondClose | keeps | named: C7{0:7} F7{5:7} | note: - | steps: C7{0:7}@4 F7{5:7}@4 C7{0:7}@4 C7{0:7}@4 F7{5:7}@4 F#dim7{6:dim7}@4 C7{0:7}@4 A7b9{9:7b9}@4 Dm7{2:m7}@4 G13{7:13}@4 C7{0:7}@4 G7#5{7:7#5}@4
+# base-blues-12-minor | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: A7{9:7}@4 A7{9:7}@4 A7{9:7}@4 A7{9:7}@4 D7{2:7}@4 D7{2:7}@4 A7{9:7}@4 A7{9:7}@4 E7{4:7}@4 D7{2:7}@4 A7{9:7}@4 E7{4:7}@4
+# reference: A7{9:7}@4 A7{9:7}@4 A7{9:7}@4 A7{9:7}@4 D7{2:7}@4 D7{2:7}@4 A7{9:7}@4 A7{9:7}@4 E7{4:7}@4 D7{2:7}@4 A7{9:7}@4 E7{4:7}@4
+# before: E7{4:7} | after: A7{9:7}
+base-blues-12-minor | after | blues-quick | close | sameSet | named: - | note: - | steps: A7{9:7}@4 D7{2:7}@4 A7{9:7}@4 A7{9:7}@4 D7{2:7}@4 D7{2:7}@4 A7{9:7}@4 A7{9:7}@4 E7{4:7}@4 D7{2:7}@4 A7{9:7}@4 E7{4:7}@4
+base-blues-12-minor | after | jazz-blues | secondClose | keeps | named: A7{9:7} D7{2:7} | note: - | steps: A7{9:7}@4 D7{2:7}@4 A7{9:7}@4 A7{9:7}@4 D7{2:7}@4 D#dim7{3:dim7}@4 A7{9:7}@4 F#7b9{6:7b9}@4 Bm7{11:m7}@4 E13{4:13}@4 A7{9:7}@4 E7#5{4:7#5}@4
+# base-blues-quick-major | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C7{0:7}@4 F7{5:7}@4 C7{0:7}@4 C7{0:7}@4 F7{5:7}@4 F7{5:7}@4 C7{0:7}@4 C7{0:7}@4 G7{7:7}@4 F7{5:7}@4 C7{0:7}@4 G7{7:7}@4
+# reference: C7{0:7}@4 F7{5:7}@4 C7{0:7}@4 C7{0:7}@4 F7{5:7}@4 F7{5:7}@4 C7{0:7}@4 C7{0:7}@4 G7{7:7}@4 F7{5:7}@4 C7{0:7}@4 G7{7:7}@4
+# before: G7{7:7} | after: C7{0:7}
+base-blues-quick-major | after | blues-12 | close | sameSet | named: - | note: - | steps: C7{0:7}@4 C7{0:7}@4 C7{0:7}@4 C7{0:7}@4 F7{5:7}@4 F7{5:7}@4 C7{0:7}@4 C7{0:7}@4 G7{7:7}@4 F7{5:7}@4 C7{0:7}@4 G7{7:7}@4
+base-blues-quick-major | after | jazz-blues | secondClose | keeps | named: C7{0:7} F7{5:7} | note: - | steps: C7{0:7}@4 F7{5:7}@4 C7{0:7}@4 C7{0:7}@4 F7{5:7}@4 F#dim7{6:dim7}@4 C7{0:7}@4 A7b9{9:7b9}@4 Dm7{2:m7}@4 G13{7:13}@4 C7{0:7}@4 G7#5{7:7#5}@4
+# base-blues-quick-minor | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: A7{9:7}@4 D7{2:7}@4 A7{9:7}@4 A7{9:7}@4 D7{2:7}@4 D7{2:7}@4 A7{9:7}@4 A7{9:7}@4 E7{4:7}@4 D7{2:7}@4 A7{9:7}@4 E7{4:7}@4
+# reference: A7{9:7}@4 D7{2:7}@4 A7{9:7}@4 A7{9:7}@4 D7{2:7}@4 D7{2:7}@4 A7{9:7}@4 A7{9:7}@4 E7{4:7}@4 D7{2:7}@4 A7{9:7}@4 E7{4:7}@4
+# before: E7{4:7} | after: A7{9:7}
+base-blues-quick-minor | after | blues-12 | close | sameSet | named: - | note: - | steps: A7{9:7}@4 A7{9:7}@4 A7{9:7}@4 A7{9:7}@4 D7{2:7}@4 D7{2:7}@4 A7{9:7}@4 A7{9:7}@4 E7{4:7}@4 D7{2:7}@4 A7{9:7}@4 E7{4:7}@4
+base-blues-quick-minor | after | jazz-blues | secondClose | keeps | named: A7{9:7} D7{2:7} | note: - | steps: A7{9:7}@4 D7{2:7}@4 A7{9:7}@4 A7{9:7}@4 D7{2:7}@4 D#dim7{3:dim7}@4 A7{9:7}@4 F#7b9{6:7b9}@4 Bm7{11:m7}@4 E13{4:13}@4 A7{9:7}@4 E7#5{4:7#5}@4
+# base-minor-blues | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Am7{9:m7}@4 Am7{9:m7}@4 Am7{9:m7}@4 Am7{9:m7}@4 Dm7{2:m7}@4 Dm7{2:m7}@4 Am7{9:m7}@4 Am7{9:m7}@4 F7{5:7}@4 E7#9{4:7#9}@4 Am7{9:m7}@4 E7#9{4:7#9}@4
+# reference: Am7{9:m7}@4 Am7{9:m7}@4 Am7{9:m7}@4 Am7{9:m7}@4 Dm7{2:m7}@4 Dm7{2:m7}@4 Am7{9:m7}@4 Am7{9:m7}@4 F7{5:7}@4 E7#9{4:7#9}@4 Am7{9:m7}@4 E7#9{4:7#9}@4
+# before: E7#9{4:7#9} | after: Am7{9:m7}
+base-minor-blues | after | chicago-house | close | keeps | named: Am7{9:m7} Dm7{2:m7} | note: - | steps: Am7{9:m7}@4 Dm7{2:m7}@4 Em7{4:m7}@4 Dm7{2:m7}@4
+# base-jazz-blues-major | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C7{0:7}@4 F7{5:7}@4 C7{0:7}@4 C7{0:7}@4 F7{5:7}@4 F#dim7{6:dim7}@4 C7{0:7}@4 A7b9{9:7b9}@4 Dm7{2:m7}@4 G13{7:13}@4 C7{0:7}@4 G7#5{7:7#5}@4
+# reference: C7{0:7}@4 F7{5:7}@4 C7{0:7}@4 C7{0:7}@4 F7{5:7}@4 F#dim7{6:dim7}@4 C7{0:7}@4 A7b9{9:7b9}@4 Dm7{2:m7}@4 G13{7:13}@4 C7{0:7}@4 G7#5{7:7#5}@4
+# before: G7#5{7:7#5} | after: C7{0:7}
+base-jazz-blues-major | after | blues-12 | close | keeps | named: C7{0:7} F7{5:7} | note: - | steps: C7{0:7}@4 C7{0:7}@4 C7{0:7}@4 C7{0:7}@4 F7{5:7}@4 F7{5:7}@4 C7{0:7}@4 C7{0:7}@4 G7{7:7}@4 F7{5:7}@4 C7{0:7}@4 G7{7:7}@4
+# base-jazz-blues-minor | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: A7{9:7}@4 D7{2:7}@4 A7{9:7}@4 A7{9:7}@4 D7{2:7}@4 D#dim7{3:dim7}@4 A7{9:7}@4 F#7b9{6:7b9}@4 Bm7{11:m7}@4 E13{4:13}@4 A7{9:7}@4 E7#5{4:7#5}@4
+# reference: A7{9:7}@4 D7{2:7}@4 A7{9:7}@4 A7{9:7}@4 D7{2:7}@4 D#dim7{3:dim7}@4 A7{9:7}@4 F#7b9{6:7b9}@4 Bm7{11:m7}@4 E13{4:13}@4 A7{9:7}@4 E7#5{4:7#5}@4
+# before: E7#5{4:7#5} | after: A7{9:7}
+base-jazz-blues-minor | after | blues-12 | close | keeps | named: A7{9:7} D7{2:7} | note: - | steps: A7{9:7}@4 A7{9:7}@4 A7{9:7}@4 A7{9:7}@4 D7{2:7}@4 D7{2:7}@4 A7{9:7}@4 A7{9:7}@4 E7{4:7}@4 D7{2:7}@4 A7{9:7}@4 E7{4:7}@4
+# base-ii-v-i | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: Dm7{2:m7}@4 G7{7:7}@4 CΔ7{0:maj7}@4 CΔ7{0:maj7}@4
+# reference: Dm7{2:m7}@4 G7{7:7}@4 CΔ7{0:maj7}@4 CΔ7{0:maj7}@4
+# before: CΔ7{0:maj7} | after: Dm7{2:m7}
+base-ii-v-i | after | i-vi-ii-v | close | keeps | named: Dm7{2:m7} G7{7:7} | note: - | steps: CΔ7{0:maj7}@2 Am7{9:m7}@2 Dm7{2:m7}@2 G7{7:7}@2
+base-ii-v-i | after | iii-vi-ii-v | start | startsOn | named: Em7{4:m7} CΔ7{0:maj7} | note: E{4} | steps: Em7{4:m7}@2 Am7{9:m7}@2 Dm7{2:m7}@2 G7{7:7}@2
+base-ii-v-i | after | thirteenth-ii-v-i | sameRoots | sameRoots | named: Dm7{2:m7} Dm11{2:m11} | note: - | steps: Dm11{2:m11}@4 G13{7:13}@4 CΔ13{0:maj13}@4 CΔ13{0:maj13}@4
+# base-i-vi-ii-v | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: CΔ7{0:maj7}@2 Am7{9:m7}@2 Dm7{2:m7}@2 G7{7:7}@2
+# reference: CΔ7{0:maj7}@2 Am7{9:m7}@2 Dm7{2:m7}@2 G7{7:7}@2
+# before: G7{7:7} | after: CΔ7{0:maj7}
+base-i-vi-ii-v | after | iii-vi-ii-v | close | keeps | named: Am7{9:m7} Dm7{2:m7} | note: - | steps: Em7{4:m7}@2 Am7{9:m7}@2 Dm7{2:m7}@2 G7{7:7}@2
+base-i-vi-ii-v | after | thirteenth-ii-v-i | start | startsOn | named: Dm11{2:m11} G7{7:7} | note: D{2} | steps: Dm11{2:m11}@4 G13{7:13}@4 CΔ13{0:maj13}@4 CΔ13{0:maj13}@4
+base-i-vi-ii-v | after | slow-jam | sameRoots | sameRoots | named: CΔ7{0:maj7} CΔ9{0:maj9} | note: - | steps: CΔ9{0:maj9}@4 A7b13{9:7b13}@4 Dm9{2:m9}@4 G11{7:11}@4
+# base-iii-vi-ii-v | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: Em7{4:m7}@2 Am7{9:m7}@2 Dm7{2:m7}@2 G7{7:7}@2
+# reference: Em7{4:m7}@2 Am7{9:m7}@2 Dm7{2:m7}@2 G7{7:7}@2
+# before: G7{7:7} | after: Em7{4:m7}
+base-iii-vi-ii-v | after | i-vi-ii-v | close | keeps | named: Am7{9:m7} Dm7{2:m7} | note: - | steps: CΔ7{0:maj7}@2 Am7{9:m7}@2 Dm7{2:m7}@2 G7{7:7}@2
+base-iii-vi-ii-v | after | ii-v-i | start | startsOn | named: Dm7{2:m7} G7{7:7} | note: D{2} | steps: Dm7{2:m7}@4 G7{7:7}@4 CΔ7{0:maj7}@4 CΔ7{0:maj7}@4
+# base-minor-ii-v-i | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Bm7b5{11:m7b5}@4 E7{4:7}@4 Am7{9:m7}@4 Am7{9:m7}@4
+# reference: Bm7b5{11:m7b5}@4 E7{4:7}@4 Am7{9:m7}@4 Am7{9:m7}@4
+# before: Am7{9:m7} | after: Bm7b5{11:m7b5}
+base-minor-ii-v-i | after | chicago-house | start | startsOn | named: Am7{9:m7} Am7{9:m7} | note: A{9} | steps: Am7{9:m7}@4 Dm7{2:m7}@4 Em7{4:m7}@4 Dm7{2:m7}@4
+base-minor-ii-v-i | after | altered-minor-ii-v-i | sameRoots | sameRoots | named: E7{4:7} E7b9{4:7b9} | note: - | steps: Bm7b5{11:m7b5}@4 E7b9{4:7b9}@4 Am6{9:m6}@4 AmΔ9{9:mMaj9}@4
+# base-tritone-sub | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: Dm9{2:m9}@4 Db7#11{1:7#11}@4 CΔ9{0:maj9}@4 CΔ9{0:maj9}@4
+# reference: Dm9{2:m9}@4 Db7#11{1:7#11}@4 CΔ9{0:maj9}@4 CΔ9{0:maj9}@4
+# before: CΔ9{0:maj9} | after: Dm9{2:m9}
+base-tritone-sub | after | garage-lift | close | keeps | named: Dm9{2:m9} CΔ9{0:maj9} | note: - | steps: Dm9{2:m9}@4 G13{7:13}@4 CΔ9{0:maj9}@4 Am7{9:m7}@4
+base-tritone-sub | after | i-vi-ii-v | start | startsOn | named: CΔ7{0:maj7} CΔ9{0:maj9} | note: C{0} | steps: CΔ7{0:maj7}@2 Am7{9:m7}@2 Dm7{2:m7}@2 G7{7:7}@2
+# base-backdoor | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: Dm7{2:m7}@4 Fm7{5:m7}@4 Bb7{10:7}@4 CΔ7{0:maj7}@4
+# reference: Dm7{2:m7}@4 Fm7{5:m7}@4 Bb7{10:7}@4 CΔ7{0:maj7}@4
+# before: CΔ7{0:maj7} | after: Dm7{2:m7}
+base-backdoor | after | i-vi-ii-v | close | keeps | named: Dm7{2:m7} CΔ7{0:maj7} | note: - | steps: CΔ7{0:maj7}@2 Am7{9:m7}@2 Dm7{2:m7}@2 G7{7:7}@2
+base-backdoor | after | iii-vi-ii-v | start | startsOn | named: Em7{4:m7} CΔ7{0:maj7} | note: E{4} | steps: Em7{4:m7}@2 Am7{9:m7}@2 Dm7{2:m7}@2 G7{7:7}@2
+# base-thirteenth-ii-v-i | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: Dm11{2:m11}@4 G13{7:13}@4 CΔ13{0:maj13}@4 CΔ13{0:maj13}@4
+# reference: Dm11{2:m11}@4 G13{7:13}@4 CΔ13{0:maj13}@4 CΔ13{0:maj13}@4
+# before: CΔ13{0:maj13} | after: Dm11{2:m11}
+base-thirteenth-ii-v-i | after | jazz-house | close | keeps | named: Dm11{2:m11} CΔ13{0:maj13} | note: - | steps: Dm11{2:m11}@4 G7b9{7:7b9}@4 CΔ13{0:maj13}@4 A7b13{9:7b13}@4
+base-thirteenth-ii-v-i | after | i-vi-ii-v | start | startsOn | named: CΔ7{0:maj7} CΔ13{0:maj13} | note: C{0} | steps: CΔ7{0:maj7}@2 Am7{9:m7}@2 Dm7{2:m7}@2 G7{7:7}@2
+base-thirteenth-ii-v-i | after | future-bass | sharedNote | sharedNote | named: - | note: G{7} | steps: FΔ9{5:maj9}@4 G7sus4{7:7sus4}@4 Am9{9:m9}@4 Em7{4:m7}@4
+# base-altered-ii-v-i | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: Dm9{2:m9}@4 G7#5#9{7:7#5#9}@4 C6/9{0:69}@4 C6/9{0:69}@4
+# reference: Dm9{2:m9}@4 G7#5#9{7:7#5#9}@4 C6/9{0:69}@4 C6/9{0:69}@4
+# before: C6/9{0:69} | after: Dm9{2:m9}
+base-altered-ii-v-i | after | neo-soul-turn | close | keeps | named: Dm9{2:m9} G7#5#9{7:7#5#9} | note: - | steps: Dm9{2:m9}@4 G7#5#9{7:7#5#9}@4 CΔ9{0:maj9}@4 A7b9{9:7b9}@4
+base-altered-ii-v-i | after | i-vi-ii-v | start | startsOn | named: CΔ7{0:maj7} C6/9{0:69} | note: C{0} | steps: CΔ7{0:maj7}@2 Am7{9:m7}@2 Dm7{2:m7}@2 G7{7:7}@2
+base-altered-ii-v-i | after | ii-v-i | sameRoots | sameRoots | named: Dm9{2:m9} Dm7{2:m7} | note: - | steps: Dm7{2:m7}@4 G7{7:7}@4 CΔ7{0:maj7}@4 CΔ7{0:maj7}@4
+# base-altered-minor-ii-v-i | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Bm7b5{11:m7b5}@4 E7b9{4:7b9}@4 Am6{9:m6}@4 AmΔ9{9:mMaj9}@4
+# reference: Bm7b5{11:m7b5}@4 E7b9{4:7b9}@4 Am6{9:m6}@4 AmΔ9{9:mMaj9}@4
+# before: AmΔ9{9:mMaj9} | after: Bm7b5{11:m7b5}
+base-altered-minor-ii-v-i | after | neo-soul-minor | start | startsOn | named: Am11{9:m11} AmΔ9{9:mMaj9} | note: A{9} | steps: Am11{9:m11}@4 Dm9{2:m9}@4 G13{7:13}@4 CΔ9{0:maj9}@4
+base-altered-minor-ii-v-i | after | minor-ii-v-i | sameRoots | sameRoots | named: E7b9{4:7b9} E7{4:7} | note: - | steps: Bm7b5{11:m7b5}@4 E7{4:7}@4 Am7{9:m7}@4 Am7{9:m7}@4
+# base-passing-diminished | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: CΔ7{0:maj7}@2 Dbdim7{1:dim7}@2 Dm7{2:m7}@2 G7b9{7:7b9}@2
+# reference: CΔ7{0:maj7}@2 Dbdim7{1:dim7}@2 Dm7{2:m7}@2 G7b9{7:7b9}@2
+# before: G7b9{7:7b9} | after: CΔ7{0:maj7}
+base-passing-diminished | after | i-vi-ii-v | close | keeps | named: CΔ7{0:maj7} Dm7{2:m7} | note: - | steps: CΔ7{0:maj7}@2 Am7{9:m7}@2 Dm7{2:m7}@2 G7{7:7}@2
+base-passing-diminished | after | iii-vi-ii-v | start | startsOn | named: Em7{4:m7} G7b9{7:7b9} | note: D{2} | steps: Em7{4:m7}@2 Am7{9:m7}@2 Dm7{2:m7}@2 G7{7:7}@2
+# base-modal-shift | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Am11{9:m11}@4 Am11{9:m11}@4 Bbm11{10:m11}@4 Am11{9:m11}@4
+# reference: Am11{9:m11}@4 Am11{9:m11}@4 Bbm11{10:m11}@4 Am11{9:m11}@4
+# before: Am11{9:m11} | after: Am11{9:m11}
+base-modal-shift | after | sunset-house | start | startsOn | named: FΔ9{5:maj9} Am11{9:m11} | note: A{9} | steps: FΔ9{5:maj9}@4 G6/9{7:69}@4 Am11{9:m11}@4 Em7{4:m7}@4
+# base-major-thirds-cycle | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: CΔ7{0:maj7}@2 Eb7{3:7}@2 AbΔ7{8:maj7}@2 B7{11:7}@2 EΔ7{4:maj7}@2 G7{7:7}@2 CΔ7{0:maj7}@2 CΔ7{0:maj7}@2
+# reference: CΔ7{0:maj7}@2 Eb7{3:7}@2 AbΔ7{8:maj7}@2 B7{11:7}@2 EΔ7{4:maj7}@2 G7{7:7}@2 CΔ7{0:maj7}@2 CΔ7{0:maj7}@2
+# before: CΔ7{0:maj7} | after: CΔ7{0:maj7}
+base-major-thirds-cycle | after | i-vi-ii-v | close | keeps | named: CΔ7{0:maj7} G7{7:7} | note: - | steps: CΔ7{0:maj7}@2 Am7{9:m7}@2 Dm7{2:m7}@2 G7{7:7}@2
+base-major-thirds-cycle | after | iii-vi-ii-v | start | startsOn | named: Em7{4:m7} CΔ7{0:maj7} | note: E{4} | steps: Em7{4:m7}@2 Am7{9:m7}@2 Dm7{2:m7}@2 G7{7:7}@2
+# base-folk-i-iv-i-v | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C{0:maj}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+# before: G{7:maj} | after: C{0:maj}
+base-folk-i-iv-i-v | after | country | close | reorder | named: - | note: - | steps: C{0:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+base-folk-i-iv-i-v | after | piano-house | start | startsOn | named: Am7{9:m7} G{7:maj} | note: G{7} | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+base-folk-i-iv-i-v | after | gospel-v7 | sameRoots | sameRoots | named: G{7:maj} G7{7:7} | note: - | steps: C{0:maj}@4 F{5:maj}@4 C{0:maj}@4 G7{7:7}@4
+# base-country | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C{0:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# before: G{7:maj} | after: C{0:maj}
+base-country | after | folk-i-iv-i-v | close | reorder | named: - | note: - | steps: C{0:maj}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+base-country | after | piano-house | start | startsOn | named: Am7{9:m7} G{7:maj} | note: G{7} | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+base-country | after | edm-major | secondClose | keeps | named: C{0:maj} F{5:maj} | note: - | steps: Am{9:min}@2 F{5:maj}@2 C{0:maj}@2 G{7:maj}@2
+# base-neo-soul | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: CΔ7{0:maj7}@4 Em7{4:m7}@4 Am7{9:m7}@4 FΔ7{5:maj7}@4
+# reference: CΔ7{0:maj7}@4 Em7{4:m7}@4 Am7{9:m7}@4 FΔ7{5:maj7}@4
+# before: FΔ7{5:maj7} | after: CΔ7{0:maj7}
+base-neo-soul | after | royal-road | close | keeps | named: Em7{4:m7} Am7{9:m7} | note: - | steps: FΔ7{5:maj7}@4 G7{7:7}@4 Em7{4:m7}@4 Am7{9:m7}@4
+base-neo-soul | after | rnb-ii-v | start | startsOn | named: Dm9{2:m9} FΔ7{5:maj7} | note: C{0} | steps: Dm9{2:m9}@4 G7{7:7}@4 CΔ9{0:maj9}@4 Am7{9:m7}@4
+base-neo-soul | after | smooth-seven | sharedNote | sharedNote | named: - | note: E{4} | steps: FΔ7{5:maj7}@4 E7{4:7}@4 Am7{9:m7}@4 C7{0:7}@4
+# base-rnb-ii-v | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: Dm9{2:m9}@4 G7{7:7}@4 CΔ9{0:maj9}@4 Am7{9:m7}@4
+# reference: Dm9{2:m9}@4 G7{7:7}@4 CΔ9{0:maj9}@4 Am7{9:m7}@4
+# before: Am7{9:m7} | after: Dm9{2:m9}
+base-rnb-ii-v | after | garage-lift | close | keeps | named: Dm9{2:m9} CΔ9{0:maj9} | note: - | steps: Dm9{2:m9}@4 G13{7:13}@4 CΔ9{0:maj9}@4 Am7{9:m7}@4
+base-rnb-ii-v | after | neo-soul | start | startsOn | named: CΔ7{0:maj7} Am7{9:m7} | note: C{0} | steps: CΔ7{0:maj7}@4 Em7{4:m7}@4 Am7{9:m7}@4 FΔ7{5:maj7}@4
+base-rnb-ii-v | after | neo-soul-turn | sameRoots | sameRoots | named: G7{7:7} G7#5#9{7:7#5#9} | note: - | steps: Dm9{2:m9}@4 G7#5#9{7:7#5#9}@4 CΔ9{0:maj9}@4 A7b9{9:7b9}@4
+# base-smooth-seven | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: FΔ7{5:maj7}@4 E7{4:7}@4 Am7{9:m7}@4 C7{0:7}@4
+# reference: FΔ7{5:maj7}@4 E7{4:7}@4 Am7{9:m7}@4 C7{0:7}@4
+# before: C7{0:7} | after: FΔ7{5:maj7}
+base-smooth-seven | after | neo-soul | close | keeps | named: FΔ7{5:maj7} Am7{9:m7} | note: - | steps: CΔ7{0:maj7}@4 Em7{4:m7}@4 Am7{9:m7}@4 FΔ7{5:maj7}@4
+base-smooth-seven | after | rnb-ii-v | start | startsOn | named: Dm9{2:m9} C7{0:7} | note: C{0} | steps: Dm9{2:m9}@4 G7{7:7}@4 CΔ9{0:maj9}@4 Am7{9:m7}@4
+base-smooth-seven | after | filter-house | sharedNote | sharedNote | named: - | note: E{4} | steps: FΔ7{5:maj7}@4 Em7{4:m7}@4 Am7{9:m7}@4 CΔ7{0:maj7}@4
+# base-neo-soul-turn | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: Dm9{2:m9}@4 G7#5#9{7:7#5#9}@4 CΔ9{0:maj9}@4 A7b9{9:7b9}@4
+# reference: Dm9{2:m9}@4 G7#5#9{7:7#5#9}@4 CΔ9{0:maj9}@4 A7b9{9:7b9}@4
+# before: A7b9{9:7b9} | after: Dm9{2:m9}
+base-neo-soul-turn | after | rnb-ii-v | close | keeps | named: Dm9{2:m9} CΔ9{0:maj9} | note: - | steps: Dm9{2:m9}@4 G7{7:7}@4 CΔ9{0:maj9}@4 Am7{9:m7}@4
+base-neo-soul-turn | after | neo-soul | start | startsOn | named: CΔ7{0:maj7} A7b9{9:7b9} | note: E{4} | steps: CΔ7{0:maj7}@4 Em7{4:m7}@4 Am7{9:m7}@4 FΔ7{5:maj7}@4
+base-neo-soul-turn | after | jazz-house | sameRoots | sameRoots | named: Dm9{2:m9} Dm11{2:m11} | note: - | steps: Dm11{2:m11}@4 G7b9{7:7b9}@4 CΔ13{0:maj13}@4 A7b13{9:7b13}@4
+# base-neo-soul-minor | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Am11{9:m11}@4 Dm9{2:m9}@4 G13{7:13}@4 CΔ9{0:maj9}@4
+# reference: Am11{9:m11}@4 Dm9{2:m9}@4 G13{7:13}@4 CΔ9{0:maj9}@4
+# before: CΔ9{0:maj9} | after: Am11{9:m11}
+base-neo-soul-minor | after | deep-elevens | close | keeps | named: Am11{9:m11} Dm9{2:m9} | note: - | steps: Am11{9:m11}@4 FΔ9{5:maj9}@4 Dm9{2:m9}@4 G13{7:13}@4
+base-neo-soul-minor | after | sunset-house | start | startsOn | named: FΔ9{5:maj9} CΔ9{0:maj9} | note: C{0} | steps: FΔ9{5:maj9}@4 G6/9{7:69}@4 Am11{9:m11}@4 Em7{4:m7}@4
+base-neo-soul-minor | after | detroit-strings | sharedNote | sharedNote | named: - | note: E{4} | steps: Am9{9:m9}@4 FΔ9{5:maj9}@4 G6/9{7:69}@4 Em7{4:m7}@4
+# base-slow-jam | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: CΔ9{0:maj9}@4 A7b13{9:7b13}@4 Dm9{2:m9}@4 G11{7:11}@4
+# reference: CΔ9{0:maj9}@4 A7b13{9:7b13}@4 Dm9{2:m9}@4 G11{7:11}@4
+# before: G11{7:11} | after: CΔ9{0:maj9}
+base-slow-jam | after | rnb-ii-v | close | keeps | named: CΔ9{0:maj9} Dm9{2:m9} | note: - | steps: Dm9{2:m9}@4 G7{7:7}@4 CΔ9{0:maj9}@4 Am7{9:m7}@4
+base-slow-jam | after | piano-house | start | startsOn | named: Am7{9:m7} G11{7:11} | note: C{0} | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+base-slow-jam | after | i-vi-ii-v | sameRoots | sameRoots | named: CΔ9{0:maj9} CΔ7{0:maj7} | note: - | steps: CΔ7{0:maj7}@2 Am7{9:m7}@2 Dm7{2:m7}@2 G7{7:7}@2
+# base-epic-minor | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Am{9:min}@4 F{5:maj}@4 Dm{2:min}@4 E{4:maj}@4
+# reference: Am{9:min}@4 F{5:maj}@4 Dm{2:min}@4 E{4:maj}@4
+# before: E{4:maj} | after: Am{9:min}
+base-epic-minor | after | lament | close | keeps | named: Am{9:min} F{5:maj} | note: - | steps: Am{9:min}@4 G{7:maj}@4 F{5:maj}@4 E{4:maj}@4
+base-epic-minor | after | sunset-house | start | startsOn | named: FΔ9{5:maj9} E{4:maj} | note: E{4} | steps: FΔ9{5:maj9}@4 G6/9{7:69}@4 Am11{9:m11}@4 Em7{4:m7}@4
+base-epic-minor | after | peak-time | sameRoots | sameRoots | named: E{4:maj} E7b9{4:7b9} | note: - | steps: Am{9:min}@4 F{5:maj}@4 Dm{2:min}@4 E7b9{4:7b9}@4
+# base-andalusian | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Am{9:min}@4 G{7:maj}@4 F{5:maj}@4 E7{4:7}@4
+# reference: Am{9:min}@4 G{7:maj}@4 F{5:maj}@4 E7{4:7}@4
+# before: E7{4:7} | after: Am{9:min}
+base-andalusian | after | edm-minor | close | keeps | named: Am{9:min} G{7:maj} | note: - | steps: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+base-andalusian | after | sunset-house | start | startsOn | named: FΔ9{5:maj9} E7{4:7} | note: E{4} | steps: FΔ9{5:maj9}@4 G6/9{7:69}@4 Am11{9:m11}@4 Em7{4:m7}@4
+base-andalusian | after | lament | sameRoots | sameRoots | named: E7{4:7} E{4:maj} | note: - | steps: Am{9:min}@4 G{7:maj}@4 F{5:maj}@4 E{4:maj}@4
+# base-film-minor-iv | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Am{9:min}@4 Dm{2:min}@4 G{7:maj}@4 C{0:maj}@4
+# reference: Am{9:min}@4 Dm{2:min}@4 G{7:maj}@4 C{0:maj}@4
+# before: C{0:maj} | after: Am{9:min}
+base-film-minor-iv | after | edm-minor | close | keeps | named: Am{9:min} G{7:maj} | note: - | steps: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+base-film-minor-iv | after | sunset-house | start | startsOn | named: FΔ9{5:maj9} C{0:maj} | note: C{0} | steps: FΔ9{5:maj9}@4 G6/9{7:69}@4 Am11{9:m11}@4 Em7{4:m7}@4
+base-film-minor-iv | after | neo-soul-minor | sameRoots | sameRoots | named: Am{9:min} Am11{9:m11} | note: - | steps: Am11{9:m11}@4 Dm9{2:m9}@4 G13{7:13}@4 CΔ9{0:maj9}@4
+# base-heroic-lift | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: Ab{8:maj}@4 Bb{10:maj}@4 C{0:maj}@4 C{0:maj}@4
+# reference: Ab{8:maj}@4 Bb{10:maj}@4 C{0:maj}@4 C{0:maj}@4
+# before: C{0:maj} | after: Ab{8:maj}
+base-heroic-lift | after | mixolydian-rock | close | keeps | named: Bb{10:maj} C{0:maj} | note: - | steps: C{0:maj}@4 Bb{10:maj}@4 F{5:maj}@4 F{5:maj}@4
+base-heroic-lift | after | edm-major | start | startsOn | named: Am{9:min} C{0:maj} | note: C{0} | steps: Am{9:min}@2 F{5:maj}@2 C{0:maj}@2 G{7:maj}@2
+# base-gospel-iii | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C{0:maj}@4 Em{4:min}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 Em{4:min}@4 F{5:maj}@4 G{7:maj}@4
+# before: G{7:maj} | after: C{0:maj}
+base-gospel-iii | after | pachelbel | close | keeps | named: C{0:maj} Em{4:min} | note: - | steps: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+base-gospel-iii | after | piano-house | start | startsOn | named: Am7{9:m7} G{7:maj} | note: G{7} | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+# base-gospel-v7 | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C{0:maj}@4 F{5:maj}@4 C{0:maj}@4 G7{7:7}@4
+# reference: C{0:maj}@4 F{5:maj}@4 C{0:maj}@4 G7{7:7}@4
+# before: G7{7:7} | after: C{0:maj}
+base-gospel-v7 | after | gospel-iii | close | keeps | named: C{0:maj} F{5:maj} | note: - | steps: C{0:maj}@4 Em{4:min}@4 F{5:maj}@4 G{7:maj}@4
+base-gospel-v7 | after | piano-house | start | startsOn | named: Am7{9:m7} G7{7:7} | note: G{7} | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+# base-gospel-walk-up | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: F{5:maj}@2 F#dim7{6:dim7}@2 C{0:maj}@2 A7b9{9:7b9}@2
+# reference: F{5:maj}@2 F#dim7{6:dim7}@2 C{0:maj}@2 A7b9{9:7b9}@2
+# before: A7b9{9:7b9} | after: F{5:maj}
+base-gospel-walk-up | after | gospel-v7 | close | keeps | named: F{5:maj} C{0:maj} | note: - | steps: C{0:maj}@4 F{5:maj}@4 C{0:maj}@4 G7{7:7}@4
+base-gospel-walk-up | after | edm-major | start | startsOn | named: Am{9:min} A7b9{9:7b9} | note: E{4} | steps: Am{9:min}@2 F{5:maj}@2 C{0:maj}@2 G{7:maj}@2
+# base-cadential | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C{0:maj}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4
+# reference: C{0:maj}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4
+# before: C{0:maj} | after: C{0:maj}
+base-cadential | after | folk-i-iv-i-v | close | reorder | named: - | note: - | steps: C{0:maj}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+base-cadential | after | soulful-house | start | startsOn | named: FΔ9{5:maj9} C{0:maj} | note: C{0} | steps: FΔ9{5:maj9}@4 Em7{4:m7}@4 Am9{9:m9}@4 G11{7:11}@4
+base-cadential | after | edm-major | secondClose | keeps | named: C{0:maj} F{5:maj} | note: - | steps: Am{9:min}@2 F{5:maj}@2 C{0:maj}@2 G{7:maj}@2
+# base-circle | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C{0:maj}@4 F{5:maj}@4 Bmb5{11:dim}@4 Em{4:min}@4 Am{9:min}@4 Dm{2:min}@4 G{7:maj}@4 C{0:maj}@4
+# reference: C{0:maj}@4 F{5:maj}@4 Bmb5{11:dim}@4 Em{4:min}@4 Am{9:min}@4 Dm{2:min}@4 G{7:maj}@4 C{0:maj}@4
+# before: C{0:maj} | after: C{0:maj}
+base-circle | after | pachelbel | close | keeps | named: C{0:maj} F{5:maj} | note: - | steps: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+base-circle | after | soulful-house | start | startsOn | named: FΔ9{5:maj9} C{0:maj} | note: C{0} | steps: FΔ9{5:maj9}@4 Em7{4:m7}@4 Am9{9:m9}@4 G11{7:11}@4
+# base-lament | after #1 | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Am{9:min}@4 G{7:maj}@4 F{5:maj}@4 E{4:maj}@4
+# reference: Am{9:min}@4 G{7:maj}@4 F{5:maj}@4 E{4:maj}@4
+# before: E{4:maj} | after: Am{9:min}
+base-lament | after | edm-minor | close | keeps | named: Am{9:min} G{7:maj} | note: - | steps: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+base-lament | after | sunset-house | start | startsOn | named: FΔ9{5:maj9} E{4:maj} | note: E{4} | steps: FΔ9{5:maj9}@4 G6/9{7:69}@4 Am11{9:m11}@4 Em7{4:m7}@4
+base-lament | after | andalusian | sameRoots | sameRoots | named: E{4:maj} E7{4:7} | note: - | steps: Am{9:min}@4 G{7:maj}@4 F{5:maj}@4 E7{4:7}@4
+# place-before-first-loop | before #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0 #2@4 #3@8
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4
+# before: G{7:maj} | after: C{0:maj}
+place-before-first-loop | before | doo-wop | close | reorder | named: - | note: - | steps: C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4
+place-before-first-loop | before | piano-house | start | startsOn | named: Am7{9:m7} G{7:maj} | note: G{7} | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+place-before-first-loop | before | open-add9 | sameRoots | sameRoots | named: C{0:maj} Cadd9{0:add9} | note: - | steps: Cadd9{0:add9}@4 Gsus4{7:sus4}@4 Am7{9:m7}@4 Fadd9{5:add9}@4
+# place-before-middle-loop | before #2 | C Ionian | 4/4 | Loop on
+# sections: #1@0 #2@4 #3@8
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4
+# before: F{5:maj} | after: C{0:maj}
+place-before-middle-loop | before | sensitive | close | reorder | named: - | note: - | steps: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+place-before-middle-loop | before | royal-road | start | startsOn | named: FΔ7{5:maj7} F{5:maj} | note: C{0} | steps: FΔ7{5:maj7}@4 G7{7:7}@4 Em7{4:m7}@4 Am7{9:m7}@4
+place-before-middle-loop | before | pachelbel | secondClose | keeps | named: C{0:maj} Am{9:min} | note: - | steps: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# place-before-last-loop | before #3 | C Ionian | 4/4 | Loop on
+# sections: #1@0 #2@4 #3@8
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# before: G{7:maj} | after: C{0:maj}
+place-before-last-loop | before | circle | close | keeps | named: C{0:maj} G{7:maj} | note: - | steps: C{0:maj}@4 F{5:maj}@4 Bmb5{11:dim}@4 Em{4:min}@4 Am{9:min}@4 Dm{2:min}@4 G{7:maj}@4 C{0:maj}@4
+place-before-last-loop | before | piano-house | start | startsOn | named: Am7{9:m7} G{7:maj} | note: G{7} | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+# place-after-first-loop | after #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0 #2@4 #3@8
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4
+# before: F{5:maj} | after: C{0:maj}
+place-after-first-loop | after | sensitive | close | reorder | named: - | note: - | steps: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+place-after-first-loop | after | royal-road | start | startsOn | named: FΔ7{5:maj7} F{5:maj} | note: C{0} | steps: FΔ7{5:maj7}@4 G7{7:7}@4 Em7{4:m7}@4 Am7{9:m7}@4
+place-after-first-loop | after | open-add9 | sameRoots | sameRoots | named: C{0:maj} Cadd9{0:add9} | note: - | steps: Cadd9{0:add9}@4 Gsus4{7:sus4}@4 Am7{9:m7}@4 Fadd9{5:add9}@4
+# place-after-middle-loop | after #2 | C Ionian | 4/4 | Loop on
+# sections: #1@0 #2@4 #3@8
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4
+# before: G{7:maj} | after: C{0:maj}
+place-after-middle-loop | after | sensitive | close | reorder | named: - | note: - | steps: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+place-after-middle-loop | after | iii-vi-ii-v | start | startsOn | named: Em7{4:m7} G{7:maj} | note: D{2} | steps: Em7{4:m7}@2 Am7{9:m7}@2 Dm7{2:m7}@2 G7{7:7}@2
+place-after-middle-loop | after | pachelbel | secondClose | keeps | named: C{0:maj} Am{9:min} | note: - | steps: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# place-after-last-loop | after #3 | C Ionian | 4/4 | Loop on
+# sections: #1@0 #2@4 #3@8
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# before: G{7:maj} | after: C{0:maj}
+place-after-last-loop | after | circle | close | keeps | named: C{0:maj} G{7:maj} | note: - | steps: C{0:maj}@4 F{5:maj}@4 Bmb5{11:dim}@4 Em{4:min}@4 Am{9:min}@4 Dm{2:min}@4 G{7:maj}@4 C{0:maj}@4
+place-after-last-loop | after | piano-house | start | startsOn | named: Am7{9:m7} G{7:maj} | note: G{7} | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+# place-replace-first-loop | replace #1 | C Ionian | 4/4 | Loop on
+# sections: #1@0 #2@4 #3@8
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4
+# before: G{7:maj} | after: C{0:maj}
+place-replace-first-loop | replace | doo-wop | close | reorder | named: - | note: - | steps: C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4
+place-replace-first-loop | replace | piano-house | start | startsOn | named: Am7{9:m7} G{7:maj} | note: G{7} | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+place-replace-first-loop | replace | open-add9 | sameRoots | sameRoots | named: C{0:maj} Cadd9{0:add9} | note: - | steps: Cadd9{0:add9}@4 Gsus4{7:sus4}@4 Am7{9:m7}@4 Fadd9{5:add9}@4
+# place-replace-middle-loop | replace #2 | C Ionian | 4/4 | Loop on
+# sections: #1@0 #2@4 #3@8
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4
+# before: F{5:maj} | after: C{0:maj}
+place-replace-middle-loop | replace | sensitive | close | reorder | named: - | note: - | steps: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+place-replace-middle-loop | replace | royal-road | start | startsOn | named: FΔ7{5:maj7} F{5:maj} | note: C{0} | steps: FΔ7{5:maj7}@4 G7{7:7}@4 Em7{4:m7}@4 Am7{9:m7}@4
+place-replace-middle-loop | replace | pachelbel | secondClose | keeps | named: C{0:maj} Am{9:min} | note: - | steps: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# place-replace-last-loop | replace #3 | C Ionian | 4/4 | Loop on
+# sections: #1@0 #2@4 #3@8
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# before: G{7:maj} | after: C{0:maj}
+place-replace-last-loop | replace | circle | close | keeps | named: C{0:maj} G{7:maj} | note: - | steps: C{0:maj}@4 F{5:maj}@4 Bmb5{11:dim}@4 Em{4:min}@4 Am{9:min}@4 Dm{2:min}@4 G{7:maj}@4 C{0:maj}@4
+place-replace-last-loop | replace | piano-house | start | startsOn | named: Am7{9:m7} G{7:maj} | note: G{7} | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+# place-end-song-loop | end | C Ionian | 4/4 | Loop on
+# sections: #1@0 #2@4 #3@8
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# before: G{7:maj} | after: C{0:maj}
+place-end-song-loop | end | circle | close | keeps | named: C{0:maj} G{7:maj} | note: - | steps: C{0:maj}@4 F{5:maj}@4 Bmb5{11:dim}@4 Em{4:min}@4 Am{9:min}@4 Dm{2:min}@4 G{7:maj}@4 C{0:maj}@4
+place-end-song-loop | end | piano-house | start | startsOn | named: Am7{9:m7} G{7:maj} | note: G{7} | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+# place-before-first-noloop | before #1 | C Ionian | 4/4 | Loop off
+# sections: #1@0 #2@4 #3@8
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4
+# before: - | after: C{0:maj}
+place-before-first-noloop | before | doo-wop | close | reorder | named: - | note: - | steps: C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4
+place-before-first-noloop | before | royal-road | start | endsOn | named: Am7{9:m7} C{0:maj} | note: C{0} | steps: FΔ7{5:maj7}@4 G7{7:7}@4 Em7{4:m7}@4 Am7{9:m7}@4
+place-before-first-noloop | before | open-add9 | sameRoots | sameRoots | named: C{0:maj} Cadd9{0:add9} | note: - | steps: Cadd9{0:add9}@4 Gsus4{7:sus4}@4 Am7{9:m7}@4 Fadd9{5:add9}@4
+# place-before-middle-noloop | before #2 | C Ionian | 4/4 | Loop off
+# sections: #1@0 #2@4 #3@8
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4
+# before: F{5:maj} | after: C{0:maj}
+place-before-middle-noloop | before | sensitive | close | reorder | named: - | note: - | steps: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+place-before-middle-noloop | before | royal-road | start | startsOn | named: FΔ7{5:maj7} F{5:maj} | note: C{0} | steps: FΔ7{5:maj7}@4 G7{7:7}@4 Em7{4:m7}@4 Am7{9:m7}@4
+place-before-middle-noloop | before | pachelbel | secondClose | keeps | named: C{0:maj} Am{9:min} | note: - | steps: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# place-before-last-noloop | before #3 | C Ionian | 4/4 | Loop off
+# sections: #1@0 #2@4 #3@8
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# before: G{7:maj} | after: C{0:maj}
+place-before-last-noloop | before | circle | close | keeps | named: C{0:maj} G{7:maj} | note: - | steps: C{0:maj}@4 F{5:maj}@4 Bmb5{11:dim}@4 Em{4:min}@4 Am{9:min}@4 Dm{2:min}@4 G{7:maj}@4 C{0:maj}@4
+place-before-last-noloop | before | piano-house | start | startsOn | named: Am7{9:m7} G{7:maj} | note: G{7} | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+# place-after-first-noloop | after #1 | C Ionian | 4/4 | Loop off
+# sections: #1@0 #2@4 #3@8
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4
+# before: F{5:maj} | after: C{0:maj}
+place-after-first-noloop | after | sensitive | close | reorder | named: - | note: - | steps: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+place-after-first-noloop | after | royal-road | start | startsOn | named: FΔ7{5:maj7} F{5:maj} | note: C{0} | steps: FΔ7{5:maj7}@4 G7{7:7}@4 Em7{4:m7}@4 Am7{9:m7}@4
+place-after-first-noloop | after | open-add9 | sameRoots | sameRoots | named: C{0:maj} Cadd9{0:add9} | note: - | steps: Cadd9{0:add9}@4 Gsus4{7:sus4}@4 Am7{9:m7}@4 Fadd9{5:add9}@4
+# place-after-middle-noloop | after #2 | C Ionian | 4/4 | Loop off
+# sections: #1@0 #2@4 #3@8
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4
+# before: G{7:maj} | after: C{0:maj}
+place-after-middle-noloop | after | sensitive | close | reorder | named: - | note: - | steps: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+place-after-middle-noloop | after | iii-vi-ii-v | start | startsOn | named: Em7{4:m7} G{7:maj} | note: D{2} | steps: Em7{4:m7}@2 Am7{9:m7}@2 Dm7{2:m7}@2 G7{7:7}@2
+place-after-middle-noloop | after | pachelbel | secondClose | keeps | named: C{0:maj} Am{9:min} | note: - | steps: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# place-after-last-noloop | after #3 | C Ionian | 4/4 | Loop off
+# sections: #1@0 #2@4 #3@8
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# before: G{7:maj} | after: -
+place-after-last-noloop | after | circle | close | keeps | named: C{0:maj} G{7:maj} | note: - | steps: C{0:maj}@4 F{5:maj}@4 Bmb5{11:dim}@4 Em{4:min}@4 Am{9:min}@4 Dm{2:min}@4 G{7:maj}@4 C{0:maj}@4
+place-after-last-noloop | after | piano-house | start | startsOn | named: Am7{9:m7} G{7:maj} | note: G{7} | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+# place-replace-first-noloop | replace #1 | C Ionian | 4/4 | Loop off
+# sections: #1@0 #2@4 #3@8
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4
+# before: - | after: C{0:maj}
+place-replace-first-noloop | replace | doo-wop | close | reorder | named: - | note: - | steps: C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4
+place-replace-first-noloop | replace | royal-road | start | endsOn | named: Am7{9:m7} C{0:maj} | note: C{0} | steps: FΔ7{5:maj7}@4 G7{7:7}@4 Em7{4:m7}@4 Am7{9:m7}@4
+place-replace-first-noloop | replace | open-add9 | sameRoots | sameRoots | named: C{0:maj} Cadd9{0:add9} | note: - | steps: Cadd9{0:add9}@4 Gsus4{7:sus4}@4 Am7{9:m7}@4 Fadd9{5:add9}@4
+# place-replace-middle-noloop | replace #2 | C Ionian | 4/4 | Loop off
+# sections: #1@0 #2@4 #3@8
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4
+# before: F{5:maj} | after: C{0:maj}
+place-replace-middle-noloop | replace | sensitive | close | reorder | named: - | note: - | steps: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+place-replace-middle-noloop | replace | royal-road | start | startsOn | named: FΔ7{5:maj7} F{5:maj} | note: C{0} | steps: FΔ7{5:maj7}@4 G7{7:7}@4 Em7{4:m7}@4 Am7{9:m7}@4
+place-replace-middle-noloop | replace | pachelbel | secondClose | keeps | named: C{0:maj} Am{9:min} | note: - | steps: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# place-replace-last-noloop | replace #3 | C Ionian | 4/4 | Loop off
+# sections: #1@0 #2@4 #3@8
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# before: G{7:maj} | after: -
+place-replace-last-noloop | replace | circle | close | keeps | named: C{0:maj} G{7:maj} | note: - | steps: C{0:maj}@4 F{5:maj}@4 Bmb5{11:dim}@4 Em{4:min}@4 Am{9:min}@4 Dm{2:min}@4 G{7:maj}@4 C{0:maj}@4
+place-replace-last-noloop | replace | piano-house | start | startsOn | named: Am7{9:m7} G{7:maj} | note: G{7} | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+# place-end-song-noloop | end | C Ionian | 4/4 | Loop off
+# sections: #1@0 #2@4 #3@8
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# before: G{7:maj} | after: -
+place-end-song-noloop | end | circle | close | keeps | named: C{0:maj} G{7:maj} | note: - | steps: C{0:maj}@4 F{5:maj}@4 Bmb5{11:dim}@4 Em{4:min}@4 Am{9:min}@4 Dm{2:min}@4 G{7:maj}@4 C{0:maj}@4
+place-end-song-noloop | end | piano-house | start | startsOn | named: Am7{9:m7} G{7:maj} | note: G{7} | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+# custom-a | end | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: F{5:maj}@4 Am{9:min}@4 G{7:maj}@4 C{0:maj}@4
+# reference: F{5:maj}@4 Am{9:min}@4 G{7:maj}@4 C{0:maj}@4
+# before: C{0:maj} | after: F{5:maj}
+custom-a | end | doo-wop | close | reorder | named: - | note: - | steps: C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4
+custom-a | end | garage-lift | start | startsOn | named: Dm9{2:m9} C{0:maj} | note: C{0} | steps: Dm9{2:m9}@4 G13{7:13}@4 CΔ9{0:maj9}@4 Am7{9:m7}@4
+custom-a | end | circle | secondClose | keeps | named: F{5:maj} Am{9:min} | note: - | steps: C{0:maj}@4 F{5:maj}@4 Bmb5{11:dim}@4 Em{4:min}@4 Am{9:min}@4 Dm{2:min}@4 G{7:maj}@4 C{0:maj}@4
+# custom-b | end | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 G{7:maj}@4
+# reference: Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 G{7:maj}@4
+# before: G{7:maj} | after: Am{9:min}
+custom-b | end | edm-minor | close | keeps | named: Am{9:min} F{5:maj} | note: - | steps: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+custom-b | end | sunset-house | start | startsOn | named: FΔ9{5:maj9} G{7:maj} | note: G{7} | steps: FΔ9{5:maj9}@4 G6/9{7:69}@4 Am11{9:m11}@4 Em7{4:m7}@4
+# custom-c | end | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: Dm7{2:m7}@4 G7{7:7}@4 CΔ7{0:maj7}@4 Am7{9:m7}@4
+# reference: Dm7{2:m7}@4 G7{7:7}@4 CΔ7{0:maj7}@4 Am7{9:m7}@4
+# before: Am7{9:m7} | after: Dm7{2:m7}
+custom-c | end | i-vi-ii-v | close | reorder | named: - | note: - | steps: CΔ7{0:maj7}@2 Am7{9:m7}@2 Dm7{2:m7}@2 G7{7:7}@2
+custom-c | end | royal-road | start | startsOn | named: FΔ7{5:maj7} Am7{9:m7} | note: C{0} | steps: FΔ7{5:maj7}@4 G7{7:7}@4 Em7{4:m7}@4 Am7{9:m7}@4
+custom-c | end | garage-lift | sameRoots | sameRoots | named: Dm7{2:m7} Dm9{2:m9} | note: - | steps: Dm9{2:m9}@4 G13{7:13}@4 CΔ9{0:maj9}@4 Am7{9:m7}@4
+# proto-axis-fsharp | end | F# Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: F#{6:maj}@4 C#{1:maj}@4 D#m{3:min}@4 B{11:maj}@4
+# reference: F#{6:maj}@4 C#{1:maj}@4 D#m{3:min}@4 B{11:maj}@4
+# before: B{11:maj} | after: F#{6:maj}
+proto-axis-fsharp | end | sensitive | close | reorder | named: - | note: - | steps: D#m{3:min}@4 B{11:maj}@4 F#{6:maj}@4 C#{1:maj}@4
+proto-axis-fsharp | end | royal-road | start | startsOn | named: BΔ7{11:maj7} B{11:maj} | note: F#{6} | steps: BΔ7{11:maj7}@4 C#7{1:7}@4 A#m7{10:m7}@4 D#m7{3:m7}@4
+proto-axis-fsharp | end | open-add9 | sameRoots | sameRoots | named: F#{6:maj} F#add9{6:add9} | note: - | steps: F#add9{6:add9}@4 C#sus4{1:sus4}@4 D#m7{3:m7}@4 Badd9{11:add9}@4
+# proto-deep-elevens-e | end | E Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Em11{4:m11}@4 CΔ9{0:maj9}@4 Am9{9:m9}@4 D13{2:13}@4
+# reference: Em11{4:m11}@4 CΔ9{0:maj9}@4 Am9{9:m9}@4 D13{2:13}@4
+# before: D13{2:13} | after: Em11{4:m11}
+proto-deep-elevens-e | end | neo-soul-minor | close | keeps | named: Em11{4:m11} Am9{9:m9} | note: - | steps: Em11{4:m11}@4 Am9{9:m9}@4 D13{2:13}@4 GΔ9{7:maj9}@4
+proto-deep-elevens-e | end | sunset-house | start | startsOn | named: CΔ9{0:maj9} D13{2:13} | note: B{11} | steps: CΔ9{0:maj9}@4 D6/9{2:69}@4 Em11{4:m11}@4 Bm7{11:m7}@4
+proto-deep-elevens-e | end | detroit-strings | sharedNote | sharedNote | named: - | note: B{11} | steps: Em9{4:m9}@4 CΔ9{0:maj9}@4 D6/9{2:69}@4 Bm7{11:m7}@4
+# proto-hypnotic | end | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Am{9:min}@4 Amadd9{9:madd9}@4 Am6{9:m6}@4 Amadd9{9:madd9}@4
+# reference: Am{9:min}@4 Amadd9{9:madd9}@4 Am6{9:m6}@4 Amadd9{9:madd9}@4
+# before: Amadd9{9:madd9} | after: Am{9:min}
+proto-hypnotic | end | trance | start | startsOn | named: F{5:maj} Amadd9{9:madd9} | note: A{9} | steps: F{5:maj}@4 G{7:maj}@4 Am{9:min}@4 Am{9:min}@4
+proto-hypnotic | end | melodic-techno | sharedNote | sharedNote | named: - | note: C{0} | steps: Amadd9{9:madd9}@4 FΔ7{5:maj7}@4 Cadd9{0:add9}@4 Gsus4{7:sus4}@4
+# proto-neo-soul | end | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: CΔ7{0:maj7}@4 Em7{4:m7}@4 Am7{9:m7}@4 FΔ7{5:maj7}@4
+# reference: CΔ7{0:maj7}@4 Em7{4:m7}@4 Am7{9:m7}@4 FΔ7{5:maj7}@4
+# before: FΔ7{5:maj7} | after: CΔ7{0:maj7}
+proto-neo-soul | end | royal-road | close | keeps | named: Em7{4:m7} Am7{9:m7} | note: - | steps: FΔ7{5:maj7}@4 G7{7:7}@4 Em7{4:m7}@4 Am7{9:m7}@4
+proto-neo-soul | end | rnb-ii-v | start | startsOn | named: Dm9{2:m9} FΔ7{5:maj7} | note: C{0} | steps: Dm9{2:m9}@4 G7{7:7}@4 CΔ9{0:maj9}@4 Am7{9:m7}@4
+proto-neo-soul | end | smooth-seven | sharedNote | sharedNote | named: - | note: E{4} | steps: FΔ7{5:maj7}@4 E7{4:7}@4 Am7{9:m7}@4 C7{0:7}@4
+# proto-axis-loop-off | end | C Ionian | 4/4 | Loop off
+# sections: #1@0
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4
+# reference: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4
+# before: F{5:maj} | after: -
+proto-axis-loop-off | end | sensitive | close | reorder | named: - | note: - | steps: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+proto-axis-loop-off | end | royal-road | start | startsOn | named: FΔ7{5:maj7} F{5:maj} | note: C{0} | steps: FΔ7{5:maj7}@4 G7{7:7}@4 Em7{4:m7}@4 Am7{9:m7}@4
+proto-axis-loop-off | end | open-add9 | sameRoots | sameRoots | named: C{0:maj} Cadd9{0:add9} | note: - | steps: Cadd9{0:add9}@4 Gsus4{7:sus4}@4 Am7{9:m7}@4 Fadd9{5:add9}@4
+# proto-axis-3-4 | end | C Ionian | 3/4 | Loop on
+# sections: #1@0
+# events: C{0:maj}@3 G{7:maj}@3 Am{9:min}@3 F{5:maj}@3
+# reference: C{0:maj}@3 G{7:maj}@3 Am{9:min}@3 F{5:maj}@3
+# before: F{5:maj} | after: C{0:maj}
+proto-axis-3-4 | end | sensitive | close | reorder | named: - | note: - | steps: Am{9:min}@3 F{5:maj}@3 C{0:maj}@3 G{7:maj}@3
+proto-axis-3-4 | end | royal-road | start | startsOn | named: FΔ7{5:maj7} F{5:maj} | note: C{0} | steps: FΔ7{5:maj7}@3 G7{7:7}@3 Em7{4:m7}@3 Am7{9:m7}@3
+proto-axis-3-4 | end | open-add9 | sameRoots | sameRoots | named: C{0:maj} Cadd9{0:add9} | note: - | steps: Cadd9{0:add9}@3 Gsus4{7:sus4}@3 Am7{9:m7}@3 Fadd9{5:add9}@3
+# proto-open-before-am-synthetic | before (synthetic) | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4
+# reference: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4
+# before: - | after: Am{9:min}
+proto-open-before-am-synthetic | before | doo-wop | close | reorder | named: - | note: - | steps: C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4
+proto-open-before-am-synthetic | before | royal-road | start | endsOn | named: Am7{9:m7} Am{9:min} | note: C{0} | steps: FΔ7{5:maj7}@4 G7{7:7}@4 Em7{4:m7}@4 Am7{9:m7}@4
+proto-open-before-am-synthetic | before | open-add9 | sameRoots | sameRoots | named: C{0:maj} Cadd9{0:add9} | note: - | steps: Cadd9{0:add9}@4 Gsus4{7:sus4}@4 Am7{9:m7}@4 Fadd9{5:add9}@4
+# edge-one-c | end | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C{0:maj}@4
+# reference: C{0:maj}@4
+# before: C{0:maj} | after: C{0:maj}
+edge-one-c | end | edm-major | start | startsOn | named: Am{9:min} C{0:maj} | note: C{0} | steps: Am{9:min}@2 F{5:maj}@2 C{0:maj}@2 G{7:maj}@2
+# edge-one-am | end | A Aeolian | 4/4 | Loop on
+# sections: #1@0
+# events: Am{9:min}@4
+# reference: Am{9:min}@4
+# before: Am{9:min} | after: Am{9:min}
+edge-one-am | end | (no rows)
+# edge-repeat | end | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C{0:maj}@4 C{0:maj}@4 C{0:maj}@4 C{0:maj}@4
+# reference: C{0:maj}@4 C{0:maj}@4 C{0:maj}@4 C{0:maj}@4
+# before: C{0:maj} | after: C{0:maj}
+edge-repeat | end | edm-major | start | startsOn | named: Am{9:min} C{0:maj} | note: C{0} | steps: Am{9:min}@2 F{5:maj}@2 C{0:maj}@2 G{7:maj}@2
+edge-repeat | end | ambient-sus | sharedNote | sharedNote | named: - | note: C{0} | steps: Csus2{0:sus2}@4 Fadd9{5:add9}@4 Am7{9:m7}@4 Gsus4{7:sus4}@4
+# edge-outside | end | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: Db{1:maj}@4 F#{6:maj}@4 B{11:maj}@4
+# reference: Db{1:maj}@4 F#{6:maj}@4 B{11:maj}@4
+# before: B{11:maj} | after: Db{1:maj}
+edge-outside | end | i-vi-ii-v | start | startsOn | named: CΔ7{0:maj7} B{11:maj} | note: B{11} | steps: CΔ7{0:maj7}@2 Am7{9:m7}@2 Dm7{2:m7}@2 G7{7:7}@2
+# edge-long | end | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# before: G{7:maj} | after: C{0:maj}
+edge-long | end | circle | close | keeps | named: C{0:maj} G{7:maj} | note: - | steps: C{0:maj}@4 F{5:maj}@4 Bmb5{11:dim}@4 Em{4:min}@4 Am{9:min}@4 Dm{2:min}@4 G{7:maj}@4 C{0:maj}@4
+# d5-sensitive-dance-major | end | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+# reference: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+# before: G{7:maj} | after: Am{9:min}
+d5-sensitive-dance-major | end | doo-wop | close | reorder | named: - | note: - | steps: C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4
+d5-sensitive-dance-major | end | iii-vi-ii-v | start | startsOn | named: Em7{4:m7} G{7:maj} | note: D{2} | steps: Em7{4:m7}@2 Am7{9:m7}@2 Dm7{2:m7}@2 G7{7:7}@2
+d5-sensitive-dance-major | end | piano-house | sameRoots | sameRoots | named: Am{9:min} Am7{9:m7} | note: - | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+# d5-c-c-am-f-g | end | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C{0:maj}@4 C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 C{0:maj}@4 Am{9:min}@4 F{5:maj}@4 G{7:maj}@4
+# before: G{7:maj} | after: C{0:maj}
+d5-c-c-am-f-g | end | edm-major | close | sameSet | named: - | note: - | steps: Am{9:min}@2 F{5:maj}@2 C{0:maj}@2 G{7:maj}@2
+d5-c-c-am-f-g | end | soulful-house | start | startsOn | named: FΔ9{5:maj9} G{7:maj} | note: G{7} | steps: FΔ9{5:maj9}@4 Em7{4:m7}@4 Am9{9:m9}@4 G11{7:11}@4
+d5-c-c-am-f-g | end | pachelbel | secondClose | keeps | named: C{0:maj} Am{9:min} | note: - | steps: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# d5-blues-extra-c7 | end | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C7{0:7}@4 C7{0:7}@4 C7{0:7}@4 C7{0:7}@4 C7{0:7}@4 F7{5:7}@4 F7{5:7}@4 C7{0:7}@4 C7{0:7}@4 G7{7:7}@4 F7{5:7}@4 C7{0:7}@4 G7{7:7}@4
+# reference: C7{0:7}@4 C7{0:7}@4 C7{0:7}@4 C7{0:7}@4 C7{0:7}@4 F7{5:7}@4 F7{5:7}@4 C7{0:7}@4 C7{0:7}@4 G7{7:7}@4 F7{5:7}@4 C7{0:7}@4 G7{7:7}@4
+# before: G7{7:7} | after: C7{0:7}
+d5-blues-extra-c7 | end | blues-quick | close | sameSet | named: - | note: - | steps: C7{0:7}@4 F7{5:7}@4 C7{0:7}@4 C7{0:7}@4 F7{5:7}@4 F7{5:7}@4 C7{0:7}@4 C7{0:7}@4 G7{7:7}@4 F7{5:7}@4 C7{0:7}@4 G7{7:7}@4
+d5-blues-extra-c7 | end | jazz-blues | secondClose | keeps | named: C7{0:7} F7{5:7} | note: - | steps: C7{0:7}@4 F7{5:7}@4 C7{0:7}@4 C7{0:7}@4 F7{5:7}@4 F#dim7{6:dim7}@4 C7{0:7}@4 A7b9{9:7b9}@4 Dm7{2:m7}@4 G13{7:13}@4 C7{0:7}@4 G7#5{7:7#5}@4
+# d5-c-f-g | end | C Ionian | 4/4 | Loop on
+# sections: #1@0
+# events: C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# reference: C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# before: G{7:maj} | after: C{0:maj}
+d5-c-f-g | end | folk-i-iv-i-v | close | sameSet | named: - | note: - | steps: C{0:maj}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+d5-c-f-g | end | piano-house | start | startsOn | named: Am7{9:m7} G{7:maj} | note: G{7} | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
+d5-c-f-g | end | edm-major | secondClose | keeps | named: C{0:maj} F{5:maj} | note: - | steps: Am{9:min}@2 F{5:maj}@2 C{0:maj}@2 G{7:maj}@2
+# bench-end | end | C Ionian | 4/4 | Loop on
+# sections: #1@0 #2@8 #3@16 #4@24 #5@32 #6@40 #7@48 #8@56 #9@64 #10@72 #11@80 #12@88 #13@96 #14@104 #15@112 #16@120 #17@128 #18@136 #19@144 #20@152 #21@160 #22@168 #23@176 #24@184 #25@192 #26@200 #27@208 #28@216 #29@224 #30@232
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4
+# reference: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4
+# before: F{5:maj} | after: C{0:maj}
+bench-end | end | edm-major | close | sameSet | named: - | note: - | steps: Am{9:min}@2 F{5:maj}@2 C{0:maj}@2 G{7:maj}@2
+bench-end | end | soulful-house | start | startsOn | named: FΔ9{5:maj9} F{5:maj} | note: C{0} | steps: FΔ9{5:maj9}@4 Em7{4:m7}@4 Am9{9:m9}@4 G11{7:11}@4
+bench-end | end | pachelbel | secondClose | keeps | named: C{0:maj} G{7:maj} | note: - | steps: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# bench-after | after #16 | C Ionian | 4/4 | Loop on
+# sections: #1@0 #2@8 #3@16 #4@24 #5@32 #6@40 #7@48 #8@56 #9@64 #10@72 #11@80 #12@88 #13@96 #14@104 #15@112 #16@120 #17@128 #18@136 #19@144 #20@152 #21@160 #22@168 #23@176 #24@184 #25@192 #26@200 #27@208 #28@216 #29@224 #30@232
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4
+# reference: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4
+# before: F{5:maj} | after: C{0:maj}
+bench-after | after | edm-major | close | sameSet | named: - | note: - | steps: Am{9:min}@2 F{5:maj}@2 C{0:maj}@2 G{7:maj}@2
+bench-after | after | soulful-house | start | startsOn | named: FΔ9{5:maj9} F{5:maj} | note: C{0} | steps: FΔ9{5:maj9}@4 Em7{4:m7}@4 Am9{9:m9}@4 G11{7:11}@4
+bench-after | after | pachelbel | secondClose | keeps | named: C{0:maj} G{7:maj} | note: - | steps: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 Em{4:min}@4 F{5:maj}@4 C{0:maj}@4 F{5:maj}@4 G{7:maj}@4
+# bench-replace | replace #16 | C Ionian | 4/4 | Loop on
+# sections: #1@0 #2@8 #3@16 #4@24 #5@32 #6@40 #7@48 #8@56 #9@64 #10@72 #11@80 #12@88 #13@96 #14@104 #15@112 #16@120 #17@124 #18@128 #19@136 #20@144 #21@152 #22@160 #23@168 #24@176 #25@184 #26@192 #27@200 #28@208 #29@216 #30@224 #31@232 #32@240 #33@248
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4
+# reference: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4
+# before: F{5:maj} | after: C{0:maj}
+bench-replace | replace | sensitive | close | reorder | named: - | note: - | steps: Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4
+bench-replace | replace | royal-road | start | startsOn | named: FΔ7{5:maj7} F{5:maj} | note: C{0} | steps: FΔ7{5:maj7}@4 G7{7:7}@4 Em7{4:m7}@4 Am7{9:m7}@4
+bench-replace | replace | open-add9 | sameRoots | sameRoots | named: C{0:maj} Cadd9{0:add9} | note: - | steps: Cadd9{0:add9}@4 Gsus4{7:sus4}@4 Am7{9:m7}@4 Fadd9{5:add9}@4
+# bench-extended | after #16 | C Ionian | 4/4 | Loop on
+# sections: #1@0 #2@8 #3@16 #4@24 #5@32 #6@40 #7@48 #8@56 #9@64 #10@72 #11@80 #12@88 #13@96 #14@104 #15@112 #16@120 #17@128 #18@136 #19@144 #20@152 #21@160 #22@168 #23@176 #24@184 #25@192 #26@200 #27@208 #28@216 #29@224 #30@232
+# events: C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 Dm11{2:m11}@4 G13{7:13}@4 CΔ9{0:maj9}@4 Am11{9:m11}@4 Dm11{2:m11}@4 G13{7:13}@4 CΔ9{0:maj9}@4 Am11{9:m11}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4 C{0:maj}@4 G{7:maj}@4 Am{9:min}@4 F{5:maj}@4
+# reference: Dm11{2:m11}@4 G13{7:13}@4 CΔ9{0:maj9}@4 Am11{9:m11}@4 Dm11{2:m11}@4 G13{7:13}@4 CΔ9{0:maj9}@4 Am11{9:m11}@4
+# before: Am11{9:m11} | after: C{0:maj}
+bench-extended | after | garage-lift | close | keeps | named: G13{7:13} CΔ9{0:maj9} | note: - | steps: Dm9{2:m9}@4 G13{7:13}@4 CΔ9{0:maj9}@4 Am7{9:m7}@4
+bench-extended | after | soulful-house | start | startsOn | named: FΔ9{5:maj9} Am11{9:m11} | note: C{0} | steps: FΔ9{5:maj9}@4 Em7{4:m7}@4 Am9{9:m9}@4 G11{7:11}@4
+bench-extended | after | piano-house | sharedNote | sharedNote | named: - | note: G{7} | steps: Am7{9:m7}@4 FΔ9{5:maj9}@4 Cadd9{0:add9}@4 G7sus4{7:7sus4}@4
