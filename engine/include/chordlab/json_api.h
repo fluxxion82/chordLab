@@ -396,6 +396,21 @@ std::string presetSuggestionsJson(const DocumentStore& store, const SuggestionRe
 /// For stale lineage, returns only schema, request, stale:true and an empty row list.
 std::string staleSuggestionsJson(const SuggestionRequest& request);
 
+/// Read-only alternatives for a chord event. Schema 1, request and eventId in 1..INT_MAX.
+/// The host handles lineage. A malformed request sets error.
+struct AlternativesRequest {
+    std::int64_t request;
+    int eventId;
+};
+
+std::optional<AlternativesRequest> parseAlternativesRequest(std::string_view json, std::string& error);
+
+/// Reads the requested event in the project key. A missing event gives a null start and empty rows.
+std::string chordAlternativesJson(const DocumentStore& store, const AlternativesRequest& request);
+
+/// For stale lineage, returns only schema, request, stale:true and an empty row list.
+std::string staleAlternativesJson(std::int64_t request);
+
 /// The `kMsgTagHeard` payload (design D14): {"schema":1,"active":bool,"held":[..],"heldNames":[..],
 /// "chord":{"root","type","symbol","roman","inversion","bass"}|null,"chordHeld":bool,
 /// "key":{"tonic":{"letter","alter"},"mode","name","percent"}|null,"onsets":n}.

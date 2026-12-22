@@ -2,6 +2,7 @@
 
 #include "chordlab/applied.h"
 #include "chordlab/chord.h"
+#include "chordlab/chord_alternatives.h"
 #include "chordlab/compiler.h"
 #include "chordlab/document.h"
 #include "chordlab/feel.h"
@@ -31,6 +32,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <climits>
 #include <cmath>
@@ -3530,6 +3532,48 @@ std::string presetSuggestionsJson(const DocumentStore& store, const SuggestionRe
 
 std::string staleSuggestionsJson(const SuggestionRequest& request) {
     return json{{"schema", kJsonSchema}, {"request", request.request}, {"stale", true}, {"rows", json::array()}}.dump();
+}
+
+std::optional<AlternativesRequest> parseAlternativesRequest(std::string_view text, std::string& error) {
+    error.clear();
+    json message;
+    if (!parseMessage(text, message, error)) return std::nullopt;
+    Fields fields(message, "", error);
+    AlternativesRequest request{};
+    if (!fields.getInt64In("request", 1, INT_MAX, request.request) ||
+        !fields.getIntIn("eventId", 1, INT_MAX, request.eventId)) {
+        return std::nullopt;
+    }
+    return request;
+}
+
+std::string chordAlternativesJson(const DocumentStore& store, const AlternativesRequest& request) {
+    constexpr std::array groups{"start", "sameRoot", "oneNoteDifferent", "bolder"};
+    const auto& doc = store.doc();
+    const auto& key = doc.projectKey;
+    const auto outside = outsideTag(key);
+    json start = nullptr;
+    json rows = json::array();
+    const int index = store.findIndex(request.eventId);
+    if (index >= 0) {
+        const auto chord = doc.events[index].chord;
+        start = {{"root", chord.root}, {"type", chord.type->id}};
+        for (const auto& row : chordAlternatives(chord, key)) {
+            rows.push_back({{"group", groups.at(static_cast<std::size_t>(row.group))},
+                            {"root", row.chord.root}, {"type", row.chord.type->id},
+                            {"symbol", chordSymbol(row.chord, key)}, {"roman", romanNumeral(row.chord, key)},
+                            {"sentence", row.sentence}, {"spoken", row.spoken}, {"outsideKey", row.outsideKey},
+                            {"voicing", closeVoicing(row.chord)}});
+        }
+    }
+    return json{{"schema", kJsonSchema}, {"request", request.request}, {"revision", store.revision()},
+                {"eventId", request.eventId}, {"projectKey", keyToJson(key)},
+                {"outside", {{"text", outside.text}, {"spoken", outside.spoken}}},
+                {"start", std::move(start)}, {"rows", std::move(rows)}}.dump();
+}
+
+std::string staleAlternativesJson(std::int64_t request) {
+    return json{{"schema", kJsonSchema}, {"request", request}, {"stale", true}, {"rows", json::array()}}.dump();
 }
 
 std::string heardJson(const Listener& listener, const Key& projectKey) {
