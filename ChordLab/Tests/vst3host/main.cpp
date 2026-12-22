@@ -2,7 +2,7 @@
 // (per-track instruments plan, M2 Task 8b) against it: life cycle, state, playback of one instance, two instances
 // linked through their states alone, a copy, a state load while playing, and previews a leader's editor sends for
 // a lane a follower plays, also under reused ids (M5 Task 9b), and the preset suggestions query an editor sends
-// (presets that follow, plan Task 7). Every VST3 call is made on this, the main, thread,
+// (presets that follow, plan Task 7), and the chord alternatives query (try another chord, plan Task 7). Every VST3 call is made on this, the main, thread,
 // as Live makes them (plan V14), and `process` is called on the same thread between them. No window on screen (an
 // editor is opened into a view in no window: editor.h), no audio or MIDI device, nothing written anywhere.
 //
@@ -515,6 +515,14 @@ public:
             expectOk(view_->removed(), "removed");
             view_ = nullptr;
         });
+    }
+
+    /// Installs `handler` as the edit controller's component handler, as a host does (setComponentHandler).
+    void setComponentHandler(IComponentHandler* handler) {
+        setStep(name_ + ": setComponentHandler");
+        FUnknownPtr<IEditController> controller(component_);
+        if (!controller) fail(name_ + ": no IEditController");
+        expectOk(controller->setComponentHandler(handler), "setComponentHandler");
     }
 
     const std::string& name() const { return name_; }
@@ -1110,6 +1118,7 @@ void suggestions(const Plug& plug) {
         const bool one = got.size() == 1 && got.front().tag == editor::kPresetSuggestions;
         check(one, what + ": exactly one suggestions message, no snapshot, no error, before the send returns " +
                        describeMessages(got));
+        check(got.front().handled, what + ": the editor's view controller handles tag 27 (onMessage returned YES)");
         nlohmann::json j = nlohmann::json::parse(got.front().payload, nullptr, false);
         if (j.is_discarded() || !j.is_object()) fail(what + ": the answer is not a JSON object: " + got.front().payload);
         return j;
@@ -1175,6 +1184,208 @@ void suggestions(const Plug& plug) {
     editor::releaseParent(parentB);
 }
 
+
+/// A component handler that also offers IComponentHandler2, as Live's does: it counts setDirty calls (the shell marks
+/// a changed document dirty through IComponentHandler2::setDirty) and accepts everything else. Owned by the scenario,
+/// never deleted through its reference count.
+class DirtyRecorder : public IComponentHandler, public IComponentHandler2 {
+public:
+    int dirtyCalls = 0;
+
+    tresult PLUGIN_API beginEdit(ParamID) override { return kResultOk; }
+    tresult PLUGIN_API performEdit(ParamID, ParamValue) override { return kResultOk; }
+    tresult PLUGIN_API endEdit(ParamID) override { return kResultOk; }
+    tresult PLUGIN_API restartComponent(int32) override { return kResultOk; }
+    tresult PLUGIN_API setDirty(TBool) override {
+        ++dirtyCalls;
+        return kResultOk;
+    }
+    tresult PLUGIN_API requestOpenEditor(FIDString) override { return kResultOk; }
+    tresult PLUGIN_API startGroupEdit() override { return kResultOk; }
+    tresult PLUGIN_API finishGroupEdit() override { return kResultOk; }
+
+    tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
+        if (FUnknownPrivate::iidEqual(iid, FUnknown::iid) || FUnknownPrivate::iidEqual(iid, IComponentHandler::iid)) {
+            addRef();
+            *obj = static_cast<IComponentHandler*>(this);
+            return kResultOk;
+        }
+        if (FUnknownPrivate::iidEqual(iid, IComponentHandler2::iid)) {
+            addRef();
+            *obj = static_cast<IComponentHandler2*>(this);
+            return kResultOk;
+        }
+        *obj = nullptr;
+        return kNoInterface;
+    }
+    uint32 PLUGIN_API addRef() override { return ++refs_; }
+    uint32 PLUGIN_API release() override { return --refs_; }
+
+private:
+    uint32 refs_ = 1;
+};
+
+/// The editor's alternatives request (try another chord D10, D15), with `lineage` as given: nullopt leaves it out, a
+/// string is sent as one, and `malformedLineage` sends a number instead.
+std::string alternativesRequest(int request, int eventId, const std::optional<std::string>& lineage,
+                                bool malformedLineage = false) {
+    nlohmann::json j{{"schema", 1}, {"request", request}, {"eventId", eventId}};
+    if (lineage) j["lineage"] = *lineage;
+    if (malformedLineage) j["lineage"] = 5;
+    return j.dump();
+}
+
+/// 10. Chord alternatives (try another chord D10, D12, D13): A's editor sends kMsgTagChordAlternatives as the Swift
+/// editor does; the answer, one kMsgTagAlternatives, has arrived before the send returns, and nothing else does (no
+/// snapshot, no error). A current or absent lineage is answered with the engine's own result for the asked event of
+/// A's document, a stale one with the stale result echoing the request; a malformed lineage, malformed JSON, an empty
+/// payload or one with a trailing NUL (read at its exact length, so not JSON) with nothing at all. B, another instance
+/// with its editor open, hears nothing of A's queries. The editor's Swift view controller handles each answer (its
+/// onMessage::: returns YES for tag 29). The queries leave A's document as it was and never mark it dirty: a recording
+/// component handler first sees a document-changing command mark it, then no mark at all.
+void alternatives(const Plug& plug) {
+    std::puts("== 10 chord alternatives");
+    DocumentStore doc;   // C then G in C major, four beats each
+    doc.appendChord(chordOf(0, "maj"), 4.0, 100);
+    doc.appendChord(chordOf(7, "maj"), 4.0, 100);
+    const std::string docJson = stateJson(doc);
+
+    DirtyRecorder dirty;   // outlives both instances: their controllers hold it until terminate
+    Instance a(plug, "A");
+    a.setState(wrap(docJson, gTrailer));
+    a.setComponentHandler(&dirty);
+    Instance b(plug, "B");
+    b.setState(wrap(song().json, gTrailer));
+    void* parentA = editor::makeParent(kDefaultEditorWidth, kDefaultEditorHeight);
+    void* parentB = editor::makeParent(kDefaultEditorWidth, kDefaultEditorHeight);
+    a.openEditor(parentA);
+    b.openEditor(parentB);
+    check(editor::hasController(parentA) && editor::hasController(parentB), "A's and B's editors are open");
+    const std::string token = editor::clipboardToken(parentA);
+    check(!token.empty() && token != editor::clipboardToken(parentB), "A's editor holds A's lineage, not B's");
+    editor::takeErrors();
+    editor::takeMessages(parentA);
+    editor::takeMessages(parentB);
+
+    // The recorder works: a document-changing command (an appended Am) marks A dirty; its snapshot carries the revision
+    // every answer must echo.
+    setStep("A's editor appends a chord");
+    const std::string append = nlohmann::json{{"schema", 1}, {"cmd", "appendChord"}, {"root", 9}, {"type", "min"},
+                                              {"lineage", token}}.dump();
+    if (!editor::send(parentA, editor::kCommand, append)) fail("A's editor is gone before its command");
+    const std::vector<editor::Message> appended = editor::takeMessages(parentA);
+    editor::takeMessages(parentB);
+    check(dirty.dirtyCalls >= 1, "a document-changing command marks A dirty (" + std::to_string(dirty.dirtyCalls) +
+                                     " setDirty calls)");
+    dirty.dirtyCalls = 0;
+    std::uint64_t revision = 0;
+    bool haveRevision = false;
+    for (const editor::Message& m : appended) {
+        if (m.tag != editor::kSnapshot) continue;
+        const nlohmann::json snap = nlohmann::json::parse(m.payload, nullptr, false);
+        if (snap.is_object() && snap.contains("revision") && snap["revision"].is_number_unsigned()) {
+            revision = snap["revision"].get<std::uint64_t>();
+            haveRevision = true;
+        }
+    }
+    check(haveRevision, "the command's snapshot carries a revision " + describeMessages(appended));
+
+    // What the engine answers for A's document as it is now, never from the code under test.
+    const std::string before = parse(a.getState(), "A before the queries").json;
+    DocumentStore expected;
+    {
+        std::string error;
+        if (!loadStateJson(expected, before, error)) fail("alternatives: the engine refuses A's state: " + error);
+    }
+    int gId = 0;
+    for (const chordlab::ChordEvent& event : expected.doc().events)
+        if (event.chord.root == 7) gId = event.id;
+    check(gId > 0, "A's document holds G (event " + std::to_string(gId) + ")");
+    const auto engineAnswer = [&](int request, int eventId) {
+        return nlohmann::json::parse(chordlab::chordAlternativesJson(expected, chordlab::AlternativesRequest{request, eventId}));
+    };
+    const nlohmann::json beforeDoc = documentPart(before);
+
+    const auto ask = [&](const std::string& json, const std::string& what) {
+        setStep("A's editor asks for alternatives: " + what);
+        if (!editor::send(parentA, editor::kChordAlternatives, json)) fail("A's editor is gone before it asks " + what);
+        const std::vector<editor::Message> got = editor::takeMessages(parentA);
+        const std::vector<editor::Message> other = editor::takeMessages(parentB);
+        check(other.empty(), what + ": nothing reaches B's editor " + describeMessages(other));
+        return got;
+    };
+    const auto oneAnswer = [&](const std::vector<editor::Message>& got, const std::string& what) {
+        const bool one = got.size() == 1 && got.front().tag == editor::kAlternatives;
+        check(one, what + ": exactly one alternatives message (tag 29), no snapshot, no error, before the send returns " +
+                       describeMessages(got));
+        check(got.front().handled, what + ": the editor's view controller handles tag 29 (onMessage returned YES)");
+        nlohmann::json j = nlohmann::json::parse(got.front().payload, nullptr, false);
+        if (j.is_discarded() || !j.is_object()) fail(what + ": the answer is not a JSON object: " + got.front().payload);
+        return j;
+    };
+    const auto isEngineAnswer = [&](nlohmann::json got, nlohmann::json want, const std::string& what) {
+        check(got.contains("revision") && got["revision"].is_number_unsigned() &&
+                  got["revision"].get<std::uint64_t>() == revision,
+              what + ": echoes A's snapshot revision " + std::to_string(revision));
+        got.erase("revision");
+        want.erase("revision");
+        check(got == want, what + ": the engine's result for A's document (" + got.dump() + ")");
+    };
+
+    const nlohmann::json current = oneAnswer(ask(alternativesRequest(41, gId, token), "a current lineage"),
+                                             "a current lineage");
+    isEngineAnswer(current, engineAnswer(41, gId), "a current lineage");
+    check(current["request"] == 41 && current["eventId"] == gId && current["start"].is_object() &&
+              current["start"]["root"] == 7 && current["start"]["type"] == "maj" && current["rows"].is_array() &&
+              current["rows"].size() == 8 && current["rows"][0]["group"] == "start" && !current.contains("stale"),
+          "a current lineage: request 41 and the event echoed, G the start, eight rows, the start row first");
+
+    const nlohmann::json absent = oneAnswer(ask(alternativesRequest(42, gId, std::nullopt), "no lineage"), "no lineage");
+    isEngineAnswer(absent, engineAnswer(42, gId), "no lineage");
+
+    const nlohmann::json missing = oneAnswer(ask(alternativesRequest(43, 999, token), "an event A has not"),
+                                             "an event A has not");
+    isEngineAnswer(missing, engineAnswer(43, 999), "an event A has not");
+    check(missing["start"].is_null() && missing["rows"].empty() && missing["eventId"] == 999,
+          "an event A has not: start null, no rows, eventId 999 echoed");
+
+    const std::vector<editor::Message> stale = ask(alternativesRequest(44, gId, token + "-old"), "a stale lineage");
+    const nlohmann::json staleJson = oneAnswer(stale, "a stale lineage");
+    check(staleJson == nlohmann::json::parse(chordlab::staleAlternativesJson(44)) && staleJson.size() == 4 &&
+              staleJson["request"] == 44 && staleJson["stale"] == true,
+          "a stale lineage: exactly the stale result, request 44 echoed (" + stale.front().payload + ")");
+
+    const std::vector<editor::Message> malformedLineage =
+        ask(alternativesRequest(45, gId, std::nullopt, true), "a malformed lineage");
+    check(malformedLineage.empty(), "a malformed lineage: nothing at all reaches A's editor " +
+                                        describeMessages(malformedLineage));
+
+    const std::string withNul = alternativesRequest(46, gId, token) + std::string(1, '\0');
+    const std::vector<std::pair<std::string, std::string>> malformed = {
+        {"not JSON", "{\"schema\":1,"},
+        {"request 0", alternativesRequest(0, gId, token)},
+        {"eventId 0", alternativesRequest(47, 0, token)},
+        {"schema 2", nlohmann::json{{"schema", 2}, {"request", 48}, {"eventId", gId}, {"lineage", token}}.dump()},
+        {"an empty payload", ""},
+        {"a trailing NUL", withNul},
+    };
+    for (const auto& [what, json] : malformed) {
+        const std::vector<editor::Message> got = ask(json, "a malformed payload (" + what + ")");
+        check(got.empty() && editor::takeErrors().empty(),
+              "a malformed payload (" + what + "): nothing at all reaches A's editor " + describeMessages(got));
+    }
+
+    const nlohmann::json after = documentPart(parse(a.getState(), "A after the queries").json);
+    check(after == beforeDoc, "the queries leave A's document as it was");
+    check(dirty.dirtyCalls == 0, "the queries never mark A dirty (" + std::to_string(dirty.dirtyCalls) +
+                                     " setDirty calls)");
+    check(editor::takeErrors().empty(), "no error reaches either editor");
+    a.closeEditor();
+    b.closeEditor();
+    editor::releaseParent(parentA);
+    editor::releaseParent(parentB);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1217,6 +1428,7 @@ int main(int argc, char** argv) {
     previews(plug);
     reusedPreviewIds(plug);
     suggestions(plug);
+    alternatives(plug);
 
     setStep("unload the module");
     module.reset();

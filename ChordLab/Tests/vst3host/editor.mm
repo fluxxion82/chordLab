@@ -20,6 +20,9 @@ const int kSnapshot = static_cast<int>(kMsgTagSnapshot);
 const int kRequestSnapshot = static_cast<int>(kMsgTagRequestSnapshot);
 const int kSuggestPresets = static_cast<int>(kMsgTagSuggestPresets);
 const int kPresetSuggestions = static_cast<int>(kMsgTagPresetSuggestions);
+const int kCommand = static_cast<int>(kMsgTagCommand);
+const int kChordAlternatives = static_cast<int>(kMsgTagChordAlternatives);
+const int kAlternatives = static_cast<int>(kMsgTagAlternatives);
 
 namespace {
 
@@ -42,7 +45,7 @@ NSViewController* controllerIn(void* parent) {
 
 /// Makes the class of `controller` record every message the plug-in sends it (iPlug2's delegate calls onMessage:::
 /// on it), by controller and tag, and every kError's payload on its own as well, then run its own onMessage::: as
-/// before.
+/// before, recording what that returned.
 void recordErrors(NSViewController* controller) {
     Class cls = object_getClass(controller);
     if (gRecorded.count(cls)) return;
@@ -54,8 +57,14 @@ void recordErrors(NSViewController* controller) {
     IMP recording = imp_implementationWithBlock(^BOOL(id self, NSInteger msgTag, NSInteger ctrlTag, NSData* msg) {
         std::string payload = msg ? std::string((const char*) msg.bytes, msg.length) : std::string();
         if (msgTag == kMsgTagError) gErrors.push_back(payload);
-        gMessages[(__bridge const void*) self].push_back(Message{static_cast<int>(msgTag), std::move(payload)});
-        return original(self, selector, msgTag, ctrlTag, msg);
+        std::vector<Message>& list = gMessages[(__bridge const void*) self];
+        list.push_back(Message{static_cast<int>(msgTag), std::move(payload), false});
+        const std::size_t index = list.size() - 1;
+        const BOOL handled = original(self, selector, msgTag, ctrlTag, msg);
+        // By index: the original may re-enter and record more messages, which can move the vector.
+        std::vector<Message>& after = gMessages[(__bridge const void*) self];
+        if (index < after.size()) after[index].handled = handled;
+        return handled;
     });
     // On the class itself, so that the original stays the one its superclass chain would have run.
     if (!class_addMethod(cls, selector, recording, method_getTypeEncoding(method)))

@@ -26,7 +26,8 @@ import SwiftUI
 ///   it belongs to stays selected, and a block outside the selection becomes the selection when its drag starts;
 /// - click the "v" badge at a block's bottom right → the voicing popover (`VoicingPopoverView`:
 ///   inversion, octave, Auto); right-click a block → the block menu (Copy, Cut, Paste after, Duplicate, Remove),
-///   then the voicing choices and "Voicing…" for the popover. A chord with its own voicing wears a "manual"
+///   then "Try another chord…" (the alternatives list, `AlternativesPopoverView`, hung on a presenter with the
+///   block's bounds), then the voicing choices and "Voicing…" for the popover. A chord with its own voicing wears a "manual"
 ///   badge at the top right.
 /// The sections (P2-D6) sit in a header row above the blocks (`SectionsHeaderView`, in the same scroll
 /// and geometry), and a thin line through the block row marks each section's start.
@@ -158,6 +159,7 @@ struct SequenceBarView: View {
                     .probeFrame("block.\(event.id)")
                 }
               }
+              alternativesPresenter(layout: layout)
               ForEach(sections.filter { $0.firstEventIndex > 0 && layout.frames.indices.contains($0.firstEventIndex) }) { section in
                 Rectangle()
                   .fill(Color.white.opacity(0.55))
@@ -387,7 +389,7 @@ struct SequenceBarView: View {
 
   /// The block menu (D7): Copy, Cut, Paste after, Duplicate and Remove, on the selection when the block is part of
   /// it, else on the block alone (Paste after goes right after this block, disabled while the pasteboard holds no
-  /// ChordLab chords), then the voicing choices.
+  /// ChordLab chords), then "Try another chord…" (try another chord D14), then the voicing choices.
   @ViewBuilder private func blockMenu(_ event: EventJSON) -> some View {
     let targets = SelectionLogic.targets(block: event.id, selection: selection)
     let count = targets.count > 1 ? " \(targets.count) chords" : ""
@@ -405,9 +407,58 @@ struct SequenceBarView: View {
       state.targetChords()
       state.send(command: ClipboardChords.removeCommand(targets))
     }
+    Divider()
+    alternativesItem(event)
     if event.inversion != nil {
       Divider()
       voicingMenu(event)
+    }
+  }
+
+  /// The block menu's "Try another chord…" (try another chord D14, D15): the target (the event, its chord, the key, the
+  /// lineage) is captured while the menu is built and the list opens through `ChordLabState.openAlternatives`, which
+  /// checks it again. Disabled, as "Try another chord (select one chord)", while more than one chord is selected, the
+  /// clicked block inside the selection or not; its action then does nothing.
+  @ViewBuilder private func alternativesItem(_ event: EventJSON) -> some View {
+    let item = state.alternativesMenuItem
+    let target = state.alternativesTarget(eventId: event.id)
+    Button(item.title) {
+      guard let target else { return }
+      MainActor.assumeIsolated { state.openAlternatives(target) }
+    }
+    .disabled(!item.enabled)
+  }
+
+  /// The presentation of opening `serial` (`ChordLabState.presentedAlternatives` while it is that opening), as its
+  /// presenter's popover binds it: the popover presents one opening (identified by its serial) and hands it to its
+  /// content, so the content always belongs to the opening shown. Both reading and closing (Escape, a click outside)
+  /// keep to opening `serial`, taken from the presenter before its presentation, never a later one (D15; review round 1,
+  /// finding 4). Static so the harness binds exactly this.
+  static func alternativesPresentation(state: ChordLabState, serial: Int) -> Binding<AlternativesOpening?> {
+    Binding(get: { state.presentedAlternatives.flatMap { $0.serial == serial ? $0 : nil } },
+            set: { if $0 == nil { MainActor.assumeIsolated { state.dismissAlternatives(serial: serial) } } })
+  }
+
+  /// The alternatives list's presenter (D15): a clear, non-hit-testing view with the target block's bounds in the block
+  /// row, placed by leading padding so its own frame (its probe, the popover's anchor) is the block's, carrying the
+  /// list's popover; never a second `.popover` on the block, which carries the voicing popover. There while an opening
+  /// exists and its block is drawn; its going away (the anchor gone) dismisses that opening only.
+  @ViewBuilder private func alternativesPresenter(layout: SequenceGeometry.Layout) -> some View {
+    if let opening = state.alternatives, let index = events.firstIndex(where: { $0.id == opening.target.eventId }),
+       layout.frames.indices.contains(index), layout.frames[index].width > 0 {
+      let frame = layout.frames[index]
+      let serial = opening.serial
+      Color.clear
+        .frame(width: frame.width, height: Self.blockHeight)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .probeFrame("alternatives.presenter")
+        .popover(item: Self.alternativesPresentation(state: state, serial: serial), arrowEdge: .bottom) { shown in
+          AlternativesPopoverView(opening: shown).environmentObject(state).id(shown.serial)
+        }
+        .onDisappear { MainActor.assumeIsolated { state.dismissAlternatives(serial: serial) } }
+        .padding(.leading, frame.x)
+        .id(serial)
     }
   }
 
