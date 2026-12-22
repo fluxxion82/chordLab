@@ -81,6 +81,7 @@ public typealias MIDIVelocity = UInt8
     super.viewDidDisappear()
     keyRouter.remove()
     state.tearDownSuggestions()   // the editor closing: every Presets opening ends with its suggestions (presets that follow D19)
+    state.tearDownAlternatives()  // and the block's alternatives list with its held row (try another chord D17)
   }
 
   /// Route B: the host delivered the key through the plug-in API (VST3 `IPlugView::onKeyDown` →
@@ -124,6 +125,9 @@ public typealias MIDIVelocity = UInt8
       return true
     case kMsgTagPresetSuggestions:
       state.applyPresetSuggestions(json: msg)
+      return true
+    case kMsgTagAlternatives:
+      state.applyChordAlternatives(json: msg)
       return true
     default:
       return false

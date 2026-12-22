@@ -11,7 +11,7 @@ import SwiftUI
 /// collapsed such text to one line in a window opened straight into a view). Escape closes it (`closeFit`); a click
 /// outside closes it through the presenter's binding (`RollToolbar`).
 ///
-/// Rows take their own mouse handling (F11, `FitRowMouseView`): a popover is a window of its own, which the editor's
+/// Rows take their own mouse handling (F11, `PressRowMouseView`): a popover is a window of its own, which the editor's
 /// press tracking (`pressAction`) does not see.
 struct FitPopoverView: View {
   @EnvironmentObject var state: ChordLabState
@@ -38,7 +38,7 @@ struct FitPopoverView: View {
             ForEach(Array(fit.rows.enumerated()), id: \.element.id) { index, row in
               FitRowView(row: row, labelMode: labelMode,
                          isPressed: state.heldCellId == FitModel.previewId(row: row, in: fit))
-                .overlay(FitRowMouseView(row: row, rendered: rendered, state: state).accessibilityHidden(true))
+                .overlay(PressRowMouseView(row: row, rendered: rendered, state: state).accessibilityHidden(true))
                 .probeFrame("fit.row.\(index)")
             }
           }
@@ -97,7 +97,7 @@ struct FitPopoverView: View {
 /// One row of the fit list (fit design F10): the five-step meter (`FitModel.meterSteps`), the symbol and the numeral
 /// as a palette cell shows them under the names / numerals setting, the function dot with its code, then the marks
 /// ("now", "from these notes") and the engine's reasons (`FitModel.display`) joined by " · ", two lines at most. The
-/// row of the held press draws pressed. It takes no events: `FitRowMouseView` lies over it.
+/// row of the held press draws pressed. It takes no events: `PressRowMouseView` lies over it.
 struct FitRowView: View {
   let row: FitRowJSON
   let labelMode: LabelMode
@@ -175,56 +175,64 @@ struct FitRowView: View {
   }
 }
 
-/// A fit row's mouse input (fit design F11): an AppKit view over the row, modelled on `PianoKeyInputView`, because
-/// the popover is a window of its own and the editor's press tracking does not reach it. A left press starts the
-/// row's audition (`ChordLabState.pressFitRow`); its end reports why it ended (`ChordLabState.releaseFitRow`): the
-/// button coming up inside the row (`.buttonUp` with the held time, which `FitModel.outcome` makes a click or a hold),
-/// coming up outside it (`.dragged`: a press dragged off the row only auditions), or the row's going away mid-press
-/// (`.disappeared`: the view leaving its window, its window resigning key, the application resigning active). A new
-/// down while a press is still counted (its up was missed) ends that one first (`.superseded`). Exactly one release
-/// per press. The view never reads the current target: the press `ChordLabState` holds carries it.
+/// A list row's mouse input (fit design F11; try another chord D18): an AppKit view over the row, modelled on
+/// `PianoKeyInputView`, because a popover is a window of its own and the editor's press tracking does not reach it.
+/// A left press calls `press` (the row's audition: `ChordLabState.pressFitRow`, `pressAlternativeRow`), which returns
+/// the press's token; its end calls `release` with that token and why it ended: the button coming up inside the row
+/// (`.buttonUp` with the held time, which the shared quick-click rule makes a click or a hold), coming up outside it
+/// (`.dragged`: a press dragged off the row only auditions), or the row's going away mid-press (`.disappeared`: the
+/// view leaving its window, its window resigning key, the application resigning active). A new down while a press is
+/// still counted (its up was missed) ends that one first (`.superseded`). Exactly one release per press. The view
+/// never reads the current list: the press the state holds carries it.
 ///
-/// Fit design F11, one press to one release: the press call carries the list this row was drawn for (`rendered`), so
-/// a callback left over from an earlier render starts nothing on a list that has moved on; and every release or
-/// cancel carries the token of the press this view started, so it can only end that press.
-struct FitRowMouseView: NSViewRepresentable {
-  let row: FitRowJSON
-  /// The list this row was drawn for (its track, its target, the lineage at the render).
-  let rendered: FitRenderedList
-  let state: ChordLabState
+/// Fit design F11, one press to one release: the press closure carries what this row was drawn for, so a callback left
+/// over from an earlier render starts nothing on a list that has moved on; and every release or cancel carries the
+/// token of the press this view started, so it can only end that press.
+struct PressRowMouseView: NSViewRepresentable {
+  /// Starts the row's press and returns its token, nil when it started nothing.
+  let press: @MainActor () -> Int?
+  /// Ends the press with this token, with why it ended.
+  let release: @MainActor (Int, PressRelease) -> Void
 
-  func makeNSView(context: Context) -> FitRowMouseNSView {
-    let view = FitRowMouseNSView()
+  func makeNSView(context: Context) -> PressRowMouseNSView {
+    let view = PressRowMouseNSView()
     configure(view)
     return view
   }
 
-  func updateNSView(_ view: FitRowMouseNSView, context: Context) {
+  func updateNSView(_ view: PressRowMouseNSView, context: Context) {
     configure(view)
   }
 
-  static func dismantleNSView(_ view: FitRowMouseNSView, coordinator: ()) {
+  static func dismantleNSView(_ view: PressRowMouseNSView, coordinator: ()) {
     view.stopObserving()
     view.end(.disappeared)
   }
 
-  /// Hands the view this render's callbacks: the press names the row and the list it was drawn for; the release
-  /// passes on the token the view kept from its own press (fit design F11).
-  private func configure(_ view: FitRowMouseNSView) {
-    let row = row
-    let rendered = rendered
-    view.press = { [weak state] in state?.pressFitRow(row, rendered: rendered) }
-    view.release = { [weak state] token, release in state?.releaseFitRow(release, token: token) }
+  /// Hands the view this render's callbacks.
+  private func configure(_ view: PressRowMouseNSView) {
+    view.press = press
+    view.release = release
   }
 }
 
-/// The AppKit half of `FitRowMouseView` (fit design F11): flipped, first mouse accepted (a popover's window is often
+extension PressRowMouseView {
+  /// A fit row's mouse view (fit design F11): the press names the row and the list it was drawn for; the release
+  /// passes on the token the view kept from its own press.
+  init(row: FitRowJSON, rendered: FitRenderedList, state: ChordLabState) {
+    self.init(press: { [weak state] in state?.pressFitRow(row, rendered: rendered) },
+              release: { [weak state] token, release in state?.releaseFitRow(release, token: token) })
+  }
+}
+
+/// The AppKit half of `PressRowMouseView` (fit design F11): flipped, first mouse accepted (a popover's window is often
 /// not key), never first responder, never moves the window, not an accessibility element (the row speaks for
 /// itself). It remembers its press's token and down time and ends that press exactly once.
-final class FitRowMouseNSView: NSView {
-  /// Starts the row's press (`ChordLabState.pressFitRow`) and returns its token, nil when it started nothing.
+final class PressRowMouseNSView: NSView {
+  /// Starts the row's press (`ChordLabState.pressFitRow`, `pressAlternativeRow`) and returns its token, nil when it
+  /// started nothing.
   var press: @MainActor () -> Int? = { nil }
-  /// Ends the press with this token, with why it ended (`ChordLabState.releaseFitRow`).
+  /// Ends the press with this token, with why it ended (`ChordLabState.releaseFitRow`, `releaseAlternativeRow`).
   var release: @MainActor (Int, PressRelease) -> Void = { _, _ in }
   /// The press in progress, between the down and its up (or a cancel): the token `press` returned for it (fit design
   /// F11: unique per press, handed back with its one release) and its down's event timestamp. Nil when no press is
@@ -240,19 +248,22 @@ final class FitRowMouseNSView: NSView {
   override var mouseDownCanMoveWindow: Bool { false }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-  /// A left press (not a ⌃-click, the secondary click): a press still counted is superseded, then this one starts and
-  /// its token is kept; a down that starts nothing (`press` returns nil) leaves the view holding no press.
+  /// A left press: a press still counted (its up was missed) is superseded first, also by a ⌃-click's down, so that
+  /// click's up can never end it as a click (review round 1, finding 1); then, unless it is a ⌃-click (the secondary
+  /// click), this one starts and its token is kept; a down that starts nothing (`press` returns nil) leaves the view
+  /// holding no press.
   override func mouseDown(with event: NSEvent) {
-    guard !event.modifierFlags.contains(.control) else { return }
     end(.superseded)
+    guard !event.modifierFlags.contains(.control) else { return }
     guard let token = press() else { return }
     held = (token, event.timestamp)
   }
 
   /// The button came up: a button-up with its held time inside the row, a drag-off outside it, each with the press's
-  /// own token.
+  /// own token. An up stamped before the held press's down is an earlier press's late up (review round 1, finding 1;
+  /// as `MouseButton`): it ends nothing.
   override func mouseUp(with event: NSEvent) {
-    guard let held else { return }
+    guard let held, event.timestamp >= held.downTimestamp else { return }
     self.held = nil
     if bounds.contains(convert(event.locationInWindow, from: nil)) {
       release(held.token, PressRelease(reason: .buttonUp, heldSeconds: max(0, event.timestamp - held.downTimestamp)))

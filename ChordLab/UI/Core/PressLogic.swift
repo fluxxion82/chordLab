@@ -26,6 +26,14 @@ public struct PressRelease: Equatable {
     self.reason = reason
     self.heldSeconds = heldSeconds
   }
+
+  /// The longest a quick click lasts, exclusive (fit design F6; try another chord D18): a press held this long or
+  /// longer is a hold, heard and not applied.
+  public static let quickClickSeconds: TimeInterval = 0.35
+
+  /// The quick click Fit and Try another chord share (D18): the press's own button-up, sooner than
+  /// `quickClickSeconds`. A drag, a newer press or a disappearance is never a click.
+  public var isQuickClick: Bool { reason == .buttonUp && heldSeconds < Self.quickClickSeconds }
 }
 
 /// What a pressable view (a palette cell) does when the window's button changes: the decisions of

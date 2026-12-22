@@ -197,6 +197,14 @@ private:
   // library's noexcept destructor still terminates, the engine's documented limit). Read-only: no palette rebuild, no publish, no snapshot, no
   // dirty mark, no heard push, never an error message (the editor's load watch reads an error as a refused load).
   void HandleSuggestPresets(std::string_view json);
+  // A kMsgTagChordAlternatives payload (try another chord D10, D13): the editor asks for the alternatives of one chord
+  // event. Main thread, inline from OnMessage, exactly as HandleSuggestPresets: "lineage" read before mModelMutex; the
+  // request parsed (parseAlternativesRequest; a malformed one is logged and answered with nothing); under the lock,
+  // current or absent lineage builds chordAlternativesJson, stale staleAlternativesJson(request), malformed or failed
+  // nothing; then, the lock released and only while an editor is open, the text goes to the editor as
+  // kMsgTagAlternatives before the editor's send returns. An exception out of parsing or building sends nothing.
+  // Read-only: no palette rebuild, no publish, no snapshot, no dirty mark, no heard push, never an error message.
+  void HandleChordAlternatives(std::string_view json);
 
   static constexpr uint8_t kStateVersion = 2;   // 1 was the M0 spike payload; it is not migrated
 

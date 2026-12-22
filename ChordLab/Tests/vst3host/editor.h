@@ -21,11 +21,16 @@ extern const int kSnapshot;
 extern const int kRequestSnapshot;
 extern const int kSuggestPresets;
 extern const int kPresetSuggestions;
+extern const int kCommand;
+extern const int kChordAlternatives;
+extern const int kAlternatives;
 
-/// One message the plug-in sent an editor: its tag and its payload.
+/// One message the plug-in sent an editor: its tag, its payload, and what the editor's own onMessage::: returned for
+/// it (whether the Swift view controller handled that tag).
 struct Message {
     int tag = 0;
     std::string payload;
+    bool handled = false;
 };
 
 /// Runs `body` inside an autorelease pool (the editor's objects are autoreleased; a command-line host has no pool).

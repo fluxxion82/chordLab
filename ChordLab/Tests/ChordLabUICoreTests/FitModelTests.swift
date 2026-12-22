@@ -233,6 +233,35 @@ final class FitModelTests: XCTestCase {
     XCTAssertEqual(FitModel.outcome(of: release(2.0), press: press, fit: list, lineage: "L"), .none)
   }
 
+  /// The quick-click rule Fit and Try another chord share (try another chord D18): a button-up sooner than 0.35 s;
+  /// exactly 0.35 s is a hold, as Fit always had it; no other release is a click.
+  func testQuickClickRule() {
+    XCTAssertEqual(PressRelease.quickClickSeconds, 0.35)
+    XCTAssertEqual(FitModel.clickSeconds, PressRelease.quickClickSeconds)
+    XCTAssertTrue(release(0).isQuickClick)
+    XCTAssertTrue(release(0.349).isQuickClick)
+    XCTAssertFalse(release(0.35).isQuickClick, "exactly 0.35 s is not a click")
+    XCTAssertFalse(release(2.0).isQuickClick)
+    for reason in [PressRelease.Reason.dragged, .superseded, .disappeared] {
+      XCTAssertFalse(release(reason, 0.1).isQuickClick, "\(reason) is not a button up")
+      XCTAssertFalse(release(reason, 0).isQuickClick, "\(reason) is not a button up")
+    }
+  }
+
+  /// Fit's outcome through the shared rule: the same answers as before for every release.
+  func testFitOutcomeUnchanged() throws {
+    let (press, list) = try pressOnTarget()
+    let releases: [(PressRelease, FitPressOutcome)] = [
+      (release(0), .replace), (release(0.1), .replace), (release(0.349), .replace), (release(0.35), .none),
+      (release(0.5), .none), (release(.dragged, 0.1), .none), (release(.superseded, 0.1), .none),
+      (release(.disappeared, 0.1), .none),
+    ]
+    for (up, expected) in releases {
+      XCTAssertEqual(FitModel.outcome(of: up, press: press, fit: list, lineage: "L"), expected, "\(up)")
+      XCTAssertEqual(FitModel.outcome(of: up, press: press, fit: list, lineage: "M"), .none, "\(up), another document")
+    }
+  }
+
   func testOnlyAButtonUpCanReplace() throws {
     let (press, list) = try pressOnTarget()
     for reason in [PressRelease.Reason.dragged, .superseded, .disappeared] {

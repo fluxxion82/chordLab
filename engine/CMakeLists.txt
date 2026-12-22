@@ -36,3 +36,8 @@ add_executable(follow_table tools/follow_table/follow_table.cpp)
 target_link_libraries(follow_table PRIVATE chordlab_engine)
 target_include_directories(follow_table PRIVATE tests)
 target_compile_options(follow_table PRIVATE -Wall -Wextra -Wpedantic)
+# Prints the worked chord-alternatives lists and the review sweep.
+add_executable(alternatives_table tools/alternatives_table/alternatives_table.cpp)
+target_link_libraries(alternatives_table PRIVATE chordlab_engine)
+target_include_directories(alternatives_table PRIVATE tests)
+target_compile_options(alternatives_table PRIVATE -Wall -Wextra -Wpedantic)

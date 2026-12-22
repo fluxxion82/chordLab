@@ -241,11 +241,22 @@ chords' lengths.
   steps aside while the row (or the "Moved" note) shows.
 - Click the small **v** badge for the voicing popover: inversion, octave (one below, as is, one above),
   and Auto. Right-click a block for *Copy*, *Cut*, *Paste after*, *Duplicate* and *Remove* (on the whole selection when
-  the block is part of it, else on that block; Paste after goes after that block), then *Voicing…*, *Inversion*, *Octave*, *Auto voicing*,
+  the block is part of it, else on that block; Paste after goes after that block), then *Try another chord…*, then *Voicing…*, *Inversion*, *Octave*, *Auto voicing*,
   *Transpose all chords* (*Up a semitone* or *Down a semitone*: every chord in the sequence, one undo
   step, the key unchanged) and *Remove chord*. A chord with its own voicing is marked "manual". A
   transposed chord keeps its place relative to the others, so the voicing popover may show a different
   octave afterwards; *Auto voicing* (or the popover's Auto) puts such a chord back in the default register.
+- *Try another chord…* in a block's menu opens a short list of chords to put in that block's place, under the
+  block: the chord you started with first, then up to three chords on the same root, up to three that change one
+  note, and up to three bolder ones that keep fewer notes. Each row says in a few words what changes, and a chord
+  from outside the project key says so in a small line under it. Press and hold a row to hear it; a quick click on a
+  different row puts its chord in the block (one undo step; the chord's length, its section and the bass and lead
+  notes under it stay as they are, and its voicing goes back to automatic). The row of the chord now in the block
+  wears a ✓; clicking it changes nothing, not even the voicing. Once you have swapped, clicking the first row puts
+  your starting chord back. The list stays open and stays built around the chord you opened it on, so
+  you can try one row after another; a click outside, selecting another chord, removing this one or changing the key
+  closes it. Opening it selects that block alone. The item is greyed, as *Try another chord (select one
+  chord)*, while more than one chord is selected.
 - Rest the mouse on a block for a tip with its details and the "why" against the previous chord: root
   motion, common tones, voice-leading cost, a dominant-to-tonic resolution, or the parallel mode a borrowed
   chord comes from.

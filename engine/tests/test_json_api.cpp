@@ -9059,3 +9059,199 @@ TEST_CASE("fill json: after a fill the track's fill is gone and generated names 
     REQUIRE(store.doc().tracks.front().generated.has_value());
     CHECK(store.doc().tracks.front().generated->chordIds == std::vector<int>{2});
 }
+
+namespace {
+
+DocumentStore alternativesStore(Chord start = chord(7, "maj")) {
+    Document doc;
+    doc.events = {{7, start, 4, 100}, {8, kF, 4, 100}};
+    DocumentStore store;
+    store.replace(std::move(doc), 9);
+    return store;
+}
+
+const json alternativesCMajor = {{"tonic", {{"letter", "C"}, {"alter", 0}}}, {"mode", "Ionian"}};
+const json alternativesOutside = {{"text", "outside C major"}, {"spoken", "outside C major"}};
+
+}  // namespace
+
+TEST_CASE("alternatives json: request parses") {
+    json message = {{"schema", 1}, {"request", 41}, {"eventId", 7}, {"other", true}};
+    const auto check = [](const json& input) {
+        std::string error = "previous error";
+        const auto request = parseAlternativesRequest(input.dump(), error);
+        REQUIRE_MESSAGE(request.has_value(), error);
+        CHECK(error.empty());
+        CHECK(request->request == input.at("request").get<int>());
+        CHECK(request->eventId == input.at("eventId").get<int>());
+    };
+    check(message);
+    for (const auto& lineage : json::array({"doc-1", nullptr, 42, json::object(), json::array(), true})) {
+        message["lineage"] = lineage;
+        check(message);
+    }
+    check({{"schema", 1}, {"request", 1}, {"eventId", 1}});
+    check({{"schema", 1}, {"request", INT_MAX}, {"eventId", INT_MAX}});
+}
+
+TEST_CASE("alternatives json: malformed requests rejected") {
+    const auto reject = [](const std::string& input) {
+        CAPTURE(input);
+        std::string error;
+        CHECK_FALSE(parseAlternativesRequest(input, error));
+        CHECK_FALSE(error.empty());
+    };
+    reject("this is not JSON");
+    reject("[]");
+    const json message = {{"schema", 1}, {"request", 41}, {"eventId", 7}};
+    for (const auto* name : {"schema", "request", "eventId"}) {
+        auto missing = message;
+        missing.erase(name);
+        reject(missing.dump());
+    }
+    for (const auto& value : json::array({2, "1", 1.0, true, nullptr})) {
+        auto badSchema = message;
+        badSchema["schema"] = value;
+        reject(badSchema.dump());
+    }
+    for (const auto* name : {"request", "eventId"}) {
+        for (const auto& value : json::array({0, -1, 2147483648LL, UINT64_MAX, 1.5, 1.0, "1", true, nullptr})) {
+            auto bad = message;
+            bad[name] = value;
+            reject(bad.dump());
+        }
+    }
+}
+
+TEST_CASE("alternatives json: result shape") {
+    const auto store = alternativesStore();
+    const auto answer = json::parse(chordAlternativesJson(store, {41, 7}));
+    REQUIRE(answer.size() == 8);
+    CHECK(answer.at("schema") == 1);
+    CHECK(answer.at("request") == 41);
+    CHECK(answer.at("revision") == store.revision());
+    CHECK(answer.at("eventId") == 7);
+    for (const auto* name : {"schema", "request", "revision", "eventId"}) CHECK(answer.at(name).is_number_integer());
+    CHECK(answer.at("projectKey") == alternativesCMajor);
+    CHECK(answer.at("outside") == alternativesOutside);
+    CHECK(answer.at("start") == json{{"root", 7}, {"type", "maj"}});
+    const auto& rows = answer.at("rows");
+    REQUIRE(rows.is_array());
+    REQUIRE(rows.size() == 8);
+    CHECK(rows[0].at("root") == answer.at("start").at("root"));
+    CHECK(rows[0].at("type") == answer.at("start").at("type"));
+    CHECK(rows[0] == json{{"group", "start"}, {"root", 7}, {"type", "maj"}, {"symbol", "G"}, {"roman", "V"},
+                          {"sentence", "G, where you started."}, {"spoken", "Where you started."},
+                          {"outsideKey", false}, {"voicing", {67, 71, 74}}});
+    CHECK(rows[4] == json{{"group", "oneNoteDifferent"}, {"root", 4}, {"type", "min"}, {"symbol", "Em"}, {"roman", "iii"},
+                          {"sentence", "Keeps G and B. D moves up to E."}, {"spoken", "Keeps G and B. D moves up to E."},
+                          {"outsideKey", false}, {"voicing", {64, 67, 71}}});
+    CHECK(rows[1].at("voicing") == json::array({67, 70, 74}));
+    CHECK(rows[2].at("voicing") == json::array({67, 72, 74}));
+    CHECK(rows[5].at("voicing") == json::array({71, 74, 78}));
+    CHECK(rows[5].at("sentence") == "Keeps B and D. G moves down to F#.");
+    CHECK(rows[5].at("spoken") == "Keeps B and D. G moves down to F sharp.");
+    CHECK(rows[5].at("outsideKey") == true);
+    const std::array groups{"start", "sameRoot", "sameRoot", "sameRoot", "oneNoteDifferent", "oneNoteDifferent", "bolder", "bolder"};
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const auto& row = rows[i];
+        CAPTURE(i);
+        CHECK(row.size() == 9);
+        CHECK(row.at("group") == groups[i]);
+        CHECK(row.at("root").is_number_integer());
+        for (const auto* name : {"type", "symbol", "roman", "sentence", "spoken"}) CHECK(row.at(name).is_string());
+        CHECK(row.at("outsideKey").is_boolean());
+        CHECK(row.at("voicing").is_array());
+        for (const auto& pitch : row.at("voicing")) CHECK(pitch.is_number_integer());
+    }
+
+    const auto cmaj7 = json::parse(chordAlternativesJson(alternativesStore(chord(0, "maj7")), {41, 7}));
+    REQUIRE(cmaj7.contains("rows"));
+    CHECK(cmaj7.at("rows").at(0).at("voicing") == json::array({60, 64, 67, 71}));
+    const auto g9 = json::parse(chordAlternativesJson(alternativesStore(chord(7, "9")), {41, 7}));
+    REQUIRE(g9.contains("rows"));
+    CHECK(g9.at("rows").at(0).at("voicing") == json::array({67, 71, 74, 77, 81}));
+    const auto& g9Rows = g9.at("rows");
+    const auto db7 = std::find_if(g9Rows.begin(), g9Rows.end(), [](const auto& row) { return row.at("symbol") == "Db7"; });
+    REQUIRE(db7 != g9Rows.end());
+    CHECK(db7->at("voicing") == json::array({61, 65, 68, 71}));
+}
+
+TEST_CASE("alternatives json: requested event and project key") {
+    auto store = alternativesStore();
+    store.setBrowsedKey(key('G', 0, Mode::Ionian));
+    store.setSelectedEvent(8);
+    REQUIRE(store.selectedEventId() == 8);
+    const auto answer = json::parse(chordAlternativesJson(store, {41, 7}));
+    REQUIRE(answer.contains("start"));
+    CHECK(answer.at("eventId") == 7);
+    CHECK(answer.at("start") == json{{"root", 7}, {"type", "maj"}});
+    CHECK(answer.at("projectKey") == alternativesCMajor);
+    CHECK(answer.at("outside") == alternativesOutside);
+    CHECK(answer.at("rows").at(0).at("roman") == "V");
+    CHECK(answer.at("rows").at(4).at("symbol") == "Em");
+}
+
+TEST_CASE("alternatives json: missing event") {
+    const auto store = alternativesStore();
+    CHECK(json::parse(chordAlternativesJson(store, {41, 99})) ==
+          json{{"schema", 1}, {"request", 41}, {"eventId", 99}, {"revision", store.revision()},
+               {"projectKey", alternativesCMajor}, {"outside", alternativesOutside},
+               {"start", nullptr}, {"rows", json::array()}});
+}
+
+TEST_CASE("alternatives json: stale") {
+    CHECK(json::parse(staleAlternativesJson(41)) ==
+          json{{"schema", 1}, {"request", 41}, {"stale", true}, {"rows", json::array()}});
+}
+
+TEST_CASE("alternatives json: read only") {
+    auto store = alternativesStore();
+    const auto track = store.addTrack(TrackRole::Bass);
+    const auto notes = store.insertNotes(track, {NoteSpec{43, 0, 960, 100}});
+    REQUIRE(notes.size() == 1);
+    REQUIRE(store.replaceChord(7, chord(4, "min")));
+    REQUIRE(store.replaceChord(7, chord(5, "maj")));
+    REQUIRE(store.undo());
+    store.setSelectedEvent(8);
+    store.setNoteSelection(track, notes);
+    store.setFitTarget(track, 8);
+    const auto depth = historyDepth(store);
+    REQUIRE(depth.first > 0);
+    REQUIRE(depth.second > 0);
+    auto control = store;
+
+    const auto beforeState = stateJson(store);
+    const auto beforeSnapshot = shellSnapshot(store);
+    const auto beforeRevision = store.revision();
+    const auto answer = json::parse(chordAlternativesJson(store, {41, 7}));
+    REQUIRE(answer.contains("start"));
+    CHECK(answer.at("start") == json{{"root", 4}, {"type", "min"}});
+    CHECK(stateJson(store) == beforeState);
+    CHECK(shellSnapshot(store) == beforeSnapshot);
+    CHECK(store.revision() == beforeRevision);
+
+    const auto compareHistory = [&](bool (DocumentStore::*step)(), int expectedSteps) {
+        for (int i = 0; i <= expectedSteps; ++i) {
+            CHECK((store.*step)() == (control.*step)());
+            CHECK(stateJson(store) == stateJson(control));
+            CHECK(shellSnapshot(store) == shellSnapshot(control));
+            CHECK(store.revision() == control.revision());
+        }
+    };
+    compareHistory(&DocumentStore::redo, depth.second);
+    compareHistory(&DocumentStore::undo, depth.first + depth.second);
+    compareHistory(&DocumentStore::redo, depth.first + depth.second);
+}
+
+TEST_CASE("alternatives json: after replace") {
+    auto store = alternativesStore();
+    const auto opened = json::parse(chordAlternativesJson(store, {41, 7}));
+    REQUIRE(opened.contains("start"));
+    CHECK(opened.at("start") == json{{"root", 7}, {"type", "maj"}});
+    REQUIRE(store.replaceChord(7, chord(4, "min")));
+    const auto replaced = json::parse(chordAlternativesJson(store, {42, 7}));
+    CHECK(replaced.at("start") == json{{"root", 4}, {"type", "min"}});
+    CHECK(replaced.at("rows").at(0).at("sentence") == "Em, where you started.");
+    CHECK(replaced.at("revision") == store.revision());
+}

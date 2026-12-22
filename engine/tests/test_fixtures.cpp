@@ -1188,3 +1188,36 @@ TEST_CASE("golden: follow suggestions missing-section") {
 TEST_CASE("golden: follow suggestions stale") {
     checkGolden("suggestions-stale.json", staleSuggestionsJson({7, {FollowPlace::After, 1}}));
 }
+
+namespace {
+
+std::string alternativesFixture(Chord start, Key key, int eventId = 7) {
+    Document doc;
+    doc.projectKey = doc.browsedKey = key;
+    doc.events.push_back({7, start, 4, 100});
+    DocumentStore store;
+    store.replace(doc, 8);
+    return chordAlternativesJson(store, {41, eventId});
+}
+
+}  // namespace
+
+TEST_CASE("golden: alternatives g in c major") {
+    checkGolden("alternatives-g-c-major.json", alternativesFixture(chordOf(7, "maj"), {{'C', 0}, Mode::Ionian}));
+}
+
+TEST_CASE("golden: alternatives e7 in a minor") {
+    checkGolden("alternatives-e7-a-minor.json", alternativesFixture(chordOf(4, "7"), {{'A', 0}, Mode::Aeolian}));
+}
+
+TEST_CASE("golden: alternatives cmaj7 in c major") {
+    checkGolden("alternatives-cmaj7-c-major.json", alternativesFixture(chordOf(0, "maj7"), {{'C', 0}, Mode::Ionian}));
+}
+
+TEST_CASE("golden: alternatives missing event") {
+    checkGolden("alternatives-missing-event.json", alternativesFixture(chordOf(7, "maj"), {{'C', 0}, Mode::Ionian}, 99));
+}
+
+TEST_CASE("golden: alternatives stale") {
+    checkGolden("alternatives-stale.json", staleAlternativesJson(41));
+}

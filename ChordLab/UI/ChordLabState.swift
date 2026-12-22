@@ -619,6 +619,7 @@ class ChordLabState: NSObject, ObservableObject {
     if cell != heldCellId { heldCellId = cell }
     if let press = fitPress, press.token != previews.held?.id { fitPress = nil }
     if let press = swapPress, press.token != previews.held?.id { swapPress = nil }   // swap plan R2
+    if let press = alternativesPress, press.token != previews.held?.id { alternativesPress = nil }   // D18
     guard let held = previews.held else {
       stopKeepAlive()
       return
@@ -807,6 +808,7 @@ class ChordLabState: NSObject, ObservableObject {
   /// document: it closes (section presets D8).
   private func lineageChanged() {
     clearSectionPresets()
+    MainActor.assumeIsolated { if let opening = alternatives { endAlternatives(opening.serial) } }   // D17
     invalidateSuggestions()                                          // another document: no answer of the old one stays
     laneOpener.refused()
     pendingKeyChange = nil
@@ -1372,6 +1374,251 @@ class ChordLabState: NSObject, ObservableObject {
     }
   }
 
+  // MARK: - Try another chord (try another chord D14–D18)
+
+  /// The one opening of the block's alternatives list (`AlternativesOpening`): stored before its request goes, holding
+  /// its frozen answer once the inline reply was accepted, presented one main-queue turn later. The presenter's popover
+  /// binds it (`alternativesPresentation`); nil when no list is open or about to open.
+  @Published private(set) var alternatives: AlternativesOpening?
+  /// The openings' own serial counter, so a deferred presentation or a dismissal of an older opening never touches a
+  /// newer one (D15).
+  private var alternativesSerial = 0
+  /// The last request number used (`AlternativesModel.nextRequest`: 1 ... Int32.max, wrapping to 1), separate from the
+  /// serials; the render harness sets it near the top to see the wrap.
+  var lastAlternativesRequest = 0
+  /// The held press on a row of the open list (D18): its hold's token, the opening and row it was made on, the chord
+  /// the block held at its down. `syncHold` forgets it once that hold ends any other way.
+  private var alternativesPress: AlternativesPress?
+  /// Counts the snapshots that showed the open list's block holding another chord than the snapshot before (review
+  /// round 1, findings 2 and 3): an accessibility Use carries the count it was built at, so a retained Use does nothing
+  /// once the chord has changed, even back again.
+  private(set) var alternativesChordEpoch = 0
+  /// The open list's block's chord in the latest snapshot, for `alternativesChordEpoch`.
+  private var alternativesSeenChord: AlternativeChord?
+
+  /// The block menu's item for any block (D14, T1): disabled with "(select one chord)" while more than one chord is
+  /// selected, the clicked block inside the selection or not.
+  var alternativesMenuItem: (title: String, enabled: Bool) {
+    AlternativesModel.menuItem(selection: snapshot?.selection ?? [])
+  }
+
+  /// What block `eventId`'s menu captures while it is built (D15): nil when the item is disabled, while following, or
+  /// for a block the snapshot lacks.
+  func alternativesTarget(eventId: Int) -> AlternativesTarget? {
+    AlternativesModel.target(eventId: eventId, snapshot: snapshot, lineage: clipboardToken,
+                             following: LinkKeys.isFollowing(linkState))
+  }
+
+  /// Whether `target` still holds now (`AlternativesModel.isCurrent`).
+  private func isCurrent(_ target: AlternativesTarget) -> Bool {
+    AlternativesModel.isCurrent(target, snapshot: snapshot, lineage: clipboardToken,
+                                following: LinkKeys.isFollowing(linkState))
+  }
+
+  /// The menu item's action (D14, D15): with the target still current, the keys act on the chords, the block is
+  /// selected alone if it is not already the sole selection (its inline snapshot ends an older opening on another
+  /// block), and, the target and the sole selection checked again, any held press and older opening end, the new
+  /// opening is stored, and one request goes under the target's lineage. A send that fails, or returns without an
+  /// accepted answer (silence, stale, a missing event, a mismatch), ends the opening; an accepted one is presented on
+  /// the next main-queue turn, after the menu has closed.
+  @MainActor func openAlternatives(_ target: AlternativesTarget) {
+    // The item may have been built while one chord was selected (review round 1, finding 5): the rule holds now.
+    guard alternativesMenuItem.enabled, isCurrent(target) else { return }
+    targetChords()
+    if !AlternativesModel.isSoleSelection(target.eventId, in: snapshot) {
+      action(lineage: target.clipboardToken) {
+        select(StripSelection(ids: [target.eventId], anchor: target.eventId))
+      }
+    }
+    guard isCurrent(target), AlternativesModel.isSoleSelection(target.eventId, in: snapshot) else { return }
+    if let older = alternatives { endAlternatives(older.serial) }
+    endAlternativesPress()
+    alternativesSerial += 1
+    let serial = alternativesSerial
+    lastAlternativesRequest = AlternativesModel.nextRequest(after: lastAlternativesRequest)
+    let request = lastAlternativesRequest
+    alternatives = AlternativesOpening(serial: serial, target: target, request: request, answer: nil)
+    alternativesSeenChord = target.chord
+    let sent = sendQuiet(AlternativesModel.requestFields(request: request, eventId: target.eventId),
+                         tag: kMsgTagChordAlternatives, lineage: target.clipboardToken)
+    guard sent, let opening = alternatives, opening.serial == serial, opening.answer != nil else {
+      endAlternatives(serial)
+      return
+    }
+    DispatchQueue.main.async { [weak self] in
+      MainActor.assumeIsolated { self?.presentAlternatives(serial: serial) }
+    }
+  }
+
+  /// The deferred presentation of opening `serial` (D15): nothing unless it is still the opening and not yet shown;
+  /// a target no longer current, or a block no longer the sole selection, ends it instead.
+  @MainActor private func presentAlternatives(serial: Int) {
+    guard var opening = alternatives, opening.serial == serial, !opening.presented else { return }
+    guard opening.answer != nil, isCurrent(opening.target),
+          AlternativesModel.survives(opening, snapshot: snapshot, lineage: clipboardToken,
+                                     following: LinkKeys.isFollowing(linkState)) else {
+      endAlternatives(serial)
+      return
+    }
+    opening.presented = true
+    alternatives = opening
+  }
+
+  /// `kMsgTagAlternatives` payload (D16): only the pending request's reply counts; for it a normal answer for the
+  /// target is frozen, anything else (stale, a missing event, malformed, another chord, key or document) ends the
+  /// opening. Never reports an error and never touches `snapshot`.
+  func applyChordAlternatives(json: Data) {
+    MainActor.assumeIsolated {
+      switch AlternativesModel.reply(json, to: alternatives, lineage: clipboardToken) {
+      case .ignore:
+        break
+      case .end:
+        if let opening = alternatives { endAlternatives(opening.serial) }
+      case .freeze(let result):
+        alternatives?.answer = result
+        alternatives?.request = nil
+      }
+    }
+  }
+
+  /// Closes opening `serial` (a click outside, Escape, the presenter going away): only that opening, never a newer
+  /// one (D15).
+  @MainActor func dismissAlternatives(serial: Int) {
+    if alternatives?.serial == serial { endAlternatives(serial) }
+  }
+
+  /// The editor closing (the view controller's teardown): the opening and its held press end.
+  @MainActor func tearDownAlternatives() {
+    if let opening = alternatives { endAlternatives(opening.serial) }
+    endAlternativesPress()
+  }
+
+  /// The one cleanup of opening `serial` (D17): its held press ends with its preview's stop, then the opening goes;
+  /// nothing of a newer opening is touched.
+  @MainActor private func endAlternatives(_ serial: Int) {
+    if let press = alternativesPress, press.serial == serial { endAlternativesPress() }
+    if alternatives?.serial == serial { alternatives = nil }
+  }
+
+  /// Ends the held row's press, if any, with its preview's stop: the hold of its token only.
+  @MainActor private func endAlternativesPress() {
+    guard let press = alternativesPress else { return }
+    alternativesPress = nil
+    route(previews.endHold(id: press.token))
+  }
+
+  /// After a snapshot (D17): the opening ends when its event is gone or no longer the sole selected chord, the
+  /// project key is no longer the frozen one, the lineage changed or this editor follows. A changed chord of the
+  /// event only moves the current row.
+  /// A held press loses its chord at the first snapshot that shows the block holding another (review round 1,
+  /// finding 2), and the chord epoch counts the change.
+  @MainActor private func updateAlternatives(for snapshot: Snapshot) {
+    guard let opening = alternatives else { return }
+    let now = AlternativesModel.chord(of: opening.target.eventId, in: snapshot)
+    if now != alternativesSeenChord {
+      alternativesSeenChord = now
+      alternativesChordEpoch += 1
+    }
+    if var press = alternativesPress, press.serial == opening.serial {
+      press.pressedOn = AlternativesModel.pressedChord(press.pressedOn, eventId: opening.target.eventId, after: snapshot)
+      if press != alternativesPress { alternativesPress = press }
+    }
+    guard !AlternativesModel.survives(opening, snapshot: snapshot, lineage: clipboardToken,
+                                      following: LinkKeys.isFollowing(linkState)) else { return }
+    endAlternatives(opening.serial)
+  }
+
+  /// The opening shown now, nil before its presentation turn.
+  var presentedAlternatives: AlternativesOpening? {
+    alternatives?.presented == true ? alternatives : nil
+  }
+
+  /// The index of the row of `opening`'s list that is the chord now in its block (D17), nil when none is.
+  func alternativesCurrentRow(_ opening: AlternativesOpening) -> Int? {
+    guard let result = opening.answer else { return nil }
+    return AlternativesModel.currentRow(in: result,
+                                        chord: AlternativesModel.chord(of: opening.target.eventId, in: snapshot))
+  }
+
+  /// The list of `opening` as drawn (D19): its sections, the current row marked; empty before its answer.
+  func alternativesSections(_ opening: AlternativesOpening) -> [AlternativeSection] {
+    guard let result = opening.answer else { return [] }
+    return AlternativesModel.sections(result, current: alternativesCurrentRow(opening))
+  }
+
+  /// Starts a press on row `index` of opening `serial` (D18): sounds the row's voicing on the chords lane under the
+  /// preview id "alt-<serial>-<index>", takes the block's chord as it is now, and returns the press's token (the id of
+  /// its hold, which the row's mouse view hands back with its release); nil when it started nothing (following, not
+  /// the opening, no answer, another document, an index out of range). Never through `pressCell` or `releaseCell`:
+  /// Record must not record it.
+  @MainActor @discardableResult func pressAlternativeRow(index: Int, serial: Int) -> Int? {
+    guard LinkGate.allowsHold(following: LinkKeys.isFollowing(linkState)), let opening = alternatives,
+          opening.serial == serial, let result = opening.answer, result.rows.indices.contains(index),
+          clipboardToken == opening.target.clipboardToken else { return nil }
+    let held = previews.hold(.cell(AlternativesModel.previewId(serial: serial, index: index)),
+                             pitches: AlternativesModel.pitches(result.rows[index]), velocity: 100)
+    route(held.outputs)
+    alternativesPress = AlternativesPress(token: held.id, serial: serial, index: index,
+                                          pressedOn: AlternativesModel.chord(of: opening.target.eventId, in: snapshot))
+    return held.id
+  }
+
+  /// Ends the press whose token is `token`, exactly once (D18): its preview stops; a quick click
+  /// (`PressRelease.isQuickClick`, Fit's rule) then sends `replaceChord` of the block with the row's chord under the
+  /// target's lineage, only through `AlternativesModel.swapCommand`'s checks (the opening still the press's, the
+  /// block still holding the chord taken at the press, the key and lineage unchanged, the row not current). A release
+  /// of an earlier press, or of one already ended, does nothing. The list stays open.
+  @MainActor func releaseAlternativeRow(_ release: PressRelease, token: Int) {
+    guard let press = alternativesPress, press.token == token else { return }
+    alternativesPress = nil
+    let lineage = alternatives?.target.clipboardToken ?? clipboardToken
+    action(lineage: lineage) {
+      route(previews.endHold(id: press.token))
+      guard AlternativesModel.releaseSwaps(release),
+            let command = AlternativesModel.swapCommand(index: press.index, serial: press.serial, opening: alternatives,
+                                                        pressedOn: press.pressedOn, snapshot: snapshot,
+                                                        lineage: clipboardToken) else { return }
+      send(command: command)
+    }
+  }
+
+  /// How long the accessibility action Hear sounds a row (D19).
+  static let alternativesHearSeconds: TimeInterval = 0.6
+
+  /// The accessibility action Hear (D19): a short press through the same checks, ended after
+  /// `alternativesHearSeconds` (or earlier by any other press, after which its late end does nothing). Never swaps.
+  @MainActor func hearAlternativeRow(index: Int, serial: Int) {
+    guard let token = pressAlternativeRow(index: index, serial: serial) else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.alternativesHearSeconds) { [weak self] in
+      MainActor.assumeIsolated { self?.releaseAlternativeRow(PressRelease(reason: .disappeared), token: token) }
+    }
+  }
+
+  /// What an accessibility Use captures when it is built (review round 1, finding 3): the block's chord as drawn and
+  /// the chord epoch then.
+  var alternativesUseCapture: (chord: AlternativeChord?, epoch: Int) {
+    (alternatives.flatMap { AlternativesModel.chord(of: $0.target.eventId, in: snapshot) }, alternativesChordEpoch)
+  }
+
+  /// The accessibility action Use (D19): the swap a quick click makes, through the same checks, with the chord drawn
+  /// when the action was built (`drawnOn`, at chord epoch `epoch`): nothing once any snapshot since showed the block
+  /// holding another chord (review round 1, finding 3, the press's rule), on the current row, or while following.
+  @MainActor func useAlternativeRow(index: Int, serial: Int, drawnOn: AlternativeChord?, epoch: Int) {
+    guard !LinkKeys.isFollowing(linkState), epoch == alternativesChordEpoch, let opening = alternatives else { return }
+    action(lineage: opening.target.clipboardToken) {
+      guard let command = AlternativesModel.swapCommand(index: index, serial: serial, opening: opening,
+                                                        pressedOn: drawnOn, snapshot: snapshot,
+                                                        lineage: clipboardToken) else { return }
+      send(command: command)
+    }
+  }
+
+  /// Whether row `index` of `opening` offers Use (D19): it has an answer and the row is not the current chord.
+  func alternativesOffersUse(index: Int, of opening: AlternativesOpening) -> Bool {
+    guard let result = opening.answer, result.rows.indices.contains(index) else { return false }
+    return index != alternativesCurrentRow(opening)
+  }
+
   // MARK: - Project key (the Key pickers) and the transpose row
 
   /// Picking a tonic or a mode: sets the project key, spelled as the snapshot's table spells that pitch
@@ -1658,6 +1905,7 @@ class ChordLabState: NSObject, ObservableObject {
       if let accepted = acceptedSuggestions, currentSuggestionContext(like: accepted.context) != accepted.context {
         acceptedSuggestions = nil
       }
+      MainActor.assumeIsolated { updateAlternatives(for: decoded) }   // try another chord D17
       MainActor.assumeIsolated { updateFit(for: decoded) }   // last: after a lane change has closed Fit
     } catch {
       reportError("snapshot decode failed: \(error)")
@@ -1709,6 +1957,7 @@ class ChordLabState: NSObject, ObservableObject {
       if decoded.isFollowing != LinkKeys.isFollowing(linkState) {
         clearSectionPresets()
         invalidateSuggestions()                                      // presets that follow D19
+        MainActor.assumeIsolated { if let opening = alternatives { endAlternatives(opening.serial) } }   // D17
       }
       if decoded != linkState { linkState = decoded }
       // The panel replaces the editor: whatever the editor held (a cell, a key, a roll press) stops now, not when its

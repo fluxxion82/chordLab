@@ -1559,3 +1559,16 @@ TEST_CASE("follow json: parse rejects") {
     reject(R"({"schema":1,"request":1,"place":"end","extra":)" + std::string(kMaxJsonDepth, '[') +
            std::string(kMaxJsonDepth, ']') + "}");
 }
+
+TEST_CASE("alternatives json: truncated and oversized requests never throw") {
+    constexpr std::string_view valid = R"({"schema":1,"request":41,"eventId":7,"lineage":"doc-1"})";
+    const auto reject = [](std::string_view input) {
+        std::string error;
+        CHECK_NOTHROW(CHECK_FALSE(parseAlternativesRequest(input, error)));
+        CHECK_FALSE(error.empty());
+    };
+    for (std::size_t size = 0; size < valid.size(); ++size) reject(valid.substr(0, size));
+    reject(std::string(valid) + std::string(kMaxJsonBytes, ' '));
+    reject(R"({"schema":1,"request":41,"eventId":7,"extra":)" + std::string(kMaxJsonDepth, '[') +
+           std::string(kMaxJsonDepth, ']') + "}");
+}

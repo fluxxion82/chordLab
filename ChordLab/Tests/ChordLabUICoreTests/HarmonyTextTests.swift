@@ -236,4 +236,20 @@ final class HarmonyTextTests: XCTestCase {
   func testEmptySectionNameStaysEmpty() {
     XCTAssertEqual(HarmonyText.boundedSectionName(""), "")
   }
+
+  /// Try another chord's sentences and captions (try another chord D19): note names with accidentals become glyphs,
+  /// words stay.
+  func testSentenceGlyphsOnEveryForm() {
+    XCTAssertEqual(HarmonyText.sentenceGlyphs("Keeps Db, Ab, Eb and Gb. B moves down to Bb."),
+                   "Keeps D♭, A♭, E♭ and G♭. B moves down to B♭.")
+    XCTAssertEqual(HarmonyText.sentenceGlyphs("D becomes F."), "D becomes F.")
+    XCTAssertEqual(HarmonyText.sentenceGlyphs("Adds F."), "Adds F.")
+    XCTAssertEqual(HarmonyText.sentenceGlyphs("Keeps B and D. G moves down to F#."), "Keeps B and D. G moves down to F♯.")
+    XCTAssertEqual(HarmonyText.sentenceGlyphs("G, where you started."), "G, where you started.")
+    XCTAssertEqual(HarmonyText.sentenceGlyphs("CΔ7, where you started."), "CΔ7, where you started.")
+    XCTAssertEqual(HarmonyText.sentenceGlyphs("Same root, no third."), "Same root, no third.")
+    XCTAssertEqual(HarmonyText.sentenceGlyphs("Leaves out B."), "Leaves out B.")
+    XCTAssertEqual(HarmonyText.sentenceGlyphs("outside F# minor"), "outside F♯ minor")
+    XCTAssertEqual(HarmonyText.sentenceGlyphs("outside Fb Locrian"), "outside F♭ Locrian")
+  }
 }

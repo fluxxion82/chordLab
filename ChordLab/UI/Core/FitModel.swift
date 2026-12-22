@@ -35,8 +35,8 @@ enum FitPressOutcome: Equatable { case replace, none }
 /// Depends on nothing but Foundation; unit-tested by the `ChordLabUICore` package
 /// (Tests/ChordLabUICoreTests/FitModelTests.swift).
 enum FitModel {
-  /// A release sooner than this after the press is a click.
-  static let clickSeconds = 0.35
+  /// A release sooner than this after the press is a click: the shared rule's limit (`PressRelease.quickClickSeconds`).
+  static let clickSeconds = PressRelease.quickClickSeconds
 
   /// The meter's lit steps for a fit score (F6): 0 for a fit of 0 or less, else one step per 20 rounded up, 1...5.
   static func meterSteps(fit: Int) -> Int {
@@ -126,7 +126,7 @@ enum FitModel {
   /// (`fit` has its track and target and still holds its row, and `lineage` is unchanged), for a row that is not
   /// the current chord. Everything else, a drag off the row included, is `.none`.
   static func outcome(of release: PressRelease, press: FitPress, fit: FitJSON?, lineage: String) -> FitPressOutcome {
-    guard release.reason == .buttonUp, release.heldSeconds < clickSeconds, lineage == press.lineage,
+    guard release.isQuickClick, lineage == press.lineage,
           let fit, fit.trackId == press.trackId, fit.eventId == press.eventId,
           let row = fit.rows.first(where: { $0.id == press.rowId }), !row.now else { return .none }
     return .replace
