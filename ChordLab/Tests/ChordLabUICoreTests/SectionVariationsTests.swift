@@ -75,6 +75,7 @@ final class SectionVariationsTests: XCTestCase {
       for i in sections.indices {
         sections[i].removeValue(forKey: "variations")
         sections[i].removeValue(forKey: "variation")
+        sections[i].removeValue(forKey: "hint")   // keep a note plan D17: older than that member too
       }
       object["sections"] = sections
     })

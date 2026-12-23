@@ -36,7 +36,7 @@ extension Harness {
   }
 
   /// snapshot-tracks with section `index` (0 Verse, 1 Chorus) given `variations` and `variation`; with `older`, both
-  /// members are left out of every section (an older plug-in's snapshot); `firstEventIndex` moves the section's start.
+  /// members and the hint are left out of every section (an older plug-in's snapshot); `firstEventIndex` moves the section's start.
   func variationSnapshot(section index: Int = 1, variations: [[String: Any]]? = nil, variation: [String: Any]? = nil,
                          older: Bool = false, firstEventIndex: Int? = nil) -> Data {
     json("snapshot-tracks.json") { object in
@@ -44,6 +44,7 @@ extension Harness {
       for i in sections.indices where older {
         sections[i].removeValue(forKey: "variations")
         sections[i].removeValue(forKey: "variation")
+        sections[i].removeValue(forKey: "hint")
       }
       if !older {
         sections[index]["variations"] = variations ?? variationItems()
@@ -65,10 +66,10 @@ extension Harness {
   /// The section menu's variation items on the editor of `checkSectionMenuHosted`: titles, greyed states, the commands each
   /// pick sends (one, with the build-time lineage), what a stale or disabled pick sends (nothing), and the follower and
   /// older-snapshot cases. `reload` applies a snapshot under a lineage; `spanMenu` reads a span's menu as a right-click
-  /// asks for it; `perform` runs a menu item's action.
+  /// asks for it; its items are chosen by their titles (`choose`).
   func checkSectionVariationMenu(state: ChordLabState, shell: ShellStub, host: NSView, window: NSWindow, probe: FrameProbe,
                                  settled: () -> Void, reload: (String, Data?) -> Void,
-                                 spanMenu: (Int) -> NSMenu?, perform: (NSMenu, Int) -> Void) {
+                                 spanMenu: (Int) -> NSMenu?) {
     let name = "variation menu"
     func tree(_ menu: NSMenu?) -> [String] { menu.map { menuTree($0) } ?? [] }
     func show(_ what: String, _ menu: NSMenu?) {
@@ -79,11 +80,12 @@ extension Harness {
     let kinds = ["ending", "turnaround", "secondHalf", "colour", "halfTime", "doubleTime"]
     func submenuItems(_ menu: NSMenu) -> NSMenu? { menu.items.first { $0.title == "Variation of “Chorus”" }?.submenu }
     let barsLine = "Chorus · bars 3–4  [off]"   // the greyed first line, as `menuTree` writes it
+    let sharedNote = "Every chord has F."       // under it, greyed too (keep a note plan D21)
     let sectionTail = ["—", "Rename…", "Colour", "—", "Remove section"]
     let chorusPresets = ["Replace “Chorus” with a preset…", "Insert a preset before “Chorus”…",
                          "Insert a preset after “Chorus”…"]
 
-    // 1. A plain Chorus: the bars line, a separator, the three preset items, the submenu with six enabled items, a
+    // 1. A plain Chorus: the bars line and the note every chord has, a separator, the three preset items, the submenu with six enabled items, a
     // separator (moved here from after the preset items), Rename…, Colour, a separator, Remove section.
     state.openLane = .chords
     state.keyTarget = .chords
@@ -91,7 +93,7 @@ extension Harness {
     guard let plain = spanMenu(2) else { return check(false, "\(name): the Chorus span answers menu(for:)") }
     show("plain Chorus", plain)
     let plainTitles = plain.items.map { $0.isSeparatorItem ? "—" : $0.title }
-    check(plainTitles == ["Chorus · bars 3–4", "—"] + chorusPresets + ["Variation of “Chorus”"] + sectionTail,
+    check(plainTitles == ["Chorus · bars 3–4", sharedNote, "—"] + chorusPresets + ["Variation of “Chorus”"] + sectionTail,
           "\(name): a plain Chorus's menu reads the bars line, the preset items, the submenu and the section items "
             + "(\(plainTitles))")
     let submenu = plain.items.first { $0.title == "Variation of “Chorus”" }?.submenu
@@ -99,20 +101,20 @@ extension Harness {
           "\(name): the submenu holds the six kinds, all enabled (\(submenu?.items.map(\.title) ?? []))")
     let verseSubmenu = spanMenu(1)?.items.first { $0.title == "Variation of “Verse”" }?.submenu
     check(verseSubmenu?.items.count == 6, "\(name): Verse's menu has its own submenu, named for Verse")
-    check(plain.items.first?.isEnabled == false && plain.items.dropFirst(2).prefix(3).allSatisfy(\.isEnabled),
+    check(plain.items.first?.isEnabled == false
+            && chorusPresets.allSatisfy { title in menuIndex(of: title, in: plain, name).map { plain.items[$0].isEnabled } == true },
           "\(name): the bars line is greyed and the preset items stay enabled")
 
     // 2. Each pick sends exactly one insertVariation {2, kind} with the build-time lineage, aims the keys at the chords,
     // and shows no notice.
     for (index, kind) in kinds.enumerated() {
-      guard let menu = spanMenu(2), let items = menu.items.first(where: { $0.title == "Variation of “Chorus”" })?.submenu,
-            items.items.indices.contains(index) else {
+      guard let menu = spanMenu(2), let items = submenuItems(menu) else {
         check(false, "\(name): the submenu of \(kind) was built")
         continue
       }
       state.keyTarget = .notes(trackId: 2)
       let errors = state.lastError
-      let sent = commands(shell) { items.performActionForItem(at: index); settled() }
+      let sent = commands(shell) { choose(labels[index], in: items, name); settled() }
       check(isOneVariationCommand(sent, "insertVariation", kind: kind) && state.keyTarget == .chords
               && state.lastError == errors,
             "\(name): \(labels[index]) sends one insertVariation {2, \(kind), doc-1}, aims the keys at the chords and shows "
@@ -153,7 +155,7 @@ extension Harness {
       shell.onCommand = { message in
         if message.json?["cmd"] as? String == "insertVariation" { state.applySnapshot(json: variationReply(take: 0)) }
       }
-      let sent = commands(shell) { items.performActionForItem(at: 3); settled() }   // New colour
+      let sent = commands(shell) { choose("New colour", in: items, name); settled() }
       shell.onCommand = nil
       check(isOneVariationCommand(sent, "insertVariation", kind: "colour"), "\(name): the insert went out (\(sent))")
       checkGenerateAfter("after an insert", take: 0)
@@ -163,7 +165,7 @@ extension Harness {
         shell.onCommand = { message in
           if message.json?["cmd"] as? String == "retakeVariation" { state.applySnapshot(json: variationReply(take: 1)) }
         }
-        let retaken = commands(shell) { perform(varied, 0); settled() }
+        let retaken = commands(shell) { choose("Another take (2 of 4)", in: varied, name); settled() }
         shell.onCommand = nil
         check(isOneVariationCommand(retaken, "retakeVariation", sectionId: 3),
               "\(name): the retake went out for section 3 (\(retaken))")
@@ -194,12 +196,12 @@ extension Harness {
               && items.items.map(\.isEnabled) == [false, false, false, true, true, true],
             "\(name): the three kinds that need two chords are greyed with their reason (\(items.items.map(\.title)))")
       let disabled = commands(shell) {
-        for index in 0..<3 { items.performActionForItem(at: index) }
+        for label in labels.prefix(3) { choose("\(label) (needs two chords)", in: items, name) }
         settled()
       }
       check(disabled.isEmpty, "\(name): a greyed kind sends nothing, even when its action is run (\(disabled))")
-      for (index, kind) in [(3, "colour"), (4, "halfTime"), (5, "doubleTime")] {
-        let enabled = commands(shell) { items.performActionForItem(at: index); settled() }
+      for (label, kind) in [("New colour", "colour"), ("Half time", "halfTime"), ("Double time", "doubleTime")] {
+        let enabled = commands(shell) { choose(label, in: items, name); settled() }
         check(isOneVariationCommand(enabled, "insertVariation", kind: kind),
               "\(name): \(kind) is still sent beside the greyed ones (\(enabled))")
       }
@@ -218,12 +220,12 @@ extension Harness {
     guard let varied = spanMenu(2) else { return check(false, "\(name): the variation Chorus answers menu(for:)") }
     show("a variation (Chorus 2 after Verse)", varied)
     let variedTitles = varied.items.map { $0.isSeparatorItem ? "—" : $0.title }
-    check(variedTitles == ["Another take (2 of 6)", "Chorus · bars 3–4", "—"] + chorusPresets + ["Variation of “Chorus”"]
+    check(variedTitles == ["Another take (2 of 6)", "Chorus · bars 3–4", sharedNote, "—"] + chorusPresets + ["Variation of “Chorus”"]
             + sectionTail,
           "\(name): a variation's menu opens with Another take, then the bars line (\(variedTitles))")
     check(varied.items.first?.isEnabled == true, "\(name): Another take is enabled")
     state.keyTarget = .notes(trackId: 2)
-    let retaken = commands(shell) { perform(varied, 0); settled() }
+    let retaken = commands(shell) { choose("Another take (2 of 6)", in: varied, name); settled() }
     check(isOneVariationCommand(retaken, "retakeVariation") && retaken.first?["kind"] == nil && state.keyTarget == .chords,
           "\(name): Another take sends one retakeVariation {2, doc-1} and aims the keys at the chords (\(retaken))")
     // The next take wraps in the title; a single take reads "1 of 1" and still sends.
@@ -232,7 +234,7 @@ extension Harness {
           "\(name): after the last take the item reads 1 of 6 (\(spanMenu(2)?.items.first?.title ?? "none"))")
     reload("doc-1", variationSnapshot(variation: variationRecord(kind: "colour", label: "New colour", takeCount: 1, next: 1)))
     if let single = spanMenu(2) {
-      let sent = commands(shell) { perform(single, 0); settled() }
+      let sent = commands(shell) { choose("Another take (1 of 1)", in: single, name); settled() }
       check(single.items.first?.title == "Another take (1 of 1)" && single.items.first?.isEnabled == true
               && isOneVariationCommand(sent, "retakeVariation"),
             "\(name): a single take reads Another take (1 of 1) and still sends (\(single.items.first?.title ?? "none"), \(sent))")
@@ -257,7 +259,7 @@ extension Harness {
     for reason in ["the section it came from is gone", "needs two chords"] {
       reload("doc-1", variationSnapshot(variation: variationRecord(takeCount: 0, next: nil, reason: reason)))
       if let menu = spanMenu(2) {
-        let sent = commands(shell) { perform(menu, 0); settled() }
+        let sent = commands(shell) { choose("Another take (\(reason))", in: menu, name); settled() }
         check(menu.items.first?.title == "Another take (\(reason))" && menu.items.first?.isEnabled == false && sent.isEmpty,
               "\(name): Another take with \(reason) is greyed and sends nothing (\(menu.items.first?.title ?? "none"), \(sent))")
       } else {
@@ -287,8 +289,8 @@ extension Harness {
           state.clipboardToken = "doc-2"
           state.applySnapshot(json: variationSnapshot(variation: record))
         }
-        perform(built, 0)                                           // Another take
-        items.performActionForItem(at: 0)                           // Different ending
+        choose("Another take (2 of 6)", in: built, name)
+        choose("Different ending", in: items, name)
         settled()
       }
       check(sent.isEmpty, "\(name): \(what): neither Another take nor a kind sends anything (\(sent))")
@@ -298,11 +300,11 @@ extension Harness {
     if let built = spanMenu(2), let items = submenuItems(built) {
       let sent = commands(shell) {
         state.applySnapshot(json: noLongerVaried)
-        perform(built, 0)
+        choose("Another take (2 of 6)", in: built, name)
         settled()
       }
       check(sent.isEmpty, "\(name): Another take after a preset made the section plain sends nothing (\(sent))")
-      let insert = commands(shell) { items.performActionForItem(at: 1); settled() }
+      let insert = commands(shell) { choose("Turnaround", in: items, name); settled() }
       check(isOneVariationCommand(insert, "insertVariation", kind: "turnaround"),
             "\(name): a kind picked from the same older menu still goes: the section is still there (\(insert))")
     }
@@ -310,7 +312,7 @@ extension Harness {
     // The control: a menu built before a re-render of the same document still sends when chosen.
     if let built = spanMenu(2) {
       reload("doc-1", variationSnapshot(variation: record))
-      let sent = commands(shell) { perform(built, 0); settled() }
+      let sent = commands(shell) { choose("Another take (2 of 6)", in: built, name); settled() }
       check(isOneVariationCommand(sent, "retakeVariation"),
             "\(name): a menu built before a re-render of the same document still sends (\(sent))")
     }
@@ -322,7 +324,7 @@ extension Harness {
         guard message.json?["cmd"] as? String == "insertVariation" else { return }
         state.applyError(json: Data(#"{"schema":1,"error":"\"insertVariation\" refused: the document would hold more than 256 chords"}"#.utf8))
       }
-      _ = commands(shell) { items.performActionForItem(at: 0); settled() }
+      _ = commands(shell) { choose("Different ending", in: items, name); settled() }
       shell.onCommand = nil
       check(state.lastError?.contains("more than 256 chords") == true,
             "\(name): a refusal shows as the editor's error (\(state.lastError ?? "none"))")
@@ -344,7 +346,7 @@ extension Harness {
           "\(name): Another take is back when following stops")
     if let built = spanMenu(2) {
       state.applyLinkState(json: Scenario.follower(self, status: "playing"))
-      let sent = commands(shell) { perform(built, 0); settled() }
+      let sent = commands(shell) { choose("Another take (2 of 6)", in: built, name); settled() }
       check(sent.isEmpty, "\(name): a menu built before following, chosen while following: nothing sent (\(sent))")
       state.applyLinkState(json: freshLink())
       settled()

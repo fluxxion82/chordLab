@@ -579,4 +579,158 @@ final class AlternativesTests: XCTestCase {
     XCTAssertEqual(AlternativesModel.label(result.rows[6], outside: outside, current: false),
                    "E flat major, ♭III, Keeps G. outside C major")
   }
+
+  // MARK: The two lines about keeping a note (keep a note design K11, K12; plan D26, D26a)
+
+  /// snapshot-keep-a-note.json (C G Am F in Verse, FΔ7 Em7 Am7 CΔ7 in Chorus), chord 2 (G) alone selected.
+  private func keepSnapshot(_ patch: (inout [String: Any]) -> Void = { _ in }) throws -> Snapshot {
+    let url = try SnapshotTests.fixturesDirectory().appendingPathComponent("snapshot-keep-a-note.json")
+    var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    object["selectedEventIds"] = [2]
+    object["selectedEventId"] = 2
+    patch(&object)
+    return try JSONDecoder().decode(Snapshot.self, from: JSONSerialization.data(withJSONObject: object))
+  }
+
+  /// Event `id` of `object` made `root` `type`, `symbol`.
+  private func set(event id: Int, _ root: Int, _ type: String, _ symbol: String, in object: inout [String: Any]) {
+    var events = object["events"] as! [[String: Any]]
+    let i = events.firstIndex { $0["id"] as? Int == id }!
+    events[i]["root"] = root
+    events[i]["type"] = type
+    events[i]["symbol"] = symbol
+    object["events"] = events
+  }
+
+  /// The Verse's hint made the swap of event 2 from `from` to `to` for `note` (nil: none), the revision moved on.
+  private func setVerseHint(_ hint: (from: (String, String), to: (String, String), note: (Int, String))?,
+                            in object: inout [String: Any]) {
+    var sections = object["sections"] as! [[String: Any]]
+    if let hint {
+      sections[0]["hint"] = [
+        "kind": "swap", "note": ["pc": hint.note.0, "name": hint.note.1, "spoken": hint.note.1], "eventId": 2,
+        "from": ["root": 7, "type": hint.from.0, "symbol": hint.from.1],
+        "to": ["root": 7, "type": hint.to.0, "symbol": hint.to.1],
+        "text": "Change \(hint.from.1) to \(hint.to.1) to keep \(hint.note.1) in every chord.",
+        "rowText": "Keeps \(hint.note.1) in every chord.",
+      ] as [String: Any]
+    } else {
+      sections[0]["hint"] = NSNull()
+    }
+    object["sections"] = sections
+    object["revision"] = (object["revision"] as! Int) + 1
+  }
+
+  /// The keep line of every row of `result` in `snapshot`, by symbol.
+  private func keeps(_ result: AlternativesResult, _ snapshot: Snapshot, following: Bool = false) -> [String: String] {
+    var lines: [String: String] = [:]
+    let rows = AlternativesModel.sections(result, current: nil, snapshot: snapshot, following: following).flatMap(\.rows)
+    for row in rows {
+      XCTAssertEqual(row.keeps == nil, row.keepsRevision == nil, "\(row.symbol): the line and its revision go together")
+      if let line = row.keeps { lines[row.symbol] = line }
+      if row.keeps != nil { XCTAssertEqual(row.keepsRevision, snapshot.revision, row.symbol) }
+    }
+    return lines
+  }
+
+  func testTheSharedLineForAnyChordOfTheSection() throws {
+    let snapshot = try keepSnapshot()
+    for id in 5...8 {
+      XCTAssertEqual(AlternativesModel.sharedLine(eventId: id, snapshot: snapshot, following: false)?.sentence,
+                     "Every chord has E.", "chord \(id) of Chorus")
+    }
+    for id in 1...4 {
+      XCTAssertNil(AlternativesModel.sharedLine(eventId: id, snapshot: snapshot, following: false),
+                   "chord \(id) of Verse: its hint is a swap")
+    }
+    XCTAssertNil(AlternativesModel.sharedLine(eventId: 5, snapshot: snapshot, following: true))
+    XCTAssertNil(AlternativesModel.sharedLine(eventId: 99, snapshot: snapshot, following: false), "no such chord")
+    let plain = try keepSnapshot { object in
+      object["hint"] = (object["sections"] as! [[String: Any]])[1]["hint"]
+      object["sections"] = [Any]()
+    }
+    XCTAssertEqual(AlternativesModel.sharedLine(eventId: 1, snapshot: plain, following: false)?.sentence,
+                   "Every chord has E.", "without sections, the standing hint")
+  }
+
+  func testTheKeepLineOnTheOneRow() throws {
+    let snapshot = try keepSnapshot()
+    let result = try gResult(eventId: 2)
+    XCTAssertEqual(keeps(result, snapshot), ["Gsus4": "Keeps C in every chord."])
+    XCTAssertEqual(keeps(result, snapshot, following: true), [:])
+    for id in [1, 3, 5] {
+      XCTAssertEqual(keeps(try gResult(eventId: id), snapshot), [:], "the same rows on chord \(id)")
+    }
+    // Another chord of the Verse with the same symbol: the hint names event 2.
+    let twice = try keepSnapshot { self.set(event: 4, 7, "maj", "G", in: &$0) }
+    XCTAssertEqual(keeps(try gResult(eventId: 4), twice), [:])
+    XCTAssertEqual(keeps(result, twice), ["Gsus4": "Keeps C in every chord."])
+    let unrevised = try keepSnapshot { $0.removeValue(forKey: "revision") }
+    XCTAssertEqual(keeps(result, unrevised), [:], "no revision to hold a swap to: no line")
+  }
+
+  func testTheKeepLineGoesWhenTheHintGoes() throws {
+    let result = try gResult(eventId: 2)
+    XCTAssertEqual(keeps(result, try keepSnapshot()), ["Gsus4": "Keeps C in every chord."])
+    let after = try keepSnapshot { self.setVerseHint(nil, in: &$0) }
+    XCTAssertEqual(keeps(result, after), [:])
+    XCTAssertEqual(result, try gResult(eventId: 2), "the frozen rows are as they were")
+  }
+
+  func testTheKeepLineMovesWithTheLiveAnswer() throws {
+    let result = try gResult(eventId: 2)
+    let before = AlternativesModel.sections(result, current: 0, snapshot: try keepSnapshot())
+    XCTAssertEqual(keeps(result, try keepSnapshot()), ["Gsus4": "Keeps C in every chord."])
+    // C G Am F becomes F G Am F: now G to Gsus2 would keep A.
+    let moved = try keepSnapshot { object in
+      self.set(event: 1, 5, "maj", "F", in: &object)
+      self.setVerseHint((("maj", "G"), ("sus2", "Gsus2"), (9, "A")), in: &object)
+    }
+    XCTAssertEqual(keeps(result, moved), ["Gsus2": "Keeps A in every chord."])
+    let after = AlternativesModel.sections(result, current: 0, snapshot: moved)
+    XCTAssertEqual(before.flatMap(\.rows).map(\.symbol), after.flatMap(\.rows).map(\.symbol))
+    XCTAssertEqual(before.flatMap(\.rows).map(\.sentence), after.flatMap(\.rows).map(\.sentence))
+    XCTAssertEqual(result, try gResult(eventId: 2))
+  }
+
+  func testAHintTheFrozenRowsDoNotHoldMarksNoRow() throws {
+    let result = try gResult(eventId: 2)
+    let snapshot = try keepSnapshot { object in
+      self.set(event: 2, 7, "7", "G7", in: &object)
+      self.setVerseHint((("7", "G7"), ("7sus4", "G7sus4"), (0, "C")), in: &object)
+    }
+    XCTAssertEqual(KeepHint.forSection(1, in: snapshot, following: false)?.sentence,
+                   "Change G7 to G7sus4 to keep C in every chord.", "there is a hint")
+    XCTAssertEqual(keeps(result, snapshot), [:], "its chord is in no frozen row")
+  }
+
+  func testTheLabelSpeaksTheKeepLine() throws {
+    let result = try gResult(eventId: 2)
+    let rows = AlternativesModel.sections(result, current: 2, snapshot: try keepSnapshot()).flatMap(\.rows)
+    XCTAssertEqual(rows[2].label, "G suspended fourth, Vsus4, Same root, no third. Keeps C in every chord., current")
+    let notCurrent = AlternativesModel.sections(result, current: 0, snapshot: try keepSnapshot()).flatMap(\.rows)
+    XCTAssertEqual(notCurrent[2].label, "G suspended fourth, Vsus4, Same root, no third. Keeps C in every chord.")
+    XCTAssertEqual(notCurrent[3].label, "G suspended second, Vsus2, Same root, no third.", "an unmarked row")
+    // An outside row with both: the sentence, the keep line, then the outside tag.
+    XCTAssertEqual(AlternativesModel.label(result.rows[6], outside: result.outside, current: true,
+                                           keeps: "Keeps B flat in every chord."),
+                   "E flat major, ♭III, Keeps G. Keeps B flat in every chord. outside C major, current")
+  }
+
+  func testSwapCommandWithARequiredRevision() throws {
+    let opening = AlternativesOpening(serial: 3, target: target(eventId: 2), request: nil,
+                                      answer: try gResult(eventId: 2), presented: true)
+    let now = try keepSnapshot()   // revision 16
+    func command(_ required: UInt64?, _ snapshot: Snapshot) -> NSDictionary? {
+      AlternativesModel.swapCommand(index: 2, serial: 3, opening: opening, pressedOn: g, snapshot: snapshot,
+                                    lineage: "doc-1", requiredRevision: required) as NSDictionary?
+    }
+    let swap: NSDictionary = ["cmd": "replaceChord", "id": 2, "root": 7, "type": "sus4"]
+    XCTAssertEqual(command(16, now), swap)
+    XCTAssertEqual(command(nil, now), swap, "an unmarked row")
+    let later = try keepSnapshot { $0["revision"] = 17 }
+    XCTAssertNil(command(16, later), "the line's promise was made at another revision")
+    XCTAssertEqual(command(nil, later), swap, "as before")
+    XCTAssertNil(command(16, try keepSnapshot { $0.removeValue(forKey: "revision") }))
+  }
 }

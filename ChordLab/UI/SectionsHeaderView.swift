@@ -9,7 +9,9 @@ import SwiftUI
 ///   window takes it: `EditorKeyRouter` resigns the field editor);
 /// - right-click → on a variation first Another take (2 of 6) (`retakeVariation`; greyed with its reason when it cannot
 ///   step, left out for Half time and Double time, which have one take), then a greyed line with the bars the section
-///   covers ("Chorus · bars 3–4", `SectionBars`; the span's tooltip says the same), a divider, Replace “Verse” with a
+///   covers ("Chorus · bars 3–4", `SectionBars`; the span's tooltip says the same), what its chords say about keeping a
+///   note (keep a note design K13: "Every chord has E." greyed, or "Change G to Gsus4 to keep C in every chord…", which
+///   opens Try another chord on that chord), a divider, Replace “Verse” with a
 ///   preset…, Insert a preset before / after “Verse”… (the Presets list with a heading, attached to the span:
 ///   `loadPresetAtSection`, section presets D9), the submenu Variation of “Verse” with the six kinds
 ///   (`insertVariation`, a kind that cannot apply greyed with its reason; section variations D22), a divider, then
@@ -21,9 +23,13 @@ import SwiftUI
 ///   (tracks design D13: the chords with Chords open, the track's own notes with a track open;
 ///   `kMsgTagExportClip` → `kMsgTagExportReady`, as `ExportDragView` does for the whole progression); dimmed and
 ///   inert when the open track has no sounding notes there.
+/// Without sections the row holds the whole progression's hint about keeping a note instead, when it has one: one quiet
+/// line at its leading edge (`standingLine`). The row is always there and always `height` tall.
 /// The sequence bar draws the matching boundary lines through the block row.
 struct SectionsHeaderView: View {
   @EnvironmentObject var state: ChordLabState
+  /// The text size asked for: only the standing line grows with it, as far as the row allows.
+  @Environment(\.dynamicTypeSize) private var typeSize
   let sections: [SectionJSON]
   let layout: SequenceGeometry.Layout
   let width: CGFloat
@@ -34,6 +40,9 @@ struct SectionsHeaderView: View {
   /// The header's own coordinate space: edge drags are measured in it, so the translation stays true
   /// while the span under the mouse is redrawn at its dragged position.
   static let coordinateSpace = "chordlab.sectionsHeader"
+  /// The span label's size, and the most the standing line grows to at large text: what one line of this row fits.
+  static let labelSize: CGFloat = 11
+  static let maxLabelSize: CGFloat = 14
 
   /// A left-edge drag in progress: section `id`'s start is drawn `dx` points from its place.
   struct EdgeDrag: Equatable {
@@ -54,6 +63,9 @@ struct SectionsHeaderView: View {
     let spans = SequenceGeometry.sectionSpans(starts: sections.map(\.firstEventIndex), in: layout)
     ZStack(alignment: .topLeading) {
       Color.clear.frame(width: width, height: Self.height)
+      if sections.isEmpty, let hint = KeepHint.standing(in: state.snapshot, following: following) {
+        standingLine(hint)
+      }
       ForEach(Array(sections.enumerated()), id: \.element.id) { i, section in
         let frame = displayedSpan(section, spans[i])
         if frame.width > 0 {
@@ -84,6 +96,40 @@ struct SectionsHeaderView: View {
     return SequenceGeometry.SpanFrame(x: x, width: end - x)
   }
 
+  // MARK: - The standing line (keep a note design K13, plan D22)
+
+  /// What a click on `hint` does, in section `sectionId`'s menu or, with nil, on the standing line: a swap opens Try
+  /// another chord on its chord, the target taken now, as the item or the line is drawn, and checked when it is clicked
+  /// (`ChordLabState.openHint`). A shared note has nothing to click: nil, as for a snapshot that names no revision.
+  @MainActor static func hintAction(_ hint: KeepHint, sectionId: Int?, state: ChordLabState) -> (() -> Void)? {
+    guard case .swap = hint,
+          let target = KeepHint.target(sectionId: sectionId, snapshot: state.snapshot, lineage: state.clipboardToken,
+                                       following: LinkKeys.isFollowing(state.linkState)) else { return nil }
+    return { MainActor.assumeIsolated { state.openHint(target) } }
+  }
+
+  /// The hint of a progression without sections, at the row's leading edge and so scrolling with the chords: one line at
+  /// its natural width in the span label's font, quiet. A shared note is plain text and takes no click; a swap is a
+  /// plain button.
+  @ViewBuilder private func standingLine(_ hint: KeepHint) -> some View {
+    let text = Text(hint.sentence)
+      .font(.system(size: min(Self.labelSize * AlternativesPopoverView.textScale(typeSize), Self.maxLabelSize),
+                    weight: .medium))
+      .foregroundStyle(.secondary)
+      .lineLimit(1)
+      .fixedSize()
+      .frame(height: Self.height)
+    Group {
+      if let action = Self.hintAction(hint, sectionId: nil, state: state) {
+        Button(action: action) { text.contentShape(Rectangle()) }.buttonStyle(.plain)
+      } else {
+        text.allowsHitTesting(false)
+      }
+    }
+    .accessibilityLabel(hint.spoken)
+    .probeFrame("keep.line", text: hint.sentence)
+  }
+
   // MARK: - One span
 
   private func span(_ section: SectionJSON, frame: SequenceGeometry.SpanFrame) -> some View {
@@ -101,7 +147,7 @@ struct SectionsHeaderView: View {
           renameField(section)
         } else {
           Text(section.name)
-            .font(.system(size: 11, weight: .medium))
+            .font(.system(size: Self.labelSize, weight: .medium))
             .foregroundStyle(.white)
             .lineLimit(1)
             .truncationMode(.tail)
@@ -185,12 +231,23 @@ struct SectionsHeaderView: View {
       Button(retake.title) { if let target { state.chooseSectionVariation(target) } }
         .disabled(!retake.enabled || target == nil)
     }
-    // The bars the section covers, greyed, then a divider (section playback D17); both left out when the snapshot
-    // cannot say them.
-    if let snapshot = state.snapshot, let title = SectionBars.title(sectionId: section.id, in: snapshot) {
-      Button(title) {}.disabled(true)
-      Divider()
+    // The bars the section covers, greyed (section playback D17), left out when the snapshot cannot say them; then what
+    // its chords say about keeping a note (keep a note design K13, plan D21): greyed for a note they share, an item that
+    // opens the list on the chord to change for a swap, its target taken now, as the menu is built. A divider after
+    // either.
+    let bars = state.snapshot.flatMap { SectionBars.title(sectionId: section.id, in: $0) }
+    let hint = KeepHint.forSection(section.id, in: state.snapshot, following: following)
+    if let bars { Button(bars) {}.disabled(true) }
+    if let hint {
+      switch hint {
+      case .shared:
+        Button(hint.sentence) {}.disabled(true)
+      case .swap:
+        let action = Self.hintAction(hint, sectionId: section.id, state: state)
+        Button(hint.menuTitle) { action?() }.disabled(action == nil)
+      }
     }
+    if bars != nil || hint != nil { Divider() }
     // The preset items (section presets D9, R3): each target is taken now, as the menu is built, and checked again
     // when the list opens and when a row is clicked.
     let targets = SectionPlace.allCases.compactMap { state.sectionPresetTarget(section.id, place: $0) }
@@ -247,7 +304,7 @@ struct SectionsHeaderView: View {
   private func renameField(_ section: SectionJSON) -> some View {
     TextField("Name", text: $draft)
       .textFieldStyle(.plain)
-      .font(.system(size: 11, weight: .medium))
+      .font(.system(size: Self.labelSize, weight: .medium))
       .foregroundStyle(.white)
       .focused($renameFocused)
       .onChange(of: draft) { _, now in

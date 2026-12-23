@@ -127,11 +127,13 @@ final class GenerateRecordTests: XCTestCase {
     let tracks = try XCTUnwrap(try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: url)).tracks)
     XCTAssertEqual(tracks.map(\.id), [1, 2, 3, 4])
     XCTAssertEqual(tracks[0].fill, TrackFillJSON(chords: 2, asBefore: TrackGeneratedJSON(family: "bass", pattern: "walking",
-                                                                                       take: 0, takeCount: 12)))
+                                                                                       take: 0, takeCount: 12),
+                                                 keepANote: true))
     XCTAssertEqual(tracks[1].fill, TrackFillJSON(chords: 2, asBefore: TrackGeneratedJSON(family: "lead", pattern: "motif",
-                                                                                       take: 2, takeCount: 64)))
+                                                                                       take: 2, takeCount: 64),
+                                                 keepANote: true))
     XCTAssertNil(tracks[1].generated, "the hand edit made the record stale: `as` came from recent")
-    XCTAssertEqual(tracks[2].fill, TrackFillJSON(chords: 4, asBefore: nil), "chord 2 rings: 3-6 are empty")
+    XCTAssertEqual(tracks[2].fill, TrackFillJSON(chords: 4, asBefore: nil, keepANote: true), "chord 2 rings: 3-6 are empty")
     XCTAssertNil(tracks[3].fill, "a track with no notes has no fill")
   }
 
@@ -141,11 +143,14 @@ final class GenerateRecordTests: XCTestCase {
       return try XCTUnwrap(try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: url)).tracks, name)
     }
     XCTAssertEqual(try tracks("snapshot-tracks.json").map(\.fill),
-                   [TrackFillJSON(chords: 1, asBefore: nil), TrackFillJSON(chords: 2, asBefore: nil)])
-    XCTAssertEqual(try tracks("snapshot-fit.json").map(\.fill), [TrackFillJSON(chords: 2, asBefore: nil)])
+                   [TrackFillJSON(chords: 1, asBefore: nil, keepANote: true),
+                    TrackFillJSON(chords: 2, asBefore: nil, keepANote: true)])
+    XCTAssertEqual(try tracks("snapshot-fit.json").map(\.fill),
+                   [TrackFillJSON(chords: 2, asBefore: nil, keepANote: true)])
     XCTAssertEqual(try tracks("snapshot-generated.json").map(\.fill),
                    [nil, nil, TrackFillJSON(chords: 3, asBefore: TrackGeneratedJSON(family: "lead", pattern: "arpeggio",
-                                                                                     take: 0, takeCount: 1))])
+                                                                                     take: 0, takeCount: 1),
+                                            keepANote: true)])
   }
 
   /// The snapshot's convention for a malformed optional member (synthesized decoding, as `presets` and `applied` in
