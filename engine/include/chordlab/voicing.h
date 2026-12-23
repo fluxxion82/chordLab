@@ -45,8 +45,9 @@ int inversionCount(const Chord& chord);
 /// type spanning at most 14 semitones (every type up to the ninths) stays inside
 /// `60 + 12 * octave`..`96 + 12 * octave`; the sharp-eleventh types (span 18) reach at most
 /// `100 + 12 * octave` (`7#11` and `maj7#11` on B in fourth inversion top out at 99, 111 at octave +1);
-/// the thirteenths (span 21) are the widest and reach at most `103 + 12 * octave`, so nothing exceeds 115. A range narrower than the default may see the top note up to eleven semitones
-/// above the register for any type.
+/// the thirteenths (span 21) are the widest and reach at most `103 + 12 * octave`, so nothing exceeds 115
+/// (114 is the highest reached; `movedVoicing` reaches 126). A range narrower than the default may see the
+/// top note up to eleven semitones above the register for any type.
 /// The range must satisfy `closeVoicing`'s conditions and, so that every octave and inversion stays
 /// inside 0..127 (`highest + 11 + 12 <= 126`), leave an octave below `lowest` and two above `highest`
 /// (`lowest >= 12`, `highest <= 103`). Anything else is a programmer error: it is ignored and the
@@ -83,8 +84,8 @@ bool validToneMoves(const Chord& chord, const ToneMoves& moves);
 
 /// `notes` (a voicing of `chord`) with each note shifted by 12 x the move of its tone, sorted ascending.
 /// A note that is no tone of `chord`, or a tone past the first `kMaxChordTones` (no dictionary type has one), stays
-/// where it is. Each move is in `kMinToneMove`..`kMaxToneMove`, so a
-/// `voicing` at the default range stays inside 0..127, and its notes, of distinct pitch classes, stay apart.
+/// where it is. Each move is in `kMinToneMove`..`kMaxToneMove`, so a `voicing` at the default range stays inside
+/// 0..127, and its notes, of distinct pitch classes, stay apart.
 /// `chord.type` must be non-null.
 std::vector<int> movedVoicing(const Chord& chord, std::vector<int> notes, const ToneMoves& moves);
 

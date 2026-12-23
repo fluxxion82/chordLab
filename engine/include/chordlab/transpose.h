@@ -12,7 +12,8 @@ namespace chordlab {
 /// everything else relative to it, so a root that wraps past B or below C takes one octave with it).
 /// The octave of every event moves, the ones the user never voiced (`manualVoicing` clear) included: with
 /// Off they sound as stored. Smooth and Contrary choose the voicing of each non-manual chord after
-/// the first. Inversion, type, length, velocity, id and `manualVoicing` are untouched.
+/// the first. Inversion, type, length, velocity, id, `manualVoicing` and `toneMoves` (they belong to the chord's
+/// tones, not to pitches) are untouched.
 /// An octave that would leave `kMinVoicingOctave`..`kMaxVoicingOctave` (only when a chord is already at an
 /// extreme) is clamped, so that chord lands an octave off; the return value is how many octaves were
 /// clamped. 0 semitones changes nothing and returns 0.

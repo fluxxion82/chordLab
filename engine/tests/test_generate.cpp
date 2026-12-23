@@ -680,7 +680,7 @@ TEST_CASE("a moved note: written lines stay, the patterns that read the sounding
     const std::vector<Track> written = store.doc().tracks;
 
     store.moveChordNote(1, 0, 1);
-    REQUIRE(voicings(store.doc()).front() == Ints{64, 67, 72});
+    CHECK(voicings(store.doc()).front() == Ints{64, 67, 72});
     CHECK(store.doc().tracks == written);
 
     generateAll();

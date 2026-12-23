@@ -933,9 +933,11 @@ TEST_CASE("moveChordNote: an unknown id, a tone the chord does not have and any 
     // A type wider than any in the dictionary has no move past the fifth tone.
     static const ChordType cluster{"cluster8", "cl8", {0, 1, 2, 3, 4, 5, 6, 7}, Family::Other};
     store.appendChord(Chord{0, &cluster});
+    const Document wide = store.doc();
     const std::uint64_t appended = store.revision();
     store.moveChordNote(4, kMaxChordTones, 1);
     CHECK(store.revision() == appended);
+    CHECK(store.doc() == wide);
 }
 
 TEST_CASE("resetVoicing: puts every moved note home; an event already so is a no-op") {

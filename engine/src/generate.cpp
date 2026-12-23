@@ -1103,10 +1103,10 @@ std::array<bool, 12> keyPentatonic(const Key& key) {
     return in;
 }
 
-/// The pitch Follow feel's lead plays over a chord sounding `voicing` (ascending, not empty): its highest note that
-/// fits `kFollowFeelOctave` up, there, which is the top one unless a moved note puts it above 115; when none fits, the
-/// top one an octave down. Never a pitch of `voicing`, whose notes are of distinct pitch classes: a unison would start
-/// with the chord's own note and playback would merge the two.
+/// The pitch Follow feel's lead plays over a chord sounding `voicing` (ascending, not empty): the highest note of
+/// `voicing` that still fits an octave up, played an octave up; this is the top note unless a moved note puts it
+/// above 115. When none fits, the top note an octave down. Never a pitch of `voicing`, whose notes are of distinct
+/// pitch classes: a unison would start with the chord's own note and playback would merge the two.
 int followFeelLeadPitch(const std::vector<int>& voicing) {
     for (auto note = voicing.rbegin(); note != voicing.rend(); ++note) {
         if (*note + kFollowFeelOctave <= 127) {
