@@ -7,7 +7,8 @@
 
 namespace chordlab::detail {
 
-// Implementation details exposed for tests only.
+std::string spokenNote(const Spelling& note);
+
 enum class SameRootKind { Plain, Reserve, IfInKey, InKeyOr };
 
 struct SameRootEntry {
@@ -17,6 +18,9 @@ struct SameRootEntry {
 };
 
 const std::vector<SameRootEntry>& sameRootTable(std::string_view startType);
+
+/// The Same root section of the list, in display order and after note-set deduplication.
+std::vector<Chord> sameRootRows(const Chord& start, const Key& key, std::size_t limit = 3);
 
 struct ShorterMove {
     int size;

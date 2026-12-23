@@ -1,5 +1,6 @@
 #include "doctest.h"
 #include "follow_cases.h"
+#include "keep_note_cases.h"
 
 #include "chordlab/applied.h"
 #include "chordlab/chord.h"
@@ -105,12 +106,13 @@ json snapshot(const DocumentStore& store) {
 }
 
 /// A snapshot's sections with the core members only (`id`, `name`, `colourIndex`, `firstEventIndex`): the section
-/// variation members (`variations`, `variation`) are asserted by test_variation_json.cpp.
+/// variation members are asserted by test_variation_json.cpp and the hint by the Keep a note tests below.
 json sectionsCore(const json& sections) {
     json out = json::array();
     for (json section : sections) {
         section.erase("variations");
         section.erase("variation");
+        section.erase("hint");
         out.push_back(std::move(section));
     }
     return out;
@@ -1299,9 +1301,9 @@ TEST_CASE("rejection: transpose commands with missing, mistyped or out-of-range 
     CHECK(error.find("in -11..11") != std::string::npos);
 }
 
-TEST_CASE("snapshot: thirty-nine top-level keys, with the transpose flags, the feel, midiThru, the selection, the new-chord length, the tracks keys and fit") {
+TEST_CASE("snapshot: forty top-level keys, with the transpose flags, the feel, midiThru, the selection, the new-chord length, the tracks keys, fit and hint") {
     DocumentStore store = threeChords();
-    CHECK(snapshot(store).size() == 39);
+    CHECK(snapshot(store).size() == 40);
 }
 
 // --- Feel and meter --------------------------------------------------------------------------
@@ -3290,10 +3292,11 @@ DocumentStore worstCaseStore() {
 /// 576036 before `recent`. Its eight largest entries are Root-fifth-seventh takes 0 through 7, 55 bytes each.
 /// `,"recent":[` and `]` add 12 bytes, and the seven commas between entries add 7. That gives
 /// 8 x 55 + 12 + 7 = 459 bytes per track, or 1836 across four tracks. The 26 bytes for the Contrary
-/// member, minus one for the old flag now writing true, bring the total to 577897. Section variations (plan D4) put a
-/// record on every section: `,"variation":{"kind":"secondHalf","source":2147483391,"take":5}` is 63 bytes, 16128 over
-/// 256 sections, giving 594025.
-constexpr std::size_t kWorstCaseStateBytes = 594025;
+/// member, minus one for the old flag now writing true, bring the total to 577897. Two `"keepANote":1,` entries
+/// (14 bytes each) add 28 bytes per track, 112 in all, to give 578009. Section variations (plan D4) put a record
+/// on every section: `,"variation":{"kind":"secondHalf","source":2147483391,"take":5}` is 63 bytes, 16128 over
+/// 256 sections, giving 594137.
+constexpr std::size_t kWorstCaseStateBytes = 594137;
 
 }  // namespace
 
@@ -5744,7 +5747,7 @@ TEST_CASE("generateBass: replaces the scope's notes in one undo step, every chor
     CHECK(notesOfTrack(store).size() == 24);
     // Every pattern name is accepted; a baseRevision is not read (this is not a drag), stale or not.
     for (const char* pattern : {"roots", "rootPulse", "rootFifth", "octaves", "followFeel", "walking", "arpeggio",
-                                "rootFifthSeventh", "riff"}) {
+                                "rootFifthSeventh", "riff", "keepANote"}) {
         CAPTURE(pattern);
         CHECK(changes(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", pattern}, {"scope", {2}},
                               {"baseRevision", 1}}));
@@ -5792,7 +5795,7 @@ TEST_CASE("generateBass: every field's type and range error names the field, sco
     DocumentStore store = chordsAndNotes();
     const std::string patterns =
         "must be \"roots\", \"rootPulse\", \"rootFifth\", \"octaves\", \"followFeel\", \"walking\", \"arpeggio\", "
-        "\"rootFifthSeventh\" or \"riff\"";
+        "\"rootFifthSeventh\", \"riff\" or \"keepANote\"";
     checkError(store, {{"cmd", "generateBass"}, {"pattern", "roots"}}, "missing \"trackId\"");
     for (const json& v : {json("1"), json(1.5), json(nullptr), json(true), json(2147483648ll), json(-2147483649ll)}) {
         checkError(store, {{"cmd", "generateBass"}, {"trackId", v}, {"pattern", "roots"}}, "\"trackId\" must be an integer");
@@ -5925,7 +5928,7 @@ TEST_CASE("generateLead: replaces the scope's notes in one undo step, every chor
     CHECK(notesOfTrack(store).size() == 24);
     // Every pattern name is accepted, with variation 0 spelled out or not; a baseRevision is not read.
     for (const char* pattern : {"heldTone", "guideTones", "arpeggio", "stepwise", "motif", "followFeel", "colourTone",
-                                "arpeggioDown", "arpeggioUpDown", "arpeggioBroken", "pentatonicRiff"}) {
+                                "arpeggioDown", "arpeggioUpDown", "arpeggioBroken", "pentatonicRiff", "keepANote"}) {
         CAPTURE(pattern);
         CHECK(changes(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", pattern}, {"scope", {2}},
                               {"baseRevision", 1}}));
@@ -6095,7 +6098,7 @@ TEST_CASE("generateLead: every field's type and range error names the field") {
     DocumentStore store = chordsAndNotes();
     const std::string patterns =
         "must be \"heldTone\", \"guideTones\", \"arpeggio\", \"stepwise\", \"motif\", \"followFeel\", \"colourTone\", "
-        "\"arpeggioDown\", \"arpeggioUpDown\", \"arpeggioBroken\" or \"pentatonicRiff\"";
+        "\"arpeggioDown\", \"arpeggioUpDown\", \"arpeggioBroken\", \"pentatonicRiff\" or \"keepANote\"";
     const std::string variationRange = "\"variation\" must be an integer in 0..2147483647";
     checkError(store, {{"cmd", "generateLead"}, {"pattern", "motif"}}, "missing \"trackId\"");
     for (const json& v : {json("1"), json(1.5), json(nullptr), json(true), json(2147483648ll), json(-2147483649ll)}) {
@@ -6582,10 +6585,10 @@ const json kTrackedStateTracks = json::parse(R"([
 /// `trackedStore`'s tracks as the snapshot publishes them (notes column-wise, one array per field): F is two beats, so G7 starts at 5760 and note 3 (offset
 /// 2880 in a 1920-tick chord) is inactive; only the soloed lead is audible.
 const json kTrackedSnapshotTracks = json::parse(R"([
-  {"id":1,"name":"Bass","role":"bass","mute":true,"solo":false,"audible":false,"fill":{"chords":1},"notes":{
+  {"id":1,"name":"Bass","role":"bass","mute":true,"solo":false,"audible":false,"fill":{"chords":1,"keepANote":true},"notes":{
     "id":[1,2,3],"pitch":[36,43,41],"start":[0,1920,6720],"length":[960,960,480],"velocity":[100,90,80],
     "anchor":[1,1,2],"offset":[0,1920,2880],"active":[true,true,false]}},
-  {"id":2,"name":"Melody","role":"lead","mute":false,"solo":true,"audible":true,"fill":{"chords":1},"notes":{
+  {"id":2,"name":"Melody","role":"lead","mute":false,"solo":true,"audible":true,"fill":{"chords":1,"keepANote":true},"notes":{
     "id":[4,5],"pitch":[72,76],"start":[960,6260],"length":[480,600],"velocity":[110,127],
     "anchor":[1,3],"offset":[960,500],"active":[true,true]}}])");
 
@@ -7621,10 +7624,10 @@ InstanceState worstCaseInstance() {
 
 /// `stateJson` of `worstCaseStore()` with `worstCaseInstance()` at the default editor size, measured; pinned beside
 /// `kWorstCaseStateBytes` so that a change to the block's shape shows up here against `kMaxJsonBytes`. 681219 before
-/// the generated record, takes, recent list and Contrary setting, plus the same 14273 bytes as
-/// `kWorstCaseStateBytes` (577897 - 563624), including 4 x 459 = 1836 for `recent`. This gives 695492 bytes, and the
-/// 16128 bytes of section variation records (see `kWorstCaseStateBytes`) 711620 in all.
-constexpr std::size_t kWorstCaseStateWithInstanceBytes = 711620;
+/// the generated record, takes, recent list and Contrary setting, plus the same 14385 bytes as
+/// `kWorstCaseStateBytes` (578009 - 563624 = 14385), including 4 x 459 = 1836 for `recent` and 112 for Keep a note
+/// takes. This gives 695604 bytes, and the 16128 bytes of section variation records give 711732 in all.
+constexpr std::size_t kWorstCaseStateWithInstanceBytes = 711732;
 
 }  // namespace
 
@@ -8908,14 +8911,14 @@ TEST_CASE("fill json: the snapshot's fill is present only with notes and an empt
         const json track = firstTrackSnapshot(store);
         CHECK(track.at("notes").at("active") == json::array({false}));
         REQUIRE(track.contains("fill"));
-        CHECK(track.at("fill") == json{{"chords", 2}});
+        CHECK(track.at("fill") == json{{"chords", 2}, {"keepANote", true}});
     }
     SUBCASE("a ringing-only chord is covered") {
         DocumentStore store = chordsAndBass();
         REQUIRE(store.insertNotes(1, {NoteSpec{48, 0, kBarTicks + 1}}).size() == 1);
         const json track = firstTrackSnapshot(store);
         REQUIRE(track.contains("fill"));
-        CHECK(track.at("fill") == json{{"chords", 1}});
+        CHECK(track.at("fill") == json{{"chords", 1}, {"keepANote", true}});
     }
 }
 
@@ -8967,7 +8970,7 @@ TEST_CASE("fill json: the snapshot follows the partial Follow feel fill and the 
         const json restored = firstTrackSnapshot(store);
         CHECK(restored.at("takes").at("bass").at("riff") == 3);
         REQUIRE(restored.contains("fill"));
-        CHECK(restored.at("fill") == json{{"chords", 1},
+        CHECK(restored.at("fill") == json{{"chords", 1}, {"keepANote", true},
                                          {"as", {{"family", "bass"}, {"pattern", "riff"}, {"take", 2}, {"takeCount", 64}}}});
         const TrackNote first = notesOfTrack(store).front();
         REQUIRE(store.updateNotes(1, {NoteEdit{first.id, first.pitch + 1, {}, {}, {}}}));
@@ -8983,7 +8986,7 @@ TEST_CASE("fill json: as from the current record, else the newest recent entry, 
     DocumentStore store = twoChordsForFill(TrackRole::Bass);
     const json handDrawn = firstTrackSnapshot(store);
     REQUIRE(handDrawn.contains("fill"));
-    CHECK(handDrawn.at("fill") == json{{"chords", 1}});
+    CHECK(handDrawn.at("fill") == json{{"chords", 1}, {"keepANote", true}});
     REQUIRE(store.generateBass(1, BassPattern::Riff, {}, GenerateOptions{5}));
     REQUIRE(store.generateBass(1, BassPattern::Walking, {}));
     REQUIRE(store.appendChord(kG7, 4.0) == 3);
@@ -9006,7 +9009,7 @@ TEST_CASE("fill json: after undoing a hand-drawn track's first fill, as is the n
     // Undo takes the notes and the record back but leaves `recent` (live state): no record at all, so F4's second
     // branch alone decides.
     DocumentStore store = twoChordsForFill(TrackRole::Bass);
-    REQUIRE(firstTrackSnapshot(store).at("fill") == json{{"chords", 1}});
+    REQUIRE(firstTrackSnapshot(store).at("fill") == json{{"chords", 1}, {"keepANote", true}});
     REQUIRE(store.fillBass(1, BassPattern::Roots, GenerateOptions{1}));
     CHECK_FALSE(firstTrackSnapshot(store).contains("fill"));
     REQUIRE(store.undo());
@@ -9016,7 +9019,7 @@ TEST_CASE("fill json: after undoing a hand-drawn track's first fill, as is the n
     REQUIRE(undone.contains("recent"));
     REQUIRE(undone.contains("fill"));
     const json roots = {{"family", "bass"}, {"pattern", "roots"}, {"take", 1}, {"takeCount", 8}};
-    CHECK(undone.at("fill") == json{{"chords", 1}, {"as", roots}});
+    CHECK(undone.at("fill") == json{{"chords", 1}, {"keepANote", true}, {"as", roots}});
     CHECK(undone.at("recent").at(0) == roots);
 }
 
@@ -9254,4 +9257,173 @@ TEST_CASE("alternatives json: after replace") {
     CHECK(replaced.at("start") == json{{"root", 4}, {"type", "min"}});
     CHECK(replaced.at("rows").at(0).at("sentence") == "Em, where you started.");
     CHECK(replaced.at("revision") == store.revision());
+}
+
+namespace {
+
+DocumentStore keepNoteAxis() {
+    DocumentStore store;
+    for (const Chord& value : keep_note_cases::axis()) store.appendChord(value, 4.0);
+    return store;
+}
+
+const json kSwapC = {
+    {"kind", "swap"}, {"note", {{"pc", 0}, {"name", "C"}, {"spoken", "C"}}}, {"eventId", 2},
+    {"from", {{"root", 7}, {"type", "maj"}, {"symbol", "G"}}},
+    {"to", {{"root", 7}, {"type", "sus4"}, {"symbol", "Gsus4"}}},
+    {"text", "Change G to Gsus4 to keep C in every chord."}, {"rowText", "Keeps C in every chord."}};
+
+}  // namespace
+
+TEST_CASE("keep a note json: a hint on every section and one at the top") {
+    CHECK(shellSnapshot(DocumentStore{}).at("hint").is_null());
+    DocumentStore store = keepNoteAxis();
+    CHECK(shellSnapshot(store).at("hint") == kSwapC);
+    REQUIRE(store.addSection(0) == 1);
+    for (const Chord& value : keep_note_cases::filterHouse()) store.appendChord(value, 4.0);
+    REQUIRE(store.addSection(4) == 2);
+    store.appendChord(kC, 4.0);
+    REQUIRE(store.addSection(8) == 3);
+    const json snap = shellSnapshot(store);
+    CHECK(snap.at("hint").is_null());
+    const json& sections = snap.at("sections");
+    REQUIRE(sections.size() == 3);
+    CHECK(sections.at(0).at("hint") == kSwapC);
+    CHECK(sections.at(1).at("hint") == json{{"kind", "shared"}, {"note", {{"pc", 4}, {"name", "E"}, {"spoken", "E"}}},
+                                           {"text", "Every chord has E."}});
+    CHECK(sections.at(2).at("hint").is_null());
+}
+
+TEST_CASE("keep a note json: the hint follows the document") {
+    DocumentStore store = keepNoteAxis();
+    REQUIRE(store.undo());
+    CHECK(shellSnapshot(store).at("hint").at("to").at("symbol") == "Am7");
+    REQUIRE(store.appendChord(kF, 4.0) > 0);
+    CHECK(shellSnapshot(store).at("hint") == kSwapC);
+    REQUIRE(store.replaceChord(2, chord(7, "sus4")));
+    CHECK(shellSnapshot(store).at("hint").at("kind") == "shared");
+    REQUIRE(store.undo());
+    CHECK(shellSnapshot(store).at("hint") == kSwapC);
+    store.setProjectKey(key('F', 0, Mode::Ionian));
+    CHECK(shellSnapshot(store).at("hint").is_null());
+    store.setProjectKey(keep_note_cases::cMajor);
+    CHECK(shellSnapshot(store).at("hint") == kSwapC);
+    REQUIRE(store.addSection(0) == 1);
+    const json sectioned = shellSnapshot(store);
+    CHECK(sectioned.at("hint").is_null());
+    CHECK(sectioned.at("sections").at(0).at("hint") == kSwapC);
+    REQUIRE(store.addTrack(TrackRole::Other) == 1);
+    REQUIRE(store.insertNotes(1, {NoteSpec{71, kBarTicks, 960}}).size() == 1);
+    CHECK(shellSnapshot(store).at("sections").at(0).at("hint").is_null());
+}
+
+TEST_CASE("keep a note json: a selection moves neither the hint nor the revision") {
+    DocumentStore store = keepNoteAxis();
+    SUBCASE("without sections") { REQUIRE(store.doc().sections.empty()); }
+    SUBCASE("with sections") {
+        for (const Chord& value : keep_note_cases::filterHouse()) store.appendChord(value, 4.0);
+        REQUIRE(store.addSection(4) == 2);
+    }
+    store.setSelectedEvents({1, 2, 3}, 3);
+    const json many = shellSnapshot(store);
+    store.setSelectedEvent(2);
+    const json one = shellSnapshot(store);
+    CHECK(many.at("selectedEventIds") == json::array({1, 2, 3}));
+    CHECK(one.at("selectedEventIds") == json::array({2}));
+    CHECK(one.at("revision") == many.at("revision"));
+    CHECK(one.at("hint") == many.at("hint"));
+    REQUIRE(one.at("sections").size() == many.at("sections").size());
+    for (std::size_t i = 0; i < one.at("sections").size(); ++i) {
+        CHECK(one.at("sections").at(i).at("hint") == many.at("sections").at(i).at("hint"));
+    }
+}
+
+TEST_CASE("keep a note json: fill says whether keep a note would write") {
+    DocumentStore store = keepNoteAxis();
+    REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+    CHECK_FALSE(shellSnapshot(store).at("tracks").at(0).contains("fill"));
+    REQUIRE(store.generateBass(1, BassPattern::KeepANote, {1}));
+    CHECK(shellSnapshot(store).at("tracks").at(0).at("fill").at("keepANote") == true);
+    REQUIRE(store.fillBass(1, BassPattern::KeepANote));
+    CHECK(shellSnapshot(store).at("tracks").at(0).at("fill").at("keepANote") == false);
+    REQUIRE(store.insertNotes(1, {NoteSpec{43, kBarTicks, 960}}).size() == 1);
+    CHECK_FALSE(shellSnapshot(store).at("tracks").at(0).contains("fill"));
+}
+
+TEST_CASE("keep a note json: generate and fill by name in both families") {
+    for (const bool bass : {true, false}) {
+        DocumentStore store = keepNoteAxis();
+        REQUIRE(store.addTrack(bass ? TrackRole::Bass : TrackRole::Lead) == 1);
+        json cmd = {{"cmd", bass ? "generateBass" : "generateLead"}, {"trackId", 1}, {"pattern", "keepANote"}};
+        json generate = cmd;
+        generate["scope"] = {1};
+        REQUIRE(changes(store, generate));
+        REQUIRE(notesOfTrack(store).size() == 1);
+        const TrackNote first = notesOfTrack(store).front();
+        cmd["fill"] = true;
+        REQUIRE(changes(store, cmd));
+        REQUIRE(notesOfTrack(store).size() == 3);
+        CHECK(notesOfTrack(store).front() == first);
+        CHECK(notesOfTrack(store)[1].anchorEventId == 3);
+        CHECK(notesOfTrack(store)[2].anchorEventId == 4);
+        CHECK(shellSnapshot(store).at("tracks").at(0).at("generated") ==
+              json{{"family", bass ? "bass" : "lead"}, {"pattern", "keepANote"}, {"take", 0}, {"takeCount", 2}});
+    }
+}
+
+TEST_CASE("keep a note json: a silent fill is accepted without a change") {
+    for (const bool bass : {true, false}) {
+        DocumentStore store = keepNoteAxis();
+        REQUIRE(store.addTrack(bass ? TrackRole::Bass : TrackRole::Lead) == 1);
+        REQUIRE(store.insertNotes(1, {NoteSpec{48, 0, kBarTicks}, NoteSpec{48, 2 * kBarTicks, 2 * kBarTicks}}).size() == 2);
+        const std::string before = stateJson(store);
+        const auto revision = store.revision();
+        const auto history = historyDepth(store);
+        CHECK_FALSE(changes(store, {{"cmd", bass ? "generateBass" : "generateLead"}, {"trackId", 1},
+                                    {"pattern", "keepANote"}, {"fill", true}}));
+        CHECK(stateJson(store) == before);
+        CHECK(store.revision() == revision);
+        CHECK(historyDepth(store) == history);
+    }
+}
+
+TEST_CASE("keep a note json: the refusal as it leaves the engine") {
+    DocumentStore store = keepNoteAxis();
+    REQUIRE(store.addTrack(TrackRole::Other) == 1);
+    REQUIRE(store.insertNotes(1, {NoteSpec{43, kBarTicks, 960}}).size() == 1);
+    checkError(store, {{"cmd", "generateBass"}, {"trackId", 1}, {"pattern", "keepANote"}, {"scope", {2}}},
+               "\"generateBass\" refused: Keep a note has nothing to play here.");
+    checkError(store, {{"cmd", "generateLead"}, {"trackId", 1}, {"pattern", "keepANote"}, {"scope", {2}}},
+               "\"generateLead\" refused: Keep a note has nothing to play here.");
+}
+
+TEST_CASE("keep a note json: state round trip") {
+    for (const bool bass : {true, false}) {
+        DocumentStore store = keepNoteAxis();
+        REQUIRE(store.addTrack(bass ? TrackRole::Bass : TrackRole::Lead) == 1);
+        REQUIRE(changes(store, {{"cmd", bass ? "generateBass" : "generateLead"}, {"trackId", 1},
+                                {"pattern", "keepANote"}, {"variation", 1}}));
+        const char* family = bass ? "bass" : "lead";
+        const std::string text = stateJson(store);
+        json state = json::parse(text);
+        json& track = state.at("tracks").at(0);
+        CHECK(track.at("generated").at("pattern") == "keepANote");
+        CHECK(track.at("takes").at(family).at("keepANote") == 1);
+        CHECK(track.at("recent").at(0).at("pattern") == "keepANote");
+        DocumentStore loaded;
+        std::string error;
+        REQUIRE_MESSAGE(loadStateJson(loaded, text, error), error);
+        CHECK(stateJson(loaded) == text);
+        CHECK(generatedIsCurrent(loaded.doc(), loaded.doc().tracks.at(0)));
+
+        track["generated"]["pattern"] = "futurePattern";
+        track["takes"][family] = {{"futurePattern", 1}};
+        track["recent"][0]["pattern"] = "futurePattern";
+        REQUIRE_MESSAGE(loadStateJson(loaded, state.dump(), error), error);
+        const json kept = json::parse(stateJson(loaded)).at("tracks").at(0);
+        CHECK(kept.at("notes") == track.at("notes"));
+        CHECK_FALSE(kept.contains("generated"));
+        CHECK_FALSE(kept.contains("takes"));
+        CHECK_FALSE(kept.contains("recent"));
+    }
 }

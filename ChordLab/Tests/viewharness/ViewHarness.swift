@@ -86,8 +86,8 @@ struct Scenario {
   var custom: (@MainActor (Harness, CGSize) -> Void)? = nil
 
   /// Every mode: the state modes below, then the plug-in-hosted ones (PluginHost.swift), then presets that follow
-  /// (Suggestions.swift), then Try another chord (AlternativesScenarios.swift).
-  static var every: [Scenario] { all + hosted + suggestions + alternatives }
+  /// (Suggestions.swift), then Try another chord (AlternativesScenarios.swift), then Keep a note (KeepHintScenarios.swift).
+  static var every: [Scenario] { all + hosted + suggestions + alternatives + keepHints }
 
   /// A mode that does its own rendering and checking at each size.
   static func custom(name: String, sizes: [CGSize]? = nil, run: @escaping @MainActor (Harness, CGSize) -> Void) -> Scenario {
@@ -2065,7 +2065,7 @@ struct GenerateDocument {
 
   /// The engine's take count of a pattern (`takeCount`, engine/include/chordlab/generate.h and generate_lead.h): bass
   /// Roots, Root pulse, Root-fifth, Octaves, Arpeggio and Root-fifth-seventh 8, Follow feel 4, Walking 12, Riff 64;
-  /// lead Motif and Pentatonic riff 64; every other lead pattern 1.
+  /// lead Motif and Pentatonic riff 64; Keep a note 2 in both families; every other lead pattern 1.
   static func takeCount(family: String, pattern: String) -> Int {
     switch (family, pattern) {
     case ("bass", "riff"), ("lead", "motif"), ("lead", "pentatonicRiff"): return 64
@@ -2073,6 +2073,7 @@ struct GenerateDocument {
          ("bass", "rootFifthSeventh"): return 8
     case ("bass", "followFeel"): return 4
     case ("bass", "walking"): return 12
+    case (_, "keepANote"): return 2
     default: return 1
     }
   }
@@ -3037,7 +3038,7 @@ extension Harness {
     menu?.items.first { $0.title == title }?.submenu
   }
 
-  /// The nine bass patterns' menu titles, in menu order.
+  /// The ten bass patterns' menu titles, in menu order.
   static var bassMenuTitles: [String] { GenerateOptions.bassPatterns.map(\.title) }
 
   /// `snapshot` (JSON) with one more active note on track `trackId`: what the engine's snapshot carries after a fill
@@ -3059,7 +3060,7 @@ extension Harness {
   }
 
   /// Bass (1) with `fill {chords 1, as riff take 2 of 64}`, built through `NSHostingMenu`: under Add sevenths (only a
-  /// divider between) a "Fill the empty chord" submenu, holding "Riff, take 3, as before", a separator, then the nine
+  /// divider between) a "Fill the empty chord" submenu, holding "Riff, take 3, as before", a separator, then the ten
   /// bass rows, none checked; the Replace group follows as it does without Fill. No Fill on a track without `fill`.
   func checkGenerateFillMenu() {
     print("  -- the Fill submenu")
@@ -3082,7 +3083,7 @@ extension Harness {
     let items = submenu(native, "Fill the empty chord")?.items ?? []
     check(items.map(\.title) == ["Riff, take 3, as before", ""] + Self.bassMenuTitles
             && items[1].isSeparatorItem && items.allSatisfy { $0.state == .off && $0.submenu == nil },
-          "fill menu: inside it \"Riff, take 3, as before\", a separator, then the nine bass rows, none checked "
+          "fill menu: inside it \"Riff, take 3, as before\", a separator, then the ten bass rows, none checked "
             + "(\(items.map { "\($0.title)\($0.state == .on ? " [on]" : "")" }))")
     check(Array(titles[replace...]) == Array(plain[plainReplace...]),
           "fill menu: the Replace group and everything after it are drawn as without Fill")
@@ -3180,7 +3181,7 @@ extension Harness {
   }
 
   /// The Other track (3) with `fill {chords 3}`: its Fill submenu holds "Lead line" then "Bass line" (no "as before",
-  /// no divider); Lead line the lead rows with the Arpeggio submenu of directions; Bass line the nine bass rows, then
+  /// no divider); Lead line the lead rows with the Arpeggio submenu of directions; Bass line the ten bass rows, then
   /// the Walking note last.
   func checkGenerateFillOther() {
     print("  -- Fill on the Other track")
@@ -3191,11 +3192,11 @@ extension Harness {
           "fill other: \"Fill the 3 empty chords\" holds Lead line then Bass line (\(fill?.items.map(\.title) ?? []))")
     let lead = submenu(fill, "Lead line")?.items.filter { !$0.isSeparatorItem }.map(\.title) ?? []
     let arpeggio = submenu(submenu(fill, "Lead line"), "Arpeggio")?.items.map(\.title) ?? []
-    check(lead == ["Motif", "Pentatonic riff", "Held tone", "Colour tone", "Guide tones", "Arpeggio", "Stepwise",
-                   "Follow feel"] && arpeggio == ["Up", "Down", "Up and down", "Broken"],
+    check(lead == ["Motif", "Pentatonic riff", "Held tone", "Keep a note", "Colour tone", "Guide tones", "Arpeggio",
+                   "Stepwise", "Follow feel"] && arpeggio == ["Up", "Down", "Up and down", "Broken"],
           "fill other: Lead line holds the lead rows, the Arpeggio submenu its directions (\(lead), \(arpeggio))")
     let bass = submenu(fill, "Bass line")?.items.filter { !$0.isSeparatorItem }.map(\.title) ?? []
     check(bass == Self.bassMenuTitles + [GenerateOptions.walkingNote(loop: true)],
-          "fill other: Bass line holds the nine bass rows, then the Walking note last (\(bass))")
+          "fill other: Bass line holds the ten bass rows, then the Walking note last (\(bass))")
   }
 }

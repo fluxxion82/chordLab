@@ -18,6 +18,7 @@
 #include "doctest.h"
 #include "follow_cases.h"
 #include "golden_file.h"
+#include "keep_note_cases.h"
 
 #include "chordlab/chord.h"
 #include "chordlab/document.h"
@@ -58,7 +59,7 @@ Chord chordOf(PitchClass root, const char* typeId) {
     return Chord{root, &chordType(typeId)};
 }
 
-/// Every top-level member of a snapshot, as documented in json_api.h (39 of them). A contract change updates
+/// Every top-level member of a snapshot, as documented in json_api.h (40 of them). A contract change updates
 /// this list and the fixtures together: the snapshot's key set must equal it, so an undocumented key and a
 /// missing documented one both fail.
 const std::set<std::string> kSnapshotKeys = {
@@ -69,7 +70,7 @@ const std::set<std::string> kSnapshotKeys = {
     "applied",        "transposeWithKey", "keyHintSeen",    "feel",           "meter",
     "feelLimited",    "midiThru",       "selectedEventIds", "newChordBeats", "ticksPerBeat",
     "revision",       "tracks",         "chordsMuted",  "chordsSolo",     "chordsAudible",
-    "noteSelection",  "trackLimits",    "fit"};
+    "noteSelection",  "trackLimits",    "fit",          "hint"};
 
 void checkSnapshotShape(const std::string& text) {
     const json j = json::parse(text);
@@ -283,31 +284,77 @@ DocumentStore fillFixtureStore() {
     return store;
 }
 
-}  // namespace
-
-TEST_CASE("golden fixtures: snapshots and state match the committed files byte for byte") {
-    const std::string empty = homeEmpty();
-    const std::string home = homeProgression();
-    const std::string browsing = browsingProgression();
-    const std::string state = stateProgression();
-    const std::string stateWithFeel = stateFeel();
-    const std::string snapshotWithFeel = snapshotFeel();
-    const std::string stateWithTracks = stateTracks();
-    const std::string snapshotWithTracks = snapshotTracks();
-    const std::string snapshotWithFit = snapshotFit();
-
-    checkGolden("snapshot-home-empty.json", empty);
-    checkGolden("snapshot-home-progression.json", home);
-    checkGolden("snapshot-browsing-progression.json", browsing);
-    checkGolden("state-progression.json", state);
-    checkGolden("state-feel.json", stateWithFeel);
-    checkGolden("snapshot-feel.json", snapshotWithFeel);
-    checkGolden("state-tracks.json", stateWithTracks);
-    checkGolden("snapshot-tracks.json", snapshotWithTracks);
-    checkGolden("snapshot-fit.json", snapshotWithFit);
+DocumentStore keepANoteFixtureStore() {
+    DocumentStore store;
+    for (const Chord& chord : keep_note_cases::axis()) store.appendChord(chord, 4.0);
+    for (const Chord& chord : keep_note_cases::filterHouse()) store.appendChord(chord, 4.0);
+    REQUIRE(store.addSection(0, "Verse") == 1);
+    REQUIRE(store.addSection(4, "Chorus") == 2);
+    REQUIRE(store.addTrack(TrackRole::Bass) == 1);
+    REQUIRE(store.addTrack(TrackRole::Lead) == 2);
+    REQUIRE(store.addTrack(TrackRole::Other) == 3);
+    REQUIRE(store.generateBass(1, BassPattern::KeepANote, {1, 2, 3, 4}));
+    REQUIRE(store.generateLead(2, LeadPattern::KeepANote, {}));
+    store.setNoteSelection(kNoTrackId, {});
+    return store;
 }
 
-// Each in a test case of its own, so that it is written alone: CHORDLAB_UPDATE_FIXTURES=1 with -tc naming exactly one.
+}  // namespace
+
+// Regenerate one snapshot at a time without writing any state files.
+TEST_CASE("golden fixtures: snapshot-home-empty.json matches the committed file byte for byte") {
+    checkGolden("snapshot-home-empty.json", homeEmpty());
+}
+
+TEST_CASE("golden fixtures: snapshot-home-progression.json matches the committed file byte for byte") {
+    checkGolden("snapshot-home-progression.json", homeProgression());
+}
+
+TEST_CASE("golden fixtures: snapshot-browsing-progression.json matches the committed file byte for byte") {
+    checkGolden("snapshot-browsing-progression.json", browsingProgression());
+}
+
+TEST_CASE("golden fixtures: snapshot-feel.json matches the committed file byte for byte") {
+    checkGolden("snapshot-feel.json", snapshotFeel());
+}
+
+TEST_CASE("golden fixtures: snapshot-tracks.json matches the committed file byte for byte") {
+    checkGolden("snapshot-tracks.json", snapshotTracks());
+}
+
+TEST_CASE("golden fixtures: snapshot-fit.json matches the committed file byte for byte") {
+    checkGolden("snapshot-fit.json", snapshotFit());
+}
+
+TEST_CASE("golden fixtures: states match the committed files byte for byte") {
+    checkGolden("state-progression.json", stateProgression());
+    checkGolden("state-feel.json", stateFeel());
+    checkGolden("state-tracks.json", stateTracks());
+}
+
+TEST_CASE("golden fixtures: snapshot-keep-a-note.json matches the committed file byte for byte") {
+    const std::string text = snapshotOf(keepANoteFixtureStore());
+    const json snap = json::parse(text);
+    REQUIRE(snap.at("hint").is_null());
+    const json& verse = snap.at("sections").at(0).at("hint");
+    REQUIRE(verse.at("kind") == "swap");
+    REQUIRE(verse.at("eventId") == 2);
+    REQUIRE(verse.at("from").at("symbol") == "G");
+    REQUIRE(verse.at("to").at("symbol") == "Gsus4");
+    REQUIRE(verse.at("note").at("name") == "C");
+    const json& chorus = snap.at("sections").at(1).at("hint");
+    REQUIRE(chorus.at("kind") == "shared");
+    REQUIRE(chorus.at("note").at("name") == "E");
+    const json& tracks = snap.at("tracks");
+    REQUIRE(tracks.size() == 3);
+    const json held = {{"pattern", "keepANote"}, {"family", "lead"}, {"take", 0}, {"takeCount", 2}};
+    REQUIRE(tracks.at(0).at("fill").at("chords") == 5);
+    REQUIRE(tracks.at(0).at("fill").at("keepANote") == true);
+    REQUIRE(tracks.at(1).at("fill") == json{{"chords", 1}, {"keepANote", false}, {"as", held}});
+    REQUIRE_FALSE(tracks.at(2).contains("fill"));
+    checkGolden("snapshot-keep-a-note.json", text);
+}
+
 TEST_CASE("golden fixtures: snapshot-generated.json matches the committed file byte for byte") {
     checkGolden("snapshot-generated.json", snapshotGenerated());
 }
@@ -321,11 +368,11 @@ TEST_CASE("golden fixtures: snapshot-fill.json matches the committed file byte f
     checkGolden("snapshot-fill.json", text);
     const json tracks = json::parse(text).at("tracks");
     REQUIRE(tracks.size() == 4);
-    CHECK(tracks.at(0).at("fill") == json{{"chords", 2},
+    CHECK(tracks.at(0).at("fill") == json{{"chords", 2}, {"keepANote", true},
                                           {"as", {{"family", "bass"}, {"pattern", "walking"}, {"take", 0}, {"takeCount", 12}}}});
-    CHECK(tracks.at(1).at("fill") == json{{"chords", 2},
+    CHECK(tracks.at(1).at("fill") == json{{"chords", 2}, {"keepANote", true},
                                           {"as", {{"family", "lead"}, {"pattern", "motif"}, {"take", 2}, {"takeCount", 64}}}});
-    CHECK(tracks.at(2).at("fill") == json{{"chords", 4}});
+    CHECK(tracks.at(2).at("fill") == json{{"chords", 4}, {"keepANote", true}});
     CHECK_FALSE(tracks.at(3).contains("fill"));
 }
 
@@ -441,7 +488,8 @@ TEST_CASE("golden fixtures: the generated fixture's recent lists, newest first, 
 
 TEST_CASE("golden fixtures: generated snapshots carry the documented top-level keys") {
     for (const std::string& text : {homeEmpty(), homeProgression(), browsingProgression(), snapshotFeel(),
-                                    snapshotTracks(), snapshotFit(), snapshotGenerated(), snapshotOf(contraryStore())}) {
+                                    snapshotTracks(), snapshotFit(), snapshotGenerated(), snapshotOf(contraryStore()),
+                                    snapshotOf(fillFixtureStore()), snapshotOf(keepANoteFixtureStore())}) {
         checkSnapshotShape(text);
     }
     const json empty = json::parse(homeEmpty());

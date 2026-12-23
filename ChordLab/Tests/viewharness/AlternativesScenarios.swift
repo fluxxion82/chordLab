@@ -6,7 +6,8 @@ import SwiftUI
 /// One editor state on a stub shell that plays the plug-in for Try another chord: it keeps a document (the home
 /// progression, event 4 made G so the engine's G fixture fits), answers a selection or a `replaceChord` with a new
 /// snapshot inside the send, and an alternatives request with `answer` (by default the engine's G-in-C-major fixture,
-/// re-aimed at the asked event's chord, request and the document's revision).
+/// re-aimed at the asked event's chord, request and the document's revision). Keep a note's modes hand it a document of
+/// their own (`KeepHintScenarios.swift`).
 @MainActor final class AlternativesRig {
   let state: ChordLabState
   let shell = ShellStub()
@@ -15,9 +16,12 @@ import SwiftUI
   var document: [String: Any]
   /// The reply to an alternatives request; nil stays silent.
   var answer: ((ShellStub.Message) -> Data?)?
+  /// Whether a selection comes back as a new revision. The engine's does not; the modes on `document` say so, since a
+  /// hint's opening compares the revision after its own selection (keep a note plan D23, Task 8).
+  private let selectionMovesRevision: Bool
 
-  init(_ h: Harness, selection: [Int] = [1], lineage: String = "doc-1") {
-    harness = h
+  /// The rig on the home progression with chords `selection` selected.
+  convenience init(_ h: Harness, selection: [Int] = [1], lineage: String = "doc-1") {
     var object = try! JSONSerialization.jsonObject(with: h.data("snapshot-home-progression.json")) as! [String: Any]
     var events = object["events"] as! [[String: Any]]
     for i in events.indices where events[i]["id"] as? Int == 4 {
@@ -29,6 +33,13 @@ import SwiftUI
     object["events"] = events
     object["selectedEventIds"] = selection
     object["selectedEventId"] = selection.last.map { $0 as Any } ?? NSNull()
+    self.init(h, document: object, selectionMovesRevision: true, lineage: lineage)
+  }
+
+  /// The rig on `document`, a whole snapshot object.
+  init(_ h: Harness, document object: [String: Any], selectionMovesRevision: Bool, lineage: String = "doc-1") {
+    harness = h
+    self.selectionMovesRevision = selectionMovesRevision
     document = object
     let shell = self.shell
     state = ChordLabState(sendCommand: { tag, data in shell.receive(tag: tag, data: data) },
@@ -91,9 +102,9 @@ import SwiftUI
     return names[((root % 12) + 12) % 12] + suffix
   }
 
-  /// Pushes the document as the next revision.
-  func push() {
-    document["revision"] = ((document["revision"] as? Int) ?? 10) + 1
+  /// Pushes the document, as the next revision unless told otherwise.
+  func push(movesRevision: Bool = true) {
+    if movesRevision { document["revision"] = ((document["revision"] as? Int) ?? 10) + 1 }
     state.applySnapshot(json: try! JSONSerialization.data(withJSONObject: document))
   }
 
@@ -118,10 +129,9 @@ import SwiftUI
 
   /// The selection made `ids` (anchor last), pushed.
   func select(_ ids: [Int]) {
-    edit { object in
-      object["selectedEventIds"] = ids
-      object["selectedEventId"] = ids.last.map { $0 as Any } ?? NSNull()
-    }
+    document["selectedEventIds"] = ids
+    document["selectedEventId"] = ids.last.map { $0 as Any } ?? NSNull()
+    push(movesRevision: selectionMovesRevision)
   }
 
   /// The shell's answer to a command: a selection or a replacement applied, answered with the snapshot.
@@ -193,7 +203,8 @@ extension Harness {
   /// An accessibility Use built now and run at once.
   func useNow(_ rig: AlternativesRig, index: Int, serial: Int) {
     let drawn = rig.state.alternativesUseCapture
-    rig.state.useAlternativeRow(index: index, serial: serial, drawnOn: drawn.chord, epoch: drawn.epoch)
+    rig.state.useAlternativeRow(index: index, serial: serial, drawnOn: drawn.chord, epoch: drawn.epoch,
+                                requiredRevision: nil)
   }
 
   /// A button-up after `held` seconds.
@@ -335,7 +346,7 @@ extension Harness {
     // A quick click on Em (row 4).
     var token: Int?
     let swap = commands(rig.shell) {
-      token = rig.state.pressAlternativeRow(index: 4, serial: opening.serial)
+      token = rig.state.pressAlternativeRow(index: 4, serial: opening.serial, requiredRevision: nil)
       if let token { rig.state.releaseAlternativeRow(altUp(0.1), token: token) }
     }
     check(token != nil, "the press on Em started")
@@ -344,7 +355,7 @@ extension Harness {
     check(after.serial == opening.serial && after.answer == opening.answer, "the same opening, its frozen list")
     check(rig.state.alternativesCurrentRow(after) == 4, "Em is current")
     let again = commands(rig.shell) {
-      if let t = rig.state.pressAlternativeRow(index: 4, serial: after.serial) {
+      if let t = rig.state.pressAlternativeRow(index: 4, serial: after.serial, requiredRevision: nil) {
         rig.state.releaseAlternativeRow(altUp(0.1), token: t)
       }
     }
@@ -356,7 +367,7 @@ extension Harness {
     rig.setChord(4, root: 4, type: "min")   // redo
     check(rig.state.alternatives.map { rig.state.alternativesCurrentRow($0) } == 4, "redo marks Em")
     let back = commands(rig.shell) {
-      if let t = rig.state.pressAlternativeRow(index: 0, serial: after.serial) {
+      if let t = rig.state.pressAlternativeRow(index: 0, serial: after.serial, requiredRevision: nil) {
         rig.state.releaseAlternativeRow(altUp(0.2), token: t)
       }
     }
@@ -375,7 +386,7 @@ extension Harness {
   func checkAlternativesGestureAcrossEdit() {
     let rig = AlternativesRig(self, selection: [4])
     guard let opening = openAlternatives(rig) else { return check(false, "the list is presented") }
-    guard let token = rig.state.pressAlternativeRow(index: 4, serial: opening.serial) else {
+    guard let token = rig.state.pressAlternativeRow(index: 4, serial: opening.serial, requiredRevision: nil) else {
       return check(false, "the press on Em started")
     }
     rig.setChord(4, root: 5, type: "maj")   // changed elsewhere while held
@@ -385,7 +396,7 @@ extension Harness {
     let sent = commands(rig.shell) { rig.state.releaseAlternativeRow(altUp(0.1), token: token) }
     check(sent.isEmpty, "the quick release after the edit sends nothing (\(sent))")
     let next = commands(rig.shell) {
-      if let t = rig.state.pressAlternativeRow(index: 4, serial: opening.serial) {
+      if let t = rig.state.pressAlternativeRow(index: 4, serial: opening.serial, requiredRevision: nil) {
         rig.state.releaseAlternativeRow(altUp(0.1), token: t)
       }
     }
@@ -395,7 +406,7 @@ extension Harness {
     // press lost its chord at the first different snapshot, so nothing swaps; the list stays, one Stop.
     rig.setChord(4, root: 7, type: "maj")
     rig.shell.clear()
-    guard let held = rig.state.pressAlternativeRow(index: 4, serial: opening.serial) else {
+    guard let held = rig.state.pressAlternativeRow(index: 4, serial: opening.serial, requiredRevision: nil) else {
       return check(false, "the press on Em started on G")
     }
     rig.setChord(4, root: 5, type: "maj")
@@ -407,7 +418,7 @@ extension Harness {
     check(heldStops.count == 1 && rig.previews.filter { $0["on"] as? Bool == false }.count == 1,
           "exactly one preview Stop (\(rig.previews))")
     let after = commands(rig.shell) {
-      if let t = rig.state.pressAlternativeRow(index: 4, serial: opening.serial) {
+      if let t = rig.state.pressAlternativeRow(index: 4, serial: opening.serial, requiredRevision: nil) {
         rig.state.releaseAlternativeRow(altUp(0.1), token: t)
       }
     }
@@ -419,7 +430,7 @@ extension Harness {
     guard let opening = openAlternatives(rig) else { return check(false, "the list is presented") }
     rig.state.recording = true
     rig.shell.clear()
-    guard let token = rig.state.pressAlternativeRow(index: 4, serial: opening.serial) else {
+    guard let token = rig.state.pressAlternativeRow(index: 4, serial: opening.serial, requiredRevision: nil) else {
       return check(false, "the press on Em started")
     }
     let starts = rig.previews.filter { $0["on"] as? Bool == true }
@@ -439,14 +450,14 @@ extension Harness {
           "a second release of the same token does nothing")
     // Exactly 0.35 s is a hold, as Fit.
     let edge = commands(rig.shell) {
-      if let t = rig.state.pressAlternativeRow(index: 4, serial: opening.serial) {
+      if let t = rig.state.pressAlternativeRow(index: 4, serial: opening.serial, requiredRevision: nil) {
         rig.state.releaseAlternativeRow(altUp(0.35), token: t)
       }
     }
     check(edge.isEmpty, "a release at exactly 0.35 s swaps nothing")
     // Out of range, another serial, while following: no press.
-    check(rig.state.pressAlternativeRow(index: 8, serial: opening.serial) == nil, "no press out of range")
-    check(rig.state.pressAlternativeRow(index: 1, serial: opening.serial + 1) == nil, "no press for another opening")
+    check(rig.state.pressAlternativeRow(index: 8, serial: opening.serial, requiredRevision: nil) == nil, "no press out of range")
+    check(rig.state.pressAlternativeRow(index: 1, serial: opening.serial + 1, requiredRevision: nil) == nil, "no press for another opening")
   }
 
   func checkAlternativesClose() {
@@ -471,7 +482,7 @@ extension Harness {
     for (what, close) in closers {
       let rig = AlternativesRig(self, selection: [4])
       guard let opening = openAlternatives(rig) else { check(false, "\(what): the list is presented"); continue }
-      guard let token = rig.state.pressAlternativeRow(index: 4, serial: opening.serial) else {
+      guard let token = rig.state.pressAlternativeRow(index: 4, serial: opening.serial, requiredRevision: nil) else {
         check(false, "\(what): the press on Em started"); continue
       }
       rig.shell.clear()
@@ -513,11 +524,11 @@ extension Harness {
     let blockMenu: (Int) -> NSMenu?
   }
 
-  func alternativesEditor(_ rig: AlternativesRig) -> AlternativesEditor {
+  func alternativesEditor(_ rig: AlternativesRig, size: CGSize = CGSize(width: 900, height: 800),
+                          dynamicType: DynamicTypeSize = .large) -> AlternativesEditor {
     let probe = FrameProbe()
-    let size = CGSize(width: 900, height: 800)
-    let (host, window) = render(editorRoot(rig.state, defaults: MemoryDefaults(), probe: probe, size: size), size: size,
-                                probe: probe)
+    let root = editorRoot(rig.state, defaults: MemoryDefaults(), probe: probe, size: size).dynamicTypeSize(dynamicType)
+    let (host, window) = render(root, size: size, probe: probe)
     let settled = { [unowned self] in self.settle(host, probe: probe); self.drainMainQueue() }
     let menu: (Int) -> NSMenu? = { [unowned self] id in
       guard let block = probe.frames["block.\(id)"] else { return nil }
@@ -837,23 +848,34 @@ extension Harness {
     check(fullFrames["alternatives.empty"] == nil, "a full list has no defensive line")
   }
 
+  /// Row `index` of the open list as the popover draws it now, and its callbacks from the popover's own factory (keep a
+  /// note plan D26a), so that everything a row passes on is under test; nil without a list or such a row.
+  func drawnRow(_ state: ChordLabState, index: Int) -> (row: AlternativeDisplayRow,
+                                                        callbacks: AlternativesPopoverView.RowCallbacks)? {
+    guard let opening = state.alternatives,
+          let row = state.alternativesSections(opening).flatMap(\.rows).first(where: { $0.index == index }) else {
+      return nil
+    }
+    return (row, AlternativesPopoverView.callbacks(for: row, opening: opening, state: state))
+  }
+
   /// A row's mouse view configured as the popover configures it, in an offscreen window at a known place.
   @MainActor final class AlternativesMouseRig {
     let window: NSWindow
     let view: PressRowMouseNSView
-    init(_ rig: AlternativesRig, index: Int, serial: Int) {
+    init(_ callbacks: AlternativesPopoverView.RowCallbacks) {
       window = NSWindow(contentRect: CGRect(x: -30000, y: -30000, width: 400, height: 300), styleMask: [.borderless],
                         backing: .buffered, defer: false)
       window.isReleasedWhenClosed = false
       view = PressRowMouseNSView(frame: CGRect(x: 0, y: 0, width: 200, height: 30))
-      AlternativesPopoverView.configure(view, index: index, serial: serial, state: rig.state)
+      AlternativesPopoverView.configure(view, callbacks: callbacks)
       window.contentView?.addSubview(view)
     }
   }
 
   func checkAlternativesMouse() {
     let rig = AlternativesRig(self, selection: [4])
-    guard let opening = openAlternatives(rig) else { return check(false, "the list opened") }
+    guard openAlternatives(rig) != nil else { return check(false, "the list opened") }
     let inside = CGPoint(x: 100, y: 300 - 15)    // the window's top-left coordinates: inside the view
     let outside = CGPoint(x: 300, y: 300 - 15)
     func starts() -> [Int] { rig.previews.filter { $0["on"] as? Bool == true }.compactMap { $0["id"] as? Int } }
@@ -863,7 +885,8 @@ extension Harness {
     /// matching Stop, no keep-alive is left, and exactly `replaces` commands went.
     func run(_ what: String, index: Int = 4, replaces: Int = 0, _ body: (AlternativesMouseRig, NSWindow) -> Void) {
       rig.shell.clear()
-      let mouse = AlternativesMouseRig(rig, index: index, serial: rig.state.alternatives?.serial ?? opening.serial)
+      guard let drawn = drawnRow(rig.state, index: index) else { return check(false, "\(what): row \(index) is drawn") }
+      let mouse = AlternativesMouseRig(drawn.callbacks)
       body(mouse, mouse.window)
       let started = starts(), stopped = stops()
       check(started.allSatisfy { id in stopped.filter { $0 == id }.count == 1 } && stopped.count == started.count,
@@ -960,8 +983,7 @@ extension Harness {
     let rig = AlternativesRig(self, selection: [4])
     guard let opening = openAlternatives(rig), let result = opening.answer else { return check(false, "the list opened") }
     func actions(_ index: Int) -> [(name: String, run: () -> Void)] {
-      guard let open = rig.state.alternatives else { return [] }
-      return AlternativesPopoverView.accessibilityActions(index: index, opening: open, state: rig.state)
+      drawnRow(rig.state, index: index)?.callbacks.actions ?? []
     }
     check(actions(0).map(\.name) == ["Hear"], "the current row offers Hear and no Use (\(actions(0).map(\.name)))")
     check(actions(4).map(\.name) == ["Hear", "Use"], "Em offers Hear and Use (\(actions(4).map(\.name)))")
@@ -980,7 +1002,7 @@ extension Harness {
     // Hear, then another press before its end: the other press ends it; its late end does nothing.
     rig.shell.clear()
     actions(4).first { $0.name == "Hear" }?.run()
-    let token = rig.state.pressAlternativeRow(index: 2, serial: opening.serial)
+    let token = rig.state.pressAlternativeRow(index: 2, serial: opening.serial, requiredRevision: nil)
     RunLoop.main.run(until: Date().addingTimeInterval(ChordLabState.alternativesHearSeconds + 0.3))
     check(rig.state.heldCellId == "alt-\(opening.serial)-2", "Hear's late end leaves the newer press held")
     if let token { rig.state.releaseAlternativeRow(altUp(0.5), token: token) }

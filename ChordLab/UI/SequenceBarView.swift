@@ -29,6 +29,9 @@ import SwiftUI
 ///   then "Try another chord…" (the alternatives list, `AlternativesPopoverView`, hung on a presenter with the
 ///   block's bounds), then the voicing choices and "Voicing…" for the popover. A chord with its own voicing wears a "manual"
 ///   badge at the top right.
+/// Where each block is in the strip's viewport is kept in `ChordLabState.stripFrames`, and a chord that a hint about
+/// keeping a note opens the list on is scrolled into view first (`ChordLabState.alternativesScroll`; keep a note plan
+/// D23).
 /// The sections (P2-D6) sit in a header row above the blocks (`SectionsHeaderView`, in the same scroll
 /// and geometry), and a thin line through the block row marks each section's start.
 ///
@@ -101,6 +104,15 @@ struct SequenceBarView: View {
     var offset: CGFloat
   }
 
+  /// A block's identity in the scroll view (keep a note plan D23): a type of its own, since the section lines and the
+  /// alternatives' presenter are identified by bare integers in the same content.
+  struct BlockScrollId: Hashable {
+    let eventId: Int
+  }
+
+  /// The strip's viewport as a coordinate space: a block's frame in it says whether the block can be seen.
+  static let viewportSpace = "chordlab.sequenceBar.viewport"
+
   @GestureState private var resize: Resize?
   @GestureState private var move: Move?
   /// The block whose handle is under the mouse, if any: suppresses its tip and asks for the resize cursor.
@@ -140,55 +152,72 @@ struct SequenceBarView: View {
       let keptEndX = max(layout.endX, resize?.startEndX ?? 0)
       let contentWidth = SequenceGeometry.contentWidth(visible: geometry.size.width, endX: keptEndX,
                                                        slackBeats: RulerMarks.barBeats(meter), pxPerBeat: Self.pxPerBeat)
-      ScrollView(.horizontal) {
-        ZStack(alignment: .topLeading) {
-          VStack(alignment: .leading, spacing: Self.rowSpacing) {
-            SectionsHeaderView(sections: sections, layout: layout, width: contentWidth)
-            tensionCurve(layout: layout, width: contentWidth)
-            ZStack(alignment: .leading) {
-              Color.clear
-                .frame(width: contentWidth, height: Self.blockHeight)
-                .contentShape(Rectangle())
-                .onTapGesture {                                // click the empty strip: deselect
-                  state.targetChords()
-                  state.select(.none)
+      ScrollViewReader { scroller in
+        ScrollView(.horizontal) {
+          ZStack(alignment: .topLeading) {
+            VStack(alignment: .leading, spacing: Self.rowSpacing) {
+              SectionsHeaderView(sections: sections, layout: layout, width: contentWidth)
+              tensionCurve(layout: layout, width: contentWidth)
+              ZStack(alignment: .leading) {
+                Color.clear
+                  .frame(width: contentWidth, height: Self.blockHeight)
+                  .contentShape(Rectangle())
+                  .onTapGesture {                                // click the empty strip: deselect
+                    state.targetChords()
+                    state.select(.none)
+                  }
+                HStack(spacing: 0) {
+                  ForEach(Array(events.enumerated()), id: \.element.id) { index, event in
+                    block(event, frame: layout.frames[index])
+                      .probeFrame("block.\(event.id)")
+                      .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.viewportSpace)) } action: {
+                        state.stripFrames.frames[event.id] = $0
+                      }
+                      .onDisappear { state.stripFrames.frames[event.id] = nil }
+                      .id(BlockScrollId(eventId: event.id))
+                  }
                 }
-              HStack(spacing: 0) {
-                ForEach(Array(events.enumerated()), id: \.element.id) { index, event in
-                  block(event, frame: layout.frames[index])
-                    .probeFrame("block.\(event.id)")
+                alternativesPresenter(layout: layout)
+                ForEach(sections.filter { $0.firstEventIndex > 0 && layout.frames.indices.contains($0.firstEventIndex) }) { section in
+                  Rectangle()
+                    .fill(Color.white.opacity(0.55))
+                    .frame(width: 1, height: Self.blockHeight)
+                    .offset(x: layout.frames[section.firstEventIndex].x)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+                if events.isEmpty {
+                  Text("Drag chords here")
+                    .foregroundStyle(.gray)
+                    .frame(width: geometry.size.width, height: Self.blockHeight)
+                    .allowsHitTesting(false)
                 }
               }
-              alternativesPresenter(layout: layout)
-              ForEach(sections.filter { $0.firstEventIndex > 0 && layout.frames.indices.contains($0.firstEventIndex) }) { section in
-                Rectangle()
-                  .fill(Color.white.opacity(0.55))
-                  .frame(width: 1, height: Self.blockHeight)
-                  .offset(x: layout.frames[section.firstEventIndex].x)
-                  .allowsHitTesting(false)
-                  .accessibilityHidden(true)
-              }
-              if events.isEmpty {
-                Text("Drag chords here")
-                  .foregroundStyle(.gray)
-                  .frame(width: geometry.size.width, height: Self.blockHeight)
-                  .allowsHitTesting(false)
-              }
+              ruler(width: contentWidth, endX: layout.endX)
             }
-            ruler(width: contentWidth, endX: layout.endX)
+            if let beat = playheadBeat {
+              Rectangle()
+                .fill(Color.white)
+                .frame(width: 2, height: SectionsHeaderView.height + Self.curveHeight + Self.blockHeight + Self.rulerHeight
+                                         + 3 * Self.rowSpacing)
+                .offset(x: SequenceGeometry.x(ofBeat: beat, pxPerBeat: Self.pxPerBeat) - 1)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
           }
-          if let beat = playheadBeat {
-            Rectangle()
-              .fill(Color.white)
-              .frame(width: 2, height: SectionsHeaderView.height + Self.curveHeight + Self.blockHeight + Self.rulerHeight
-                                       + 3 * Self.rowSpacing)
-              .offset(x: SequenceGeometry.x(ofBeat: beat, pxPerBeat: Self.pxPerBeat) - 1)
-              .allowsHitTesting(false)
-              .accessibilityHidden(true)
-          }
+          .padding(.vertical, 6)
+          .padding(.horizontal, 4)
         }
-        .padding(.vertical, 6)
-        .padding(.horizontal, 4)
+        .coordinateSpace(name: Self.viewportSpace)
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { state.stripFrames.viewport = $0 }
+        .onChange(of: state.alternativesScroll) { _, wanted in
+          // A hint's chord, before its list opens: at once, not animated, no further than it takes; one wider than the
+          // strip by its leading edge, since it could show its middle already.
+          guard let wanted, let index = events.firstIndex(where: { $0.id == wanted.eventId }),
+                layout.frames.indices.contains(index) else { return }
+          scroller.scrollTo(BlockScrollId(eventId: wanted.eventId),
+                            anchor: layout.frames[index].width > geometry.size.width ? .leading : nil)
+        }
       }
     }
     .frame(height: Self.height)
@@ -202,7 +231,10 @@ struct SequenceBarView: View {
       return true
     } isTargeted: { dropTargeted = $0 }
     .onChange(of: wantsResizeCursor) { _, on in setResizeCursor(on) }
-    .onDisappear { setResizeCursor(false) }
+    .onDisappear {
+      setResizeCursor(false)
+      state.stripFrames.empty()
+    }
     .onChange(of: state.snapshot) { _, snapshot in
       // The voicing popover belongs to a chord: removed or undone away, the popover goes with it.
       if let id = voicingPopoverId, snapshot?.events.contains(where: { $0.id == id }) != true {

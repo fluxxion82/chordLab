@@ -10,7 +10,9 @@ import SwiftUI
 /// Everything drawn comes from the opening's frozen answer (`AlternativesOpening.answer`) through
 /// `ChordLabState.alternativesSections` (`AlternativesModel.sections`): the rows, their text and the current mark; the
 /// view computes no row and no sentence. The rows stay those of the chord the list was opened for; a swap, an undo or a
-/// redo only moves the mark. Its width is fixed at `width`, sentences wrap.
+/// redo only moves the mark. Two lines about keeping a note come from the live snapshot instead (keep a note design K11,
+/// K12), and go or move with it while the list is open: "Every chord has E." once above the rows, and "Keeps C in every
+/// chord." under the sentence of the one row that would. Its width is fixed at `width`, sentences wrap.
 ///
 /// Rows take their own mouse handling (`PressRowMouseView`, as the fit list's): press and hold to hear a row, a quick
 /// click (under 0.35 s) swaps the block's chord for it, the list stays open. Escape closes it where Escape reaches it; a
@@ -48,6 +50,14 @@ struct AlternativesPopoverView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
+      if let shared = state.alternativesSharedLine(opening) {
+        Text(shared.sentence)
+          .font(.system(size: 10 * Self.textScale(typeSize))).foregroundStyle(.tertiary)
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .probeFrame("alternatives.shared", text: shared.sentence)
+          .accessibilityLabel(shared.spoken)
+      }
       ForEach(state.alternativesSections(opening), id: \.group) { section in
         VStack(alignment: .leading, spacing: 2) {
           if let heading = section.heading {
@@ -80,38 +90,57 @@ struct AlternativesPopoverView: View {
 
   /// One row with its mouse view over it and its accessibility actions.
   private func rowView(_ row: AlternativeDisplayRow) -> some View {
-    let actions = Self.accessibilityActions(index: row.index, opening: opening, state: state)
+    let callbacks = Self.callbacks(for: row, opening: opening, state: state)
     return AlternativeRowView(row: row,
                               isPressed: state.heldCellId == AlternativesModel.previewId(serial: opening.serial,
                                                                                          index: row.index),
-                              actions: actions, scale: Self.textScale(typeSize))
-      .overlay(PressRowMouseView(press: Self.pressAction(index: row.index, serial: opening.serial, state: state),
-                                 release: Self.releaseAction(state: state))
+                              actions: callbacks.actions, scale: Self.textScale(typeSize))
+      .overlay(PressRowMouseView(press: callbacks.press, release: callbacks.release)
         .accessibilityHidden(true))
       .probeFrame("alternatives.row.\(row.index)")
   }
 
+  /// Everything a row can do, made from the row as it was drawn (keep a note plan D26a).
+  struct RowCallbacks {
+    /// The press its mouse view makes, answering the press's token, and the release it reports.
+    let press: @MainActor () -> Int?
+    let release: @MainActor (Int, PressRelease) -> Void
+    /// Its accessibility actions: Hear, and Use but on the current row.
+    let actions: [(name: String, run: () -> Void)]
+  }
+
+  /// The one place that says what a row passes on: its index, and with a keep line the revision that line was drawn at,
+  /// for the press and for Use alike. `rowView` hands the result to the drawn row; the harness takes it the same way.
+  @MainActor static func callbacks(for row: AlternativeDisplayRow, opening: AlternativesOpening,
+                                   state: ChordLabState) -> RowCallbacks {
+    RowCallbacks(press: pressAction(row, serial: opening.serial, state: state), release: releaseAction(state: state),
+                 actions: accessibilityActions(row, opening: opening, state: state))
+  }
+
   /// The press a row's mouse view makes (`ChordLabState.pressAlternativeRow`).
-  static func pressAction(index: Int, serial: Int, state: ChordLabState) -> @MainActor () -> Int? {
-    { [weak state] in state?.pressAlternativeRow(index: index, serial: serial) }
+  private static func pressAction(_ row: AlternativeDisplayRow, serial: Int,
+                                  state: ChordLabState) -> @MainActor () -> Int? {
+    { [weak state] in
+      state?.pressAlternativeRow(index: row.index, serial: serial, requiredRevision: row.keepsRevision)
+    }
   }
 
   /// The release a row's mouse view reports (`ChordLabState.releaseAlternativeRow`).
-  static func releaseAction(state: ChordLabState) -> @MainActor (Int, PressRelease) -> Void {
+  private static func releaseAction(state: ChordLabState) -> @MainActor (Int, PressRelease) -> Void {
     { [weak state] token, release in state?.releaseAlternativeRow(release, token: token) }
   }
 
-  /// Hands `view` the callbacks a row's `PressRowMouseView` gives it: the harness drives exactly these.
-  @MainActor static func configure(_ view: PressRowMouseNSView, index: Int, serial: Int, state: ChordLabState) {
-    view.press = pressAction(index: index, serial: serial, state: state)
-    view.release = releaseAction(state: state)
+  /// Hands `view` a row's callbacks, as its `PressRowMouseView` does: the harness drives exactly these.
+  @MainActor static func configure(_ view: PressRowMouseNSView, callbacks: RowCallbacks) {
+    view.press = callbacks.press
+    view.release = callbacks.release
   }
 
   /// A row's accessibility actions (D19): Hear (a short preview through the press's checks) on every row of a list
-  /// still open, and Use (the swap through a quick click's checks) on every row but the current one. Static so the
-  /// harness runs exactly these.
-  @MainActor static func accessibilityActions(index: Int, opening: AlternativesOpening,
-                                              state: ChordLabState) -> [(name: String, run: () -> Void)] {
+  /// still open, and Use (the swap through a quick click's checks) on every row but the current one.
+  @MainActor private static func accessibilityActions(_ row: AlternativeDisplayRow, opening: AlternativesOpening,
+                                                      state: ChordLabState) -> [(name: String, run: () -> Void)] {
+    let index = row.index
     guard state.alternatives?.serial == opening.serial, let live = state.alternatives,
           live.answer?.rows.indices.contains(index) == true else { return [] }
     var actions: [(name: String, run: () -> Void)] = [
@@ -121,7 +150,8 @@ struct AlternativesPopoverView: View {
       let drawn = state.alternativesUseCapture   // the chord drawn now (review round 1, finding 3)
       actions.append(("Use", { [weak state] in
         MainActor.assumeIsolated {
-          state?.useAlternativeRow(index: index, serial: opening.serial, drawnOn: drawn.chord, epoch: drawn.epoch)
+          state?.useAlternativeRow(index: index, serial: opening.serial, drawnOn: drawn.chord, epoch: drawn.epoch,
+                                   requiredRevision: row.keepsRevision)
         }
       }))
     }
@@ -129,13 +159,13 @@ struct AlternativesPopoverView: View {
   }
 }
 
-/// One row of the list (D19): the symbol and the numeral in their columns, the sentence (wrapping) with an outside
-/// row's caption under it, and the current row's "✓". The held row draws pressed. It takes no events:
+/// One row of the list (D19): the symbol and the numeral in their columns, the sentence (wrapping) with the keep line
+/// (keep a note design K11) and an outside row's caption under it, and the current row's "✓". The held row draws pressed. It takes no events:
 /// `PressRowMouseView` lies over it; it speaks as one element with the row's label and its actions.
 struct AlternativeRowView: View {
   let row: AlternativeDisplayRow
   var isPressed = false
-  /// Its accessibility actions (`AlternativesPopoverView.accessibilityActions`): Hear, and Use but on the current row.
+  /// Its accessibility actions (`AlternativesPopoverView.callbacks`): Hear, and Use but on the current row.
   var actions: [(name: String, run: () -> Void)] = []
   /// The list's text scale (`AlternativesPopoverView.textScale`): fonts and columns grow with it.
   var scale: CGFloat = 1
@@ -164,6 +194,13 @@ struct AlternativeRowView: View {
           .fixedSize(horizontal: false, vertical: true)
           .frame(maxWidth: .infinity, alignment: .leading)
           .probeFrame("alternatives.sentence.\(row.index)", text: row.sentence)
+        if let keeps = row.keeps {
+          Text(keeps)
+            .font(.system(size: 10 * scale)).foregroundStyle(.tertiary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .probeFrame("alternatives.keeps.\(row.index)", text: keeps)
+        }
         if let outside = row.outside {
           Text(outside)
             .font(.system(size: 10 * scale)).foregroundStyle(.tertiary)

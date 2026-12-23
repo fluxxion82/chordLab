@@ -1,8 +1,8 @@
 import Foundation
 
-/// One pattern of the bass generator (tracks design D16, generators design G10), in the Generate menu's order (the
-/// editor's own, not the engine's table order): the raw value is the engine's wire name (`bassPatternName`,
-/// engine/include/chordlab/json_api.h), `title` what the menu shows. Every pattern takes a `variation` (its take),
+/// One pattern of the bass generator (tracks design D16, generators design G10, keep a note design K1). The menu's
+/// order is `GenerateOptions.bassPatterns`, not the declaration's: the raw value is the engine's wire name
+/// (`bassPatternName`, engine/include/chordlab/json_api.h), `title` what the menu shows. Every pattern takes a `variation` (its take),
 /// which the engine reduces modulo the pattern's take count (generate takes design K8).
 enum BassPattern: String, CaseIterable, Identifiable {
   case roots
@@ -14,6 +14,7 @@ enum BassPattern: String, CaseIterable, Identifiable {
   case walking
   case followFeel
   case riff
+  case keepANote
 
   var id: String { rawValue }
 
@@ -29,14 +30,14 @@ enum BassPattern: String, CaseIterable, Identifiable {
     case .walking: return "Walking"
     case .followFeel: return "Follow feel"
     case .riff: return "Riff"
+    case .keepANote: return "Keep a note"
     }
   }
 }
 
-/// One pattern of the lead generator (tracks design D22, generators design G10), in the Generate menu's order: Motif
-/// first, the suggested starting point (D22: the default lead pattern), then the others in G10's order (the editor's
-/// own, not the engine's table order). The raw value is the engine's wire name (`leadPatternName`), `title` what the
-/// menu shows. Every pattern takes a `variation` (its take), which the engine reduces modulo the pattern's take count
+/// One pattern of the lead generator (tracks design D22, generators design G10, keep a note design K1). The menu's order
+/// is `GenerateOptions.leadPatterns`, not the declaration's. The raw value is the engine's wire name
+/// (`leadPatternName`), `title` what the menu shows. Every pattern takes a `variation` (its take), which the engine reduces modulo the pattern's take count
 /// (generate takes design K8).
 enum LeadPattern: String, CaseIterable, Identifiable {
   case motif
@@ -50,6 +51,7 @@ enum LeadPattern: String, CaseIterable, Identifiable {
   case arpeggioBroken
   case stepwise
   case followFeel
+  case keepANote
 
   var id: String { rawValue }
 
@@ -67,6 +69,7 @@ enum LeadPattern: String, CaseIterable, Identifiable {
     case .arpeggioBroken: return "Arpeggio, broken"
     case .stepwise: return "Stepwise"
     case .followFeel: return "Follow feel"
+    case .keepANote: return "Keep a note"
     }
   }
 
@@ -126,6 +129,9 @@ enum GeneratePattern: Hashable {
     case .lead(let pattern): return pattern.title
     }
   }
+
+  /// Whether it is Keep a note, of either family (keep a note design K1).
+  var keepsANote: Bool { self == .bass(.keepANote) || self == .lead(.keepANote) }
 
   /// The pattern a snapshot names by `family` and engine wire name (`TrackGeneratedJSON`, `TrackJSON.takes`): the
   /// same wire name in two families ("followFeel", "arpeggio") is two patterns. Nil for a family or a name this
@@ -361,11 +367,13 @@ struct GenerateEntry: Equatable, Identifiable {
   /// Arpeggio submenu.
   private var isPatternRow: Bool { kind == .pattern || kind == .fill }
 
-  /// " · take 3 of 16" for a shown take (counting from 1) of a pattern with more than one take; empty otherwise, so
-  /// a one-take pattern shows no number (generate takes design K2).
+  /// " · take 3 of 16" for a shown take (counting from 1) of a pattern with more than one take, after its name when it
+  /// has one (" · Held · take 1 of 2", keep a note plan D24); empty otherwise, so a one-take pattern shows no number
+  /// (generate takes design K2).
   private var takeSuffix: String {
     guard let shownTake, takeCount > 1 else { return "" }
-    return " · take \(shownTake + 1) of \(takeCount)"
+    let name = GenerateOptions.takeName(pattern, take: shownTake).map { " · \($0)" } ?? ""
+    return "\(name) · take \(shownTake + 1) of \(takeCount)"
   }
 
   /// What names the pattern in its menu item: inside the Arpeggio submenu (a Replace group's or Fill's) a lead
@@ -383,7 +391,8 @@ struct GenerateEntry: Equatable, Identifiable {
   }
 
   /// The full, self-describing text of the entry, from `shownTake`, never from `take` (plan clarification 9): the
-  /// pattern's title ("Arpeggio, down"); ticked "Stepwise · take 3 of 16" (just the title for a one-take pattern);
+  /// pattern's title ("Arpeggio, down"); ticked "Stepwise · take 3 of 16" (just the title for a one-take pattern; "Keep
+  /// a note · Held · take 1 of 2", its takes having names, keep a note plan D24, which no other form below shows);
   /// "again" "Write Stepwise take 3 again" ("Write Stepwise again" for a one-take pattern; a lead arpeggio's title
   /// closed by a comma, `againName`: "Write Arpeggio, down, take 3 again", "Write Arpeggio, down, again"); "Back to"
   /// "Back to Riff take 11" (generate takes design K14; "Back to Arpeggio, down, take 3"; only offered for a pattern
@@ -417,13 +426,15 @@ struct GenerateEntry: Equatable, Identifiable {
 
   /// What VoiceOver reads for the item (generate takes design K2): for the ticked entry "Stepwise, take 3 of 16,
   /// wrote the current notes" ("Stepwise, wrote the current notes" for a one-take pattern; inside the Arpeggio
-  /// submenu the direction names it); for the ticked Recent takes item its title, then ", wrote the current notes"
+  /// submenu the direction names it; a named take after the pattern, "Keep a note, Held, take 1 of 2, wrote the current
+  /// notes", keep a note plan D24); for the ticked Recent takes item its title, then ", wrote the current notes"
   /// ("Riff · take 12, wrote the current notes", K15); otherwise `menuTitle`.
   var accessibilityLabel: String {
     guard isTicked else { return menuTitle }
     if kind == .recent { return "\(title), wrote the current notes" }
     guard let shownTake, takeCount > 1 else { return "\(itemName), wrote the current notes" }
-    return "\(itemName), take \(shownTake + 1) of \(takeCount), wrote the current notes"
+    let name = GenerateOptions.takeName(pattern, take: shownTake).map { ", \($0)" } ?? ""
+    return "\(itemName)\(name), take \(shownTake + 1) of \(takeCount), wrote the current notes"
   }
 
   /// The command: `generateBass` for a bass pattern, `generateLead` for a lead one, with `variation` `take` (always:
@@ -565,7 +576,7 @@ struct GenerateMenu: Equatable {
 
 /// The roll toolbar's Generate menu (tracks design D14, D16, D22, plan Tasks 23 and 27; generators design G10, G11,
 /// G12; generate takes design K1-K8): the families a track's role offers (Bass → bass lines, Lead → lead lines,
-/// Other → both, lead first), the nine bass and eleven lead patterns, one entry each, the tick, the takes, "again",
+/// Other → both, lead first), the ten bass and twelve lead patterns, one entry each, the tick, the takes, "again",
 /// the Add sevenths switch, the scope a choice writes (the chord
 /// selection, else every chord), the `generateBass` and `generateLead` commands in the shape
 /// engine/include/chordlab/json_api.h documents, the menu model and the click-time check. Pure; the engine does all
@@ -599,11 +610,31 @@ struct GenerateMenu: Equatable {
 /// Depends on nothing but Foundation and Core's snapshot and tracks; unit-tested by the `ChordLabUICore` package
 /// (Tests/ChordLabUICoreTests/GenerateOptionsTests.swift).
 enum GenerateOptions {
-  /// The bass family's patterns, in menu order.
-  static let bassPatterns: [BassPattern] = BassPattern.allCases
+  /// The bass family's patterns, in menu order (generators design G10; Keep a note right after Root pulse, keep a note
+  /// design K3): the editor's own order, neither the engine's table order nor the declaration's. A test holds it to
+  /// `BassPattern.allCases`.
+  static let bassPatterns: [BassPattern] = [
+    .roots, .rootPulse, .keepANote, .rootFifth, .rootFifthSeventh, .octaves, .arpeggio, .walking, .followFeel, .riff,
+  ]
 
-  /// The lead family's patterns, in menu order (Motif first).
-  static let leadPatterns: [LeadPattern] = LeadPattern.allCases
+  /// The lead family's patterns, in menu order: Motif first, the suggested starting point (D22: the default lead
+  /// pattern), then the others in G10's order, Keep a note right after Held tone (keep a note design K3). A test holds
+  /// it to `LeadPattern.allCases`.
+  static let leadPatterns: [LeadPattern] = [
+    .motif, .pentatonicRiff, .heldTone, .keepANote, .colourTone, .guideTones, .arpeggio, .arpeggioDown,
+    .arpeggioUpDown, .arpeggioBroken, .stepwise, .followFeel,
+  ]
+
+  /// What take `take` (from 0) of `pattern` is called: Keep a note's two are "Held" and "Pulses" (keep a note design K5,
+  /// plan D24); nil for every other pattern, whose takes are only numbered. Shown on the ticked pattern row alone.
+  static func takeName(_ pattern: GeneratePattern, take: Int) -> String? {
+    guard pattern.keepsANote else { return nil }
+    switch take {
+    case 0: return "Held"
+    case 1: return "Pulses"
+    default: return nil
+    }
+  }
 
   /// Why nothing can be generated on an empty progression: the engine's own refusal text.
   static let unavailableReason = "Add chords first"
@@ -723,16 +754,19 @@ enum GenerateOptions {
   /// With `fill` (the Fill submenu, fill the empty chords design F1, F5; `scope` is then `.emptyChords`): every entry
   /// is a `.fill` row, never ticked and titled by its pattern alone, sending the pattern's stored take
   /// (`GenerateTrackTakes.take(for:)`), never the next one and whatever was refused, and carrying `fill`'s role and
-  /// `as` (`GenerateEntry.role`, `asBefore`).
+  /// `as` (`GenerateEntry.role`, `asBefore`). Without `offersKeepANote` the Keep a note row is left out (keep a note
+  /// plan D25: Fill, when it would write nothing).
   static func items(_ family: GenerateFamily, scope: GenerateScope, chordIds: [Int], trackId: Int,
                     takes: GenerateTrackTakes, refused: [GeneratePattern: Int], sevenths: Bool,
                     lineage: String,
-                    fill: (role: TrackRole, asBefore: TrackGeneratedJSON?)? = nil) -> [GenerateMenu.Item] {
-    let patterns: [GeneratePattern]
+                    fill: (role: TrackRole, asBefore: TrackGeneratedJSON?)? = nil,
+                    offersKeepANote: Bool = true) -> [GenerateMenu.Item] {
+    var patterns: [GeneratePattern]
     switch family {
     case .bass: patterns = bassPatterns.map(GeneratePattern.bass)
     case .lead: patterns = leadPatterns.map(GeneratePattern.lead)
     }
+    if !offersKeepANote { patterns.removeAll(where: \.keepsANote) }
     /// `pattern`'s one entry: ticked, titled with the record's take, when the record names it; a Fill row otherwise.
     func entry(_ pattern: GeneratePattern) -> GenerateEntry {
       if let fill {
@@ -808,7 +842,9 @@ enum GenerateOptions {
   /// chords (`GenerateEntry.chordIds`), the role and `fill.as`; the "as before" row from `fill.as` (no role check:
   /// the engine names either family on any role, F4 as amended; none for a take outside 0..<takeCount), the take it
   /// names; the pattern rows from `items` with `fill`, a section per family `role` offers, nested on an Other track
-  /// with the Walking note last in Bass line.
+  /// with the Walking note last in Bass line. When the engine says Keep a note would write nothing into the empty chords
+  /// (`fill.keepANote` false; absent reads as true) its row is left out, and an "as before" row naming it (keep a note
+  /// design K7, plan D25); nothing else moves.
   static func fillSubmenu(_ snapshot: Snapshot, trackId: Int, role: TrackRole, takes: GenerateTrackTakes,
                           sevenths: Bool, lineage: String) -> GenerateMenu.Fill? {
     guard let track = snapshot.track(id: trackId), let fill = track.fill, fill.chords > 0 else { return nil }
@@ -816,19 +852,21 @@ enum GenerateOptions {
     let chordIds = snapshot.events.map(\.id)
     let families = families(for: role)
     let nests = families.count > 1
+    let offersKeepANote = fill.keepANote != false
     // No row for a take outside 0..<takeCount (the engine never sends one): it would misstate, or overflow, its title.
     let asBefore = fill.asBefore.flatMap { written -> GenerateEntry? in
       guard written.take >= 0, written.take < written.takeCount else { return nil }
-      return GeneratePattern(family: written.family, wireName: written.pattern).map { pattern in
-        GenerateEntry(pattern: pattern, scope: scope, chordIds: chordIds, trackId: trackId, take: written.take,
-                      shownTake: written.take, kind: .fillAsBefore, takeCount: written.takeCount, sevenths: sevenths,
-                      lineage: lineage, role: role, asBefore: written)
+      return GeneratePattern(family: written.family, wireName: written.pattern).flatMap { pattern in
+        guard offersKeepANote || !pattern.keepsANote else { return nil }
+        return GenerateEntry(pattern: pattern, scope: scope, chordIds: chordIds, trackId: trackId, take: written.take,
+                             shownTake: written.take, kind: .fillAsBefore, takeCount: written.takeCount,
+                             sevenths: sevenths, lineage: lineage, role: role, asBefore: written)
       }
     }
     let sections = families.map {
       GenerateMenu.Section(family: $0, items: items($0, scope: scope, chordIds: chordIds, trackId: trackId,
                                                     takes: takes, refused: [:], sevenths: sevenths, lineage: lineage,
-                                                    fill: (role, fill.asBefore)),
+                                                    fill: (role, fill.asBefore), offersKeepANote: offersKeepANote),
                            note: nests && $0 == .bass ? walkingNote(loop: snapshot.progressionLoop) : nil)
     }
     return GenerateMenu.Fill(title: fillTitle(fill.chords), asBefore: asBefore, sections: sections)

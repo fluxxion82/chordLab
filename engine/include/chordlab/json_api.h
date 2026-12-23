@@ -104,7 +104,8 @@ struct SnapshotExtras {
 ///             "playStart":0.0,"playEnd":4.0,
 ///             "guide":{"roles":["root","outside","tension", ...],"scale":2741,
 ///                      "degrees":["R","b2","2", ...],"names":["C","Db","D", ...]}}, ...],
-///  "sections":[{"id":1,"name":"Verse","colourIndex":0,"firstEventIndex":0}, ...],
+///  "hint":null,
+///  "sections":[{"id":1,"name":"Verse","colourIndex":0,"firstEventIndex":0,"hint":null, ...}, ...],
 ///  "suggestions":[{"root":5,"type":"maj","symbol":"F","roman":"IV","function":"PD","score":2.35,
 ///                  "reasons":["commonTones","smooth","diatonic","predominant"],
 ///                  "reasonTexts":["1 common tone (C)", ...]}, ...],
@@ -122,6 +123,7 @@ struct SnapshotExtras {
 ///             "notes":{"id":[1,...],"pitch":[36,...],"start":[0,...],"length":[960,...],"velocity":[100,...],
 ///                      "anchor":[1,...],"offset":[0,...],"active":[true,...]},
 ///             "generated":{"family":"bass","pattern":"riff","take":5,"takeCount":64},
+///             "fill":{"chords":1,"keepANote":true,"as":{"family":"bass","pattern":"riff","take":5,"takeCount":64}},
 ///             "takes":{"bass":{"riff":5},"lead":{"motif":3}},
 ///             "recent":[{"family":"bass","pattern":"riff","take":5,"takeCount":64}, ...]}, ...],
 ///  "chordsMuted":false, "chordsSolo":false, "chordsAudible":true,
@@ -202,8 +204,8 @@ struct SnapshotExtras {
 /// - `transposeWithKey`, `keyHintSeen`: `Document::transposeWithKey` (a tonic change transposes the
 ///   sequence) and `Document::keyHintSeen` (the one-time hint has shown); live state, false by default.
 /// - `midiThru`: `Document::midiThru` (the plug-in passes the MIDI it hears to its output); live state,
-///   true by default. With it, `selectedEventIds`, `newChordBeats`, the eight tracks keys and `fit` below the
-///   snapshot has 39 top-level keys.
+///   true by default. With it, `selectedEventIds`, `newChordBeats`, the eight tracks keys, `fit` and `hint`,
+///   the snapshot has 40 top-level keys.
 /// - `feel`, `meter`: `Document::feel` as seven wire-name strings (`rhythm` block|pulse|subdivided|offbeats|
 ///   lowThenUpper|arpeggio, `strum` off|down|up|downUp, `strumSpeed` tight|medium|loose, `humanise`
 ///   off|light|medium|heavy, `arpPattern` up|down|upDown|downUp|upAndDown|downAndUp|converge|diverge|
@@ -213,8 +215,13 @@ struct SnapshotExtras {
 ///   writes the old rhythm names `arpUp` / `arpUpDown`.
 /// - `feelLimited`: `performDocument(doc).feelLimited`: the feel performs but is over budget, so playback and
 ///   export use block chords instead (false for a feel that does not perform).
+/// - `hint` is always present at the top and on each section. The top describes the whole progression only when
+///   there are no sections. It is null with sections or no chords. Each hint is null when absent, otherwise
+///   {kind, note, text} for "shared" or {kind, note, text, eventId, from, to, rowText} for "swap". The note is
+///   {pc, name, spoken}, the two chords are {root, type, symbol}, and eventId identifies the chord to replace.
+///   Older snapshots without a hint are read as null. Hints and Fill reports are never written to state.
 /// - `sections`: `Document::sections` in order, each `{id, name, colourIndex, firstEventIndex, variations,
-///   variation}`; empty when the document has none. Section variations (plan 2026-12-17, D18; additive, schema still
+///   variation, hint}`; empty when the document has none. Section variations (plan 2026-12-17, D18; additive, schema still
 ///   1): `variations` is the six kinds in wire order, each `{kind, label, reason}`: the wire name, the menu label
 ///   (`variationKindLabel`) and why the kind cannot apply to the section now ("needs two chords", "no take fits", "a
 ///   chord would be shorter than a quarter beat", "a chord would be longer than 64 beats"), or null. `variation` is
@@ -348,7 +355,8 @@ struct SnapshotExtras {
 ///   `fill` (fill design F2, F10) is present when a track has notes and at least one empty chord. Its `chords`
 ///   is the count of chords with neither an anchored note (dashed notes included) nor an active note sounding in
 ///   them. Its optional `as` has the same fields as `generated` and names that entry when current or the newest
-///   recent take otherwise, regardless of track role.
+///   recent take otherwise, regardless of track role. Its boolean `keepANote` says whether that pattern would write
+///   a note on any empty chord. Readers of older snapshots default this field to true.
 /// - `chordsMuted`, `chordsSolo`: `Document::chordsMuted` / `chordsSolo`; `chordsAudible`: `chordsAudible(doc)`.
 /// - `noteSelection`: `extras.noteSelection` as `{"trackId":n,"ids":[...]}`, normalised against `doc` as
 ///   `selectedEventIds` is: the ids the track holds, in its note order, once each; null when the selection is empty,
@@ -604,10 +612,11 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 ///   - `generateBass {trackId, pattern, scope?, variation?, sevenths?, fill?}` (D16): `DocumentStore::generateBass`, ONE undo
 ///     step: the notes the scope's chords own in the track are replaced by the bass line `pattern` gives them
 ///     (generate.h), anchored to their chords; notes of other chords and other tracks stay. `pattern` is one of
-///     "roots", "rootPulse", "rootFifth", "octaves", "followFeel", "walking", "arpeggio", "rootFifthSeventh", "riff"
+///     "roots", "rootPulse", "rootFifth", "octaves", "followFeel", "walking", "arpeggio", "rootFifthSeventh", "riff",
+///     "keepANote"
 ///     (`bassPatternName`; missing is `missing "pattern"`, anything else, a wrong case or type included, `"pattern"
-///     must be "roots", "rootPulse", "rootFifth", "octaves", "followFeel", "walking", "arpeggio", "rootFifthSeventh" or
-///     "riff"`). `scope` is absent or an array of at most `kMaxChords` chord ids (integers as `ids`, errors naming the
+///     must be "roots", "rootPulse", "rootFifth", "octaves", "followFeel", "walking", "arpeggio", "rootFifthSeventh",
+///     "riff" or "keepANote"`). `scope` is absent or an array of at most `kMaxChords` chord ids (integers as `ids`, errors naming the
 ///     entry: "scope[2] must be an integer"; longer is an error before the store is touched); absent or empty means
 ///     every chord, a repeat counts once. `fill` (fill design F9) is absent (false) or a JSON boolean. With `true`,
 ///     the store writes only into the chords that are empty at apply time, keeping all existing notes, and refuses
@@ -624,15 +633,17 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 ///     "At most 8 track notes can sound at once", "At most 15 notes can start within one beat across all tracks").
 ///     Nothing owned and nothing generated (Follow feel finding no bass-class hit) is a valid no-op, `documentChanged`
 ///     false; generating the same pattern again is a new step (fresh note ids). Walking reads the document's Loop when
-///     it runs: the line is baked.
+///     it runs: the line is baked. For both families `keepANote` has two takes (0 Held, 1 Pulses). An all-rest
+///     Generate refuses with "Keep a note has nothing to play here." before replacing notes. An all-rest Fill
+///     with empty chords succeeds with `documentChanged` false.
 ///   - `generateLead {trackId, pattern, scope?, variation?, sevenths?, fill?}` (D22): `DocumentStore::generateLead`, ONE undo
 ///     step, the same transaction as `generateBass` with the lead line `pattern` gives (generate.h): the line runs over
 ///     the whole progression and the scope's chords keep their part of it. `pattern` is one of "heldTone",
 ///     "guideTones", "arpeggio", "stepwise", "motif", "followFeel", "colourTone", "arpeggioDown", "arpeggioUpDown",
-///     "arpeggioBroken", "pentatonicRiff" (`leadPatternName`; missing is `missing "pattern"`, anything else, a
+///     "arpeggioBroken", "pentatonicRiff", "keepANote" (`leadPatternName`; missing is `missing "pattern"`, anything else, a
 ///     bass-only name such as "roots", a wrong case or type included, `"pattern" must be "heldTone", "guideTones",
 ///     "arpeggio", "stepwise", "motif", "followFeel", "colourTone", "arpeggioDown", "arpeggioUpDown",
-///     "arpeggioBroken" or "pentatonicRiff"`). `scope` and `fill` exactly as `generateBass`'s.
+///     "arpeggioBroken", "pentatonicRiff" or "keepANote"`). `scope` and `fill` exactly as `generateBass`'s.
 ///     `variation` is absent (0) or a JSON integer in 0..2147483647, read at 64 bits before narrowing: a negative,
 ///     boolean, null, string, fractional representation (`1.0` and `-0.0` included) or larger value is `"variation"
 ///     must be an integer in 0..2147483647`; `-0`, written without a fraction or exponent, is the JSON integer 0 and

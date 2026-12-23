@@ -23,17 +23,17 @@ struct Document;
 /// a one-bar figure of the bass, the fifth, the octave and the colour note restated in every bar, one of 64 takes
 /// (`Riff`, G5). `generateBass` says exactly what each writes. New enumerators go last: the names are the wire format,
 /// the integers only index the name table.
-enum class BassPattern { Roots, RootPulse, RootFifth, Octaves, FollowFeel, Walking, Arpeggio, RootFifthSeventh, Riff };
+enum class BassPattern { Roots, RootPulse, RootFifth, Octaves, FollowFeel, Walking, Arpeggio, RootFifthSeventh, Riff, KeepANote };
 
 /// How many patterns there are: the enum's values are 0..kBassPatternCount - 1.
-constexpr int kBassPatternCount = 9;
+constexpr int kBassPatternCount = 10;
 
 /// How many takes Riff has (generators design G5): a variation is reduced modulo this, 8 rhythms times 8 shapes.
 constexpr int kRiffVariationCount = 64;
 
 /// How many takes bass `pattern` has; `GenerateOptions::variation` is reduced modulo it (generate takes design K8,
 /// K10, K11; the counts follow the bass takes plan's tables): Roots, RootPulse, RootFifth, Octaves, Arpeggio and
-/// RootFifthSeventh have 8, FollowFeel has 4, Walking has 12, and Riff has `kRiffVariationCount` (64). The one table
+/// RootFifthSeventh have 8, FollowFeel has 4, Walking has 12, Riff has `kRiffVariationCount` (64), and Keep a note has 2. The one table
 /// of bass take counts: the store, the JSON layer and the editor read it. A value outside the enum has 1.
 constexpr int takeCount(BassPattern pattern) noexcept {
     switch (pattern) {
@@ -50,6 +50,8 @@ constexpr int takeCount(BassPattern pattern) noexcept {
             return 12;
         case BassPattern::Riff:
             return kRiffVariationCount;
+        case BassPattern::KeepANote:
+            return 2;
     }
     return 1;
 }
@@ -58,7 +60,7 @@ constexpr int takeCount(BassPattern pattern) noexcept {
 constexpr bool hasTakes(BassPattern pattern) noexcept { return takeCount(pattern) > 1; }
 
 /// The wire and menu name of a pattern: "roots", "rootPulse", "rootFifth", "octaves", "followFeel", "walking",
-/// "arpeggio", "rootFifthSeventh" or "riff". The one table of pattern names: the `generateBass` command and its
+/// "arpeggio", "rootFifthSeventh", "riff" or "keepANote". The one table of pattern names: the `generateBass` command and its
 /// refusal messages use it.
 const char* bassPatternName(BassPattern pattern) noexcept;
 
@@ -187,6 +189,9 @@ struct GenerateOptions {
     /// Add sevenths (G2): a chord without a seventh or sixth of its own gains its colour note in the patterns G9 lists.
     bool sevenths = false;
 };
+
+/// One optional Keep a note override per section range, in strip order.
+using KeptNotes = std::vector<std::optional<PitchClass>>;
 
 /// A chord's colour note (generators design G1): the pitch class the seventh-playing patterns add, absolute (C = 0),
 /// and whether the chord's own type holds it.
@@ -324,12 +329,15 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey);
 ///   bass; Cmaj7/B: tones 35 43 47, the colour being the bass.) No hash, id or random number: the same take over the
 ///   same chords writes the same notes.
 /// Root-fifth's and Octaves' alternations stay counted from each chord's first hit, not restarted at bar lines.
+/// `KeepANote` chooses one note per section (or uses its entry in `kept`) and rests on chords it grinds against.
+/// It plays in E1..D#2, held on take 0 and with the gated Root pulse hits on take 1.
 /// `Arpeggio`, `Walking` and `Riff` read `options.sevenths`. Every pattern reads `options.variation`. The store
 /// refuses a negative variation and reduces every non-negative one modulo `takeCount(pattern)` (generate takes
 /// design K8). Direct calls reduce negative variations mathematically as well. A later chord, feel or Loop change
 /// does not regenerate the result. The document must satisfy the store's invariants (as for `compile`).
 std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern,
-                                        const std::vector<int>& scopeEventIds, GenerateOptions options = {});
+                                        const std::vector<int>& scopeEventIds, GenerateOptions options = {},
+                                        const KeptNotes& kept = {});
 
 // --- the lead generator (tracks design D22) ------------------------------------------------------------------------
 
@@ -355,19 +363,21 @@ enum class LeadPattern {
     ArpeggioDown,
     ArpeggioUpDown,
     ArpeggioBroken,
-    PentatonicRiff
+    PentatonicRiff,
+    KeepANote
 };
 
 /// How many lead patterns there are: the enum's values are 0..kLeadPatternCount - 1.
-constexpr int kLeadPatternCount = 11;
+constexpr int kLeadPatternCount = 12;
 
 /// How many takes Motif has (D22), and Pentatonic riff (generators design G8): a variation is reduced modulo this,
 /// 8 rhythms times 8 contours.
 constexpr int kMotifVariationCount = 64;
 
 /// How many takes lead `pattern` has; `GenerateOptions::variation` is reduced modulo it (generate takes design K8,
-/// K10): `kMotifVariationCount` for Motif and PentatonicRiff, 1 for every other pattern.
+/// K10): `kMotifVariationCount` for Motif and PentatonicRiff, 2 for Keep a note, 1 for every other pattern.
 constexpr int takeCount(LeadPattern pattern) noexcept {
+    if (pattern == LeadPattern::KeepANote) return 2;
     return pattern == LeadPattern::Motif || pattern == LeadPattern::PentatonicRiff ? kMotifVariationCount : 1;
 }
 
@@ -385,7 +395,7 @@ const char* generateFamilyName(GenerateFamily family) noexcept;
 std::optional<GenerateFamily> generateFamilyFromName(std::string_view name) noexcept;
 
 /// The wire and menu name of a lead pattern: "heldTone", "guideTones", "arpeggio", "stepwise", "motif", "followFeel",
-/// "colourTone", "arpeggioDown", "arpeggioUpDown", "arpeggioBroken" or "pentatonicRiff". The one table of lead
+/// "colourTone", "arpeggioDown", "arpeggioUpDown", "arpeggioBroken", "pentatonicRiff" or "keepANote". The one table of lead
 /// pattern names: the `generateLead` command and its messages use it.
 const char* leadPatternName(LeadPattern pattern) noexcept;
 
@@ -548,12 +558,15 @@ int motifReflectIndex(int n, int base, int offset) noexcept;
 ///   P[`motifReflectIndex`(|P|, index of base, contour[k % 4])]. A chord with no Root or ChordTone in `P` (Db in
 ///   C major) is generated exactly as Motif generates it with `options.sevenths` off (T, never T'): the one place
 ///   this pattern leaves the key. `options.sevenths` never changes this pattern.
-/// `options.variation` is read by Motif and Pentatonic riff only (the store refuses a negative one and reduces every
+/// - `KeepANote` chooses one note per section (or uses its entry in `kept`) and rests on chords it grinds against.
+///   It plays in C#5..C6, held on take 0 and with gated pulse hits on take 1.
+/// `options.variation` is read by Motif, Pentatonic riff and Keep a note (the store refuses a negative one and reduces every
 /// non-negative one modulo `takeCount(pattern)`, generate takes design K8; a negative value is reduced mathematically
 /// here); `options.sevenths` is read by the four arpeggios and Motif,
 /// through T', and by Guide tones. The result is baked: a later harmony, key, meter, feel, Loop or role change does not
 /// regenerate it. The document must satisfy the store's invariants (as for `compile`).
 std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern,
-                                        const std::vector<int>& scopeEventIds, GenerateOptions options = {});
+                                        const std::vector<int>& scopeEventIds, GenerateOptions options = {},
+                                        const KeptNotes& kept = {});
 
 }  // namespace chordlab

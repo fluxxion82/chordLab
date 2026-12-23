@@ -256,7 +256,10 @@ chords' lengths.
   your starting chord back. The list stays open and stays built around the chord you opened it on, so
   you can try one row after another; a click outside, selecting another chord, removing this one or changing the key
   closes it. Opening it selects that block alone. The item is greyed, as *Try another chord (select one
-  chord)*, while more than one chord is selected.
+  chord)*, while more than one chord is selected. When ChordLab says that every chord of the section has a note, the
+  list says so too, once above its rows. When it offers to change the chord the list is open on, and the list has a
+  row for the chord it offers, that row says which note it keeps. These two lines follow your edits while the list is
+  open; the rows do not, so after an edit there may be no row to say it until you open the list again.
 - Rest the mouse on a block for a tip with its details and the "why" against the previous chord: root
   motion, common tones, voice-leading cost, a dominant-to-tonic resolution, or the parallel mode a borrowed
   chord comes from.
@@ -274,7 +277,8 @@ starts on removes that section;
 the first section instead moves to the new first chord, unless that chord already starts a section or no
 chord remains. In the sections header: double-click a span to rename it (Return commits, Escape cancels,
 and a click elsewhere in the ChordLab window also finishes it);
-right-click for a greyed line with its bars, *Replace “Verse” with a preset…*, *Insert a preset before “Verse”…* and *Insert a preset
+right-click for a greyed line with its bars, sometimes a line about the section's notes (see below),
+*Replace “Verse” with a preset…*, *Insert a preset before “Verse”…* and *Insert a preset
 after “Verse”…* (see [Presets](#presets)), the *Variation of “Verse”* submenu, then *Rename…*, *Colour* and
 *Remove section*; drag a span's left
 edge to move where it starts (the first section always starts at the first chord); drag its **♫** to a MIDI
@@ -294,6 +298,20 @@ The first line of a span's menu (after *Another take*, on a variation), and the 
 brace to those bars to repeat them. ChordLab's bar 1 is Live's bar 1 while ChordLab's meter matches Live's time
 signature; with Loop on, the progression starts again after its last chord. A section that starts or ends inside a
 bar shares that bar with its neighbours, so the brace plays a little of them too.
+
+Under that line ChordLab may say one thing about the section's chords. For example, ChordLab may say "Every chord has
+E." when the chords do not all have the same notes and E is in every one of them. Or, for example, ChordLab may
+suggest "Change G to Gsus4 to keep C in every chord…" when a section of three or more chords has no note in every
+chord, C is missing from G alone, and one of the chords that *Try another chord* lists for G under **Same root**,
+three at most, would bring it in. ChordLab suggests a change only when both chords are in the project key, the new one
+adds one note and drops at most one, it does not have the same notes as the chord before or after it (the ends of the
+progression and of the section count as neighbours), and it does not clash with the notes on your tracks. When several
+changes would do, it suggests one. Otherwise there is no line, and there is none while this ChordLab follows another.
+
+Choose the change to open *Try another chord* on that chord, where the row that does it says "Keeps C in every
+chord." Hold to hear it, click to swap. Notes already written stay as they are. Take Axis (C G Am F) in C major with
+Keep a note just generated in the bass: it plays C and rests under G. After G becomes Gsus4 the rest is still there;
+**Fill** with Keep a note then writes the missing C. In a sketch without sections the same line sits above the chords.
 
 **Clipboard and Record.** ⌘C copies the selected chords, with their lengths, velocities and voicings, the
 track notes that start in them (see [Notes follow their chords](#notes-follow-their-chords)), and their names
@@ -848,11 +866,11 @@ ChordLab can hold".
 ### Generate a line
 
 **Generate** in the toolbar writes a line on the open track. What it offers follows the track's role: a **Bass**
-track gets the nine bass patterns, a **Lead** track the eleven lead patterns, and an **Other** track both, each in
+track gets the ten bass patterns, a **Lead** track the twelve lead patterns, and an **Other** track both, each in
 its own submenu ("Lead line", "Bass line"). At the top of the menu is the **Add sevenths** switch (see below). The
 menu's header says what it replaces ("Replace notes in all 4
-chords", "Replace notes in the 2 selected chords", "Replace notes in the selected chord"), then the patterns; the
-three that come in takes (Riff, Motif, Pentatonic riff) and the lead Arpeggio open a submenu of their own. It works on the selected chords, or on every chord when none or all
+chords", "Replace notes in the 2 selected chords", "Replace notes in the selected chord"), then the patterns.
+Riff, Motif and Pentatonic riff each have 64 takes. The lead Arpeggio opens its own submenu. Generate works on the selected chords, or on every chord when none or all
 are selected; with some chords selected, a second group below does the same for every chord. Choosing a pattern
 replaces the track's notes that start in those chords (dashed ones too) with the new line and leaves every other
 note alone. The roll then scrolls to the new notes if they are out of view. There is no confirmation: ⌘Z takes the whole line back in one step. On an empty progression the menu
@@ -863,17 +881,19 @@ preset, say), the menu has a **Fill both empty chords** submenu under **Add seve
 one, **Fill the 4 empty chords** for four). A chord counts as empty when no note of the track belongs to it (a dashed
 note belongs to the chord it was written for, even when it now sits under the next one) and no note rings into it
 from the chord before. When the track has been generated before, the first item writes that pattern and take again
-("Riff, take 3, as before"); below it are all the patterns, each writing its last take on this track (take 1 the
-first time). Fill writes only into the empty chords, never moves or removes a note, and ⌘Z takes it back in one
-step; it writes what choosing that pattern and take for every chord would write there. Follow feel can leave chords
-empty, and when Fill writes no notes there is nothing to undo. Two seams can show: a Walking line written before
+("Riff, take 3, as before"); below it are the patterns, each writing its last take on this track (take 1 the
+first time). When Keep a note would rest under every empty chord, it is left out of both. Fill writes only into the
+empty chords, never moves or removes a note, and ⌘Z takes it back in one step; it writes what choosing that pattern
+and take for every chord would write there, except that Keep a note can go on with the note it has already written
+(see below). Follow feel and Keep a note can leave chords empty, and when Fill writes no notes there is nothing to
+undo. Two seams can show: a Walking line written before
 the new chords keeps the approach note its last chord was written with, if it has one (with **Loop** on, back to
-the first chord rather than into the new ones), and a lead fill carries on from the line Generate would write over
-the whole song, not from notes you edited before the gap (after an untouched line of the same pattern and take,
-with the same chords and settings, there is no seam). To try other takes, use the Replace groups below it.
+the first chord rather than into the new ones), and a lead fill other than Keep a note carries on from the line
+Generate would write over the whole song, not from notes you edited before the gap (after an untouched line of the
+same pattern and take, with the same chords and settings, there is no seam). To try other takes, use the Replace groups below it.
 
-**Bass patterns.** Common to all nine: the bass note is the lowest note of the chord as voiced (so its inversion, and
-**Voices: Smooth**, count), placed between E1 and D♯2. With **Voices: Contrary** it is the chord's root instead, which
+**Bass patterns.** Common to all ten, except that Keep a note plays one note of its own in place of the bass note: the
+bass note is the lowest note of the chord as voiced (so its inversion, and **Voices: Smooth**, count), placed between E1 and D♯2. With **Voices: Contrary** it is the chord's root instead, which
 is what the chords move against; only a chord you voiced yourself still gives its lowest note. Notes are placed on
 the meter's pulse (a quarter in 4/4, a dotted quarter in 6/8, an eighth in 7/8) or subdivision (an eighth in 4/4 and 6/8, a sixteenth in 7/8), counted from the
 bar lines of the whole progression: a chord that starts off that grid gets its first note at its own start. A
@@ -885,6 +905,7 @@ afresh.
 |---|---|
 | **Roots** | One note per chord, the bass note, lasting the whole chord, at velocity 100. |
 | **Root pulse** | The bass note on every pulse. |
+| **Keep a note** | One low note through the whole section while the chords change. ChordLab picks it: a note every chord has if there is one, otherwise a note found in the most chords. It rests under a chord it would clash with. Take 1, Held, lasts each whole chord; take 2, Pulses, repeats on every pulse. |
 | **Root–fifth** | On the pulses, the bass note and the chord's fifth above it in turn, starting with the bass. A diminished chord takes its diminished fifth, an augmented one its augmented fifth. Under an inversion it alternates the actual bass and the fifth above it (C/E: E and G); when the fifth is itself in the bass (C/G), or the chord has no fifth, every note is the bass. |
 | **Root–fifth–seventh** | On the pulses, four notes in turn: the bass note, the chord's fifth above it, the chord's seventh, and the octave above the bass note (C in C major: C, G, B, C). A sixth chord plays its sixth where other chords play a seventh. The seventh is always played, with **Add sevenths** on or off. The fifth is found as in Root–fifth: when it is itself in the bass (C/G), or the chord has none, the bass note takes its place. The four notes start afresh on each chord and on every bar line. In 6/8 a chord one bar long has only two pulses, so it plays just the bass note and the fifth. |
 | **Octaves** | On the subdivisions, the bass note and the octave above in turn. |
@@ -895,8 +916,8 @@ afresh.
 
 **Lead patterns.** They write between C4 and C6 (Follow feel may go higher), use the same pulse and subdivision
 grid and the same velocities (100 on a chord's start or a bar line, 90 on another pulse, 80 between), and the same
-notes every time for the same chords: nothing is random. The line starts near C5, and in Held tone, Colour tone,
-Guide tones, the four arpeggios and Stepwise each chord carries on from the last note of the chord before, also when
+notes every time for the same chords: nothing is random. The line starts near C5 (Keep a note sits higher,
+between C♯5 and C6), and in Held tone, Colour tone, Guide tones, the four arpeggios and Stepwise each chord carries on from the last note of the chord before, also when
 you generate for a selection only. Loop makes no difference to a lead line.
 
 | Pattern | What it writes |
@@ -904,6 +925,7 @@ you generate for a selection only. Loop makes no difference to a lead line.
 | **Motif** | A short figure repeated in every bar and fitted to each chord: a rhythm of three to five notes per bar and a shape through the chord's notes, starting each bar on the chord note nearest C5. There are 64 of them, called takes (see Takes below). With **Add sevenths** a chord's seventh joins the notes the shape moves through. |
 | **Pentatonic riff** | Motif's rhythms, shapes and 64 takes, played through the key's five-note scale instead of the chord's notes: C D E G A in C major, A C D E G in A minor, always notes of the key itself. Only the scale notes that suit the chord are used: its avoid notes, which clash with it, are left out (C over a G chord). Each bar starts on the chord note in the scale nearest C5. Over a chord none of whose notes is in the scale (D♭ in C major) it plays Motif's notes for that chord instead, so the line can leave the key there. **Add sevenths** makes no difference to it. |
 | **Held tone** | One note per chord, lasting the whole chord: the chord note nearest the note before. |
+| **Keep a note** | One high note through the whole section while the chords change. ChordLab picks it: a note every chord has if there is one, otherwise a note found in the most chords. It rests under a chord it would clash with. Take 1, Held, lasts each whole chord; take 2, Pulses, repeats on every pulse. |
 | **Colour tone** | One note per chord, lasting the whole chord: the chord's seventh, or its sixth for a sixth chord, in the octave nearest the note before. A chord with neither gets its seventh from the key (C in C major: B), whether **Add sevenths** is on or off. |
 | **Guide tones** | Two notes per chord, changing at the pulse nearest its middle: the chord's third and seventh (third and fifth on a triad; the 4 or 2 of a sus chord in place of the third), placed so the line moves by small steps. With **Add sevenths**, a chord with no seventh or sixth of its own plays its third and its seventh from the key in place of the fifth (C in C major: E and B). A chord too short to split gets one note. |
 | **Arpeggio → Up** | On the subdivisions, up through the chord's notes from where the last chord ended, turning round at the top and bottom of the range; each chord starts upwards again. |
@@ -913,13 +935,27 @@ you generate for a selection only. Loop makes no difference to a lead line.
 | **Stepwise** | On the subdivisions, a scale run: chord notes on the pulses, moving in one direction until the range ends, and scale notes passing between them. A note that clashes with the chord is used only as a quick passing note between two that fit. |
 | **Follow feel** | The chord's top note, one octave higher, wherever the progression's [feel](#feel) plays that note, with that hit's timing, length and velocity. With Block chords that is one note per chord. A chord where the feel never plays its top note gets no notes. When the feel is too dense and the chords fall back to block chords, Follow feel writes Held tone. |
 
+**Keep a note** chooses its note once for each section, from all of the section's chords, also when you generate for
+only a few of them. Generate, and "Write … again", always choose afresh from the chords as they are now. If every
+chord you asked for would be a rest, nothing is changed and ChordLab says "Keep a note has nothing to play here."
+
+**Fill** goes on with the note already written, as long as Keep a note was the last pattern written on the track, by
+Generate or by Fill, and its line is still exactly as it was written: no note added, changed or taken away under its
+chords, the resting ones included, and none of those chords removed. Swapping the chords, giving them another length
+or changing the track's role is fine; transposing them is not, because it changes the notes too. Where a section's
+part of the line sounds one distinct note, counting different octaves together, Fill writes that note into the empty
+chords there and rests where it would clash. Where it sounds several distinct notes, or none, Fill chooses the
+section's note afresh. If the line is not as it was written, or another pattern was written last, Fill chooses afresh
+everywhere, and the next Fill goes on from what it wrote.
+
 **Takes.** Riff on a bass track, and Motif and Pentatonic riff on a lead track, come in 64 takes each: eight rhythms
 times eight shapes. Each of the three has a submenu with two items. **Next take
 (4 of 64)** writes the take after the track's current one and moves on to it, so you can step through the takes until
 one fits; **Take 3 of 64** writes the current take again. After take 64 comes take 1. A track keeps one take for each
 of the three patterns, so Motif and Pentatonic riff on the same track count apart, and a loaded project starts every
 track at take 1 again. ⌘Z brings the previous notes back, not the take number. On an **Other** track a take pattern
-sits one level further down (Generate → Lead line → Motif → Next take).
+sits one level further down (Generate → Lead line → Motif → Next take). Keep a note has two takes, Held and Pulses.
+The ticked entry names the one that wrote the notes: "Keep a note · Held · take 1 of 2".
 
 **Add sevenths.** The switch at the top of the Generate menu, off until you turn it on, lets patterns play a seventh
 over chords written as plain triads. Every chord has one colour note: its own seventh when its type has one, else its
@@ -930,7 +966,8 @@ major D gains C and B♭ gains A).
 
 With the switch on, a chord with no seventh or sixth of its own counts that note among its notes in these patterns:
 the bass Arpeggio, Walking and Riff, and the lead Arpeggio in all four directions, Guide tones and Motif. It leaves
-Roots, Root pulse, Root–fifth, Octaves, Held tone, Stepwise, Pentatonic riff and both Follow feel patterns alone.
+Roots, Root pulse, Root–fifth, Octaves, Held tone, Keep a note, Stepwise, Pentatonic riff and both Follow feel
+patterns alone.
 Root–fifth–seventh and Colour tone always play the colour note, whatever the switch says. The bass Arpeggio over C in
 C major writes C E G C with the switch off and C E G B with it on.
 

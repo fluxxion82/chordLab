@@ -644,7 +644,7 @@ TEST_CASE("variation snapshot: every section lists the six kinds with their reas
           variationsMember({"needs two chords", "needs two chords", "needs two chords", nullptr, nullptr, nullptr}));
     // the core members are as they were
     CHECK(snapSection(snapshot, 1).at("name") == "Chorus");
-    CHECK(snapSection(snapshot, 1).size() == 6);
+    CHECK(snapSection(snapshot, 1).size() == 7);
 }
 
 TEST_CASE("variation snapshot: D18's four cases") {

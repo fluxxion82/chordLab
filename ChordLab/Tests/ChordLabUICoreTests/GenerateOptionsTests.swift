@@ -3,8 +3,8 @@ import XCTest
 @testable import ChordLabUICore
 
 /// The roll toolbar's Generate menu (UI/Core/GenerateOptions.swift, tracks design D14, D16, D22, plan Tasks 23 and 27;
-/// generators design G10, G11, G12; generate takes design K1-K8): the nine bass and eleven lead patterns, one entry
-/// each, the families a track's role offers, the tick and the takes read from the track's `generated` and `takes`,
+/// generators design G10, G11, G12; generate takes design K1-K8): the ten bass and twelve lead patterns (keep a note
+/// design K3), one entry each, the families a track's role offers, the tick and the takes read from the track's `generated` and `takes`,
 /// "again", the refused takes, the Arpeggio submenu, the Add sevenths switch, the scope from the chord selection, the
 /// `generateBass` and `generateLead` commands, availability, the Walking note about Loop, the menu model the view
 /// renders and the click-time check.
@@ -50,8 +50,8 @@ final class GenerateOptionsTests: XCTestCase {
 
   /// Track `trackId`'s `generated` record, as the engine writes it while current: `family` `pattern`, take `take`
   /// (from 0) of `count`. The engine's counts (`takeCount`): bass Roots, Root pulse, Root-fifth, Octaves, Arpeggio and
-  /// Root-fifth-seventh 8, Follow feel 4, Walking 12, Riff 64; lead Motif and Pentatonic riff 64, every other lead
-  /// pattern 1. A test that gives a pattern another count (a lead Stepwise or Arpeggio down of 16 or 8, say) does so on
+  /// Root-fifth-seventh 8, Follow feel 4, Walking 12, Riff 64; lead Motif and Pentatonic riff 64; Keep a note 2 in
+  /// both families; every other lead pattern 1. A test that gives a pattern another count (a lead Stepwise or Arpeggio down of 16 or 8, say) does so on
   /// purpose, to exercise how the menu shows the record's own count, and says so where it matters.
   private func record(_ family: String, _ pattern: String, take: Int, of count: Int, on trackId: Int) -> Patch {
     track(trackId) { $0["generated"] = ["family": family, "pattern": pattern, "take": take, "takeCount": count] }
@@ -134,37 +134,49 @@ final class GenerateOptionsTests: XCTestCase {
     return String(decoding: data, as: UTF8.self)
   }
 
-  /// The nine bass patterns' titles, in menu order (generators design G10).
-  private let bassPatternTitles = ["Roots", "Root pulse", "Root–fifth", "Root–fifth–seventh", "Octaves", "Arpeggio",
-                                   "Walking", "Follow feel", "Riff"]
+  /// The ten bass patterns' titles, in menu order (generators design G10, keep a note design K3).
+  private let bassPatternTitles = ["Roots", "Root pulse", "Keep a note", "Root–fifth", "Root–fifth–seventh", "Octaves",
+                                   "Arpeggio", "Walking", "Follow feel", "Riff"]
 
   /// The titles of an unticked Bass menu's entries, flat, in menu order: one per pattern (generate takes design K1).
   private var bassTitles: [String] { bassPatternTitles }
 
   /// The titles of an unticked Lead menu's entries, flat, in menu order: one per pattern, the Arpeggio submenu's four
   /// with their full titles.
-  private let leadTitles = ["Motif", "Pentatonic riff", "Held tone", "Colour tone", "Guide tones", "Arpeggio, up",
-                            "Arpeggio, down", "Arpeggio, up and down", "Arpeggio, broken", "Stepwise", "Follow feel"]
+  private let leadTitles = ["Motif", "Pentatonic riff", "Held tone", "Keep a note", "Colour tone", "Guide tones",
+                            "Arpeggio, up", "Arpeggio, down", "Arpeggio, up and down", "Arpeggio, broken", "Stepwise",
+                            "Follow feel"]
 
   // MARK: - Patterns
 
-  func testTheNineBassPatternsInMenuOrderWithTheirWireNamesAndTitles() {
+  func testTheTenBassPatternsInMenuOrderWithTheirWireNamesAndTitles() {
     XCTAssertEqual(GenerateOptions.bassPatterns.map(\.rawValue),
-                   ["roots", "rootPulse", "rootFifth", "rootFifthSeventh", "octaves", "arpeggio", "walking",
-                    "followFeel", "riff"],
-                   "the menu's order (G10); the engine's bassPatternName strings (json_api.h)")
+                   ["roots", "rootPulse", "keepANote", "rootFifth", "rootFifthSeventh", "octaves", "arpeggio",
+                    "walking", "followFeel", "riff"],
+                   "the menu's order (G10, keep a note K3); the engine's bassPatternName strings (json_api.h)")
     XCTAssertEqual(GenerateOptions.bassPatterns.map(\.title), bassPatternTitles)
   }
 
-  func testTheElevenLeadPatternsInMenuOrderWithTheirWireNamesAndTitles() {
+  func testTheTwelveLeadPatternsInMenuOrderWithTheirWireNamesAndTitles() {
     XCTAssertEqual(GenerateOptions.leadPatterns.map(\.rawValue),
-                   ["motif", "pentatonicRiff", "heldTone", "colourTone", "guideTones", "arpeggio", "arpeggioDown",
-                    "arpeggioUpDown", "arpeggioBroken", "stepwise", "followFeel"],
+                   ["motif", "pentatonicRiff", "heldTone", "keepANote", "colourTone", "guideTones", "arpeggio",
+                    "arpeggioDown", "arpeggioUpDown", "arpeggioBroken", "stepwise", "followFeel"],
                    "Motif first (the suggested starting point), the menu's order (G10); the engine's leadPatternName "
                      + "strings")
     XCTAssertEqual(GenerateOptions.leadPatterns.map(\.title),
-                   ["Motif", "Pentatonic riff", "Held tone", "Colour tone", "Guide tones", "Arpeggio, up",
-                    "Arpeggio, down", "Arpeggio, up and down", "Arpeggio, broken", "Stepwise", "Follow feel"])
+                   ["Motif", "Pentatonic riff", "Held tone", "Keep a note", "Colour tone", "Guide tones",
+                    "Arpeggio, up", "Arpeggio, down", "Arpeggio, up and down", "Arpeggio, broken", "Stepwise", "Follow feel"])
+  }
+
+  func testTheMenuListsHoldEveryPattern() {
+    // The lists are written out (keep a note plan D19), so a pattern added to an enumeration could be left out of the
+    // menu: each list holds every case, once.
+    XCTAssertEqual(Set(GenerateOptions.bassPatterns), Set(BassPattern.allCases))
+    XCTAssertEqual(GenerateOptions.bassPatterns.count, BassPattern.allCases.count, "none twice")
+    XCTAssertEqual(Set(GenerateOptions.leadPatterns), Set(LeadPattern.allCases))
+    XCTAssertEqual(GenerateOptions.leadPatterns.count, LeadPattern.allCases.count, "none twice")
+    XCTAssertEqual(BassPattern.allCases.last, .keepANote, "declared last; the menu's order is the lists'")
+    XCTAssertEqual(LeadPattern.allCases.last, .keepANote)
   }
 
   func testAPatternKnowsItsFamilyWireNameAndTitle() {
@@ -379,11 +391,11 @@ final class GenerateOptionsTests: XCTestCase {
     let one = try fixture(all(selecting([]), record("lead", "arpeggioDown", take: 0, of: 1, on: 2)))
     let oneGroup = try menu(one, trackId: 2).groups[0]
     let section = oneGroup.sections[0]
-    guard case .submenu(let title, let arpeggios) = section.items[5] else {
-      return XCTFail("the Arpeggio submenu is the sixth item")
+    guard case .submenu(let title, let arpeggios) = section.items[6] else {
+      return XCTFail("the Arpeggio submenu is the seventh item")
     }
     XCTAssertEqual(title, "Arpeggio")
-    XCTAssertTrue(section.items[5].isTicked, "the submenu holding the ticked entry is ticked")
+    XCTAssertTrue(section.items[6].isTicked, "the submenu holding the ticked entry is ticked")
     // An arpeggio's title holds a comma, so "again" closes it with one; one take: no number.
     XCTAssertEqual(oneGroup.again?.title, "Write Arpeggio, down, again")
     XCTAssertEqual(oneGroup.again?.accessibilityLabel, "Write Arpeggio, down, again", "again reads its menu title")
@@ -405,7 +417,7 @@ final class GenerateOptionsTests: XCTestCase {
     XCTAssertEqual(group.again?.title, "Write Arpeggio, down, take 3 again")
     XCTAssertEqual(group.again?.menuTitle, "Write Arpeggio, down, take 3 again")
     // No arpeggio ticked: the submenu is not.
-    let unticked = try menu(try fixture(selecting([])), trackId: 2).groups[0].sections[0].items[5]
+    let unticked = try menu(try fixture(selecting([])), trackId: 2).groups[0].sections[0].items[6]
     guard case .submenu = unticked else { return XCTFail("the Arpeggio submenu") }
     XCTAssertFalse(unticked.isTicked)
   }
@@ -860,7 +872,7 @@ final class GenerateOptionsTests: XCTestCase {
                                            ("lead", "motif", 3, 64)], on: 2)))
     let groups = try menu(snapshot, trackId: 2).groups
     let entries = groups.flatMap(\.entries)
-    XCTAssertEqual(entries.count, 2 * (20 + 1 + 1 + 5), "two groups of 20 entries, again, Back to and 5 recent takes")
+    XCTAssertEqual(entries.count, 2 * (22 + 1 + 1 + 5), "two groups of 22 entries, again, Back to and 5 recent takes")
     XCTAssertEqual(Set(entries.map(\.id)).count, entries.count)
     XCTAssertEqual(groups.map { $0.previous?.id }, ["2,3/lead/motif/previous", "all/lead/motif/previous"])
     XCTAssertEqual(groups[0].recent.map(\.id), ["2,3/recent/lead/motif/4", "2,3/recent/bass/followFeel/1",
@@ -988,6 +1000,7 @@ final class GenerateOptionsTests: XCTestCase {
       #"{"cmd":"generateLead","pattern":"motif","scope":[2,3],"trackId":2,"variation":5}"#,
       #"{"cmd":"generateLead","pattern":"pentatonicRiff","scope":[2,3],"trackId":2,"variation":7}"#,
       #"{"cmd":"generateLead","pattern":"heldTone","scope":[2,3],"trackId":2,"variation":0}"#,
+      #"{"cmd":"generateLead","pattern":"keepANote","scope":[2,3],"trackId":2,"variation":0}"#,
       #"{"cmd":"generateLead","pattern":"colourTone","scope":[2,3],"trackId":2,"variation":0}"#,
       #"{"cmd":"generateLead","pattern":"guideTones","scope":[2,3],"trackId":2,"variation":0}"#,
       #"{"cmd":"generateLead","pattern":"arpeggio","scope":[2,3],"trackId":2,"variation":0}"#,
@@ -1003,6 +1016,7 @@ final class GenerateOptionsTests: XCTestCase {
     XCTAssertEqual(bass, [
       #"{"cmd":"generateBass","pattern":"roots","trackId":2,"variation":0}"#,
       #"{"cmd":"generateBass","pattern":"rootPulse","trackId":2,"variation":0}"#,
+      #"{"cmd":"generateBass","pattern":"keepANote","trackId":2,"variation":0}"#,
       #"{"cmd":"generateBass","pattern":"rootFifth","trackId":2,"variation":0}"#,
       #"{"cmd":"generateBass","pattern":"rootFifthSeventh","trackId":2,"variation":0}"#,
       #"{"cmd":"generateBass","pattern":"octaves","trackId":2,"variation":0}"#,
@@ -1125,15 +1139,15 @@ final class GenerateOptionsTests: XCTestCase {
     XCTAssertEqual(none.groups[0].entries.map(\.title), bassTitles)
     XCTAssertEqual(none.groups[0].entries.map(\.pattern), GenerateOptions.bassPatterns.map(GeneratePattern.bass),
                    "one entry per pattern (generate takes design K1)")
-    XCTAssertEqual(none.groups[0].entries.map(\.scope), Array(repeating: .everyChord, count: 9))
+    XCTAssertEqual(none.groups[0].entries.map(\.scope), Array(repeating: .everyChord, count: 10))
     XCTAssertEqual(none.value, "Replace notes in all 4 chords")
     XCTAssertEqual(none.help, "Generate a bass line on this track, replacing its notes in the chosen chords (one undo step)")
 
     let partial = try menu(try fixture(), trackId: 1)
     XCTAssertEqual(partial.groups.map(\.title), ["Replace notes in the 2 selected chords", "Replace notes in all 4 chords"],
                    "the same words for every chord, whether or not chords are selected")
-    XCTAssertEqual(partial.groups[0].entries.map(\.scope), Array(repeating: .chords([2, 3]), count: 9))
-    XCTAssertEqual(partial.groups[1].entries.map(\.scope), Array(repeating: .everyChord, count: 9))
+    XCTAssertEqual(partial.groups[0].entries.map(\.scope), Array(repeating: .chords([2, 3]), count: 10))
+    XCTAssertEqual(partial.groups[1].entries.map(\.scope), Array(repeating: .everyChord, count: 10))
     for group in partial.groups { XCTAssertEqual(group.entries.map(\.title), bassTitles) }
     XCTAssertEqual(partial.value, "Replace notes in the 2 selected chords")
     XCTAssertNotNil(partial.walkingNote)
@@ -1154,8 +1168,8 @@ final class GenerateOptionsTests: XCTestCase {
 
     let partial = try menu(try fixture(), trackId: 2)
     XCTAssertEqual(partial.groups.map(\.title), ["Replace notes in the 2 selected chords", "Replace notes in all 4 chords"])
-    XCTAssertEqual(partial.groups[0].entries.map(\.scope), Array(repeating: .chords([2, 3]), count: 11))
-    XCTAssertEqual(partial.groups[1].entries.map(\.scope), Array(repeating: .everyChord, count: 11))
+    XCTAssertEqual(partial.groups[0].entries.map(\.scope), Array(repeating: .chords([2, 3]), count: 12))
+    XCTAssertEqual(partial.groups[1].entries.map(\.scope), Array(repeating: .everyChord, count: 12))
     for group in partial.groups {
       XCTAssertEqual(group.entries.map(\.title), leadTitles, "each scope group has one entry per pattern")
     }
@@ -1174,29 +1188,29 @@ final class GenerateOptionsTests: XCTestCase {
     }
   }
 
-  func testTheBassMenuIsNineEntriesFlat() throws {
+  func testTheBassMenuIsTenEntriesFlat() throws {
     let menu = try menu(try fixture(selecting([])), trackId: 1)
     let section = menu.groups[0].sections[0]
     XCTAssertEqual(shape(section.items), bassPatternTitles, "no Riff submenu any more (generate takes design K1)")
-    XCTAssertEqual(section.entries.count, 9)
+    XCTAssertEqual(section.entries.count, 10)
     XCTAssertTrue(section.items.allSatisfy { if case .entry = $0 { return true } else { return false } })
     XCTAssertEqual(section.entries, section.items.flatMap(\.entries),
                    "the flat view lists every item's entries in order")
     XCTAssertNil(menu.groups[0].again, "no record: no again")
   }
 
-  func testTheLeadMenuIsSevenItemsWithTheArpeggioSubmenuOfFour() throws {
+  func testTheLeadMenuIsEightEntriesAndTheArpeggioSubmenuOfFour() throws {
     let menu = try menu(try fixture(all(selecting([]), taken(["lead": ["motif": 2, "pentatonicRiff": 63]], on: 2))),
                         trackId: 2)
     let section = menu.groups[0].sections[0]
     XCTAssertEqual(shape(section.items), [
-      "Motif", "Pentatonic riff", "Held tone", "Colour tone", "Guide tones",
+      "Motif", "Pentatonic riff", "Held tone", "Keep a note", "Colour tone", "Guide tones",
       "Arpeggio > Up | Down | Up and down | Broken",
       "Stepwise", "Follow feel",
     ])
-    XCTAssertEqual(section.items.filter { if case .entry = $0 { return true } else { return false } }.count, 7,
-                   "seven entries and the Arpeggio submenu")
-    XCTAssertEqual(section.entries.count, 11)
+    XCTAssertEqual(section.items.filter { if case .entry = $0 { return true } else { return false } }.count, 8,
+                   "eight entries and the Arpeggio submenu")
+    XCTAssertEqual(section.entries.count, 12)
     XCTAssertEqual(section.entries.map(\.title), leadTitles, "takes alone show no number: only a tick does")
     XCTAssertEqual(try entry(.lead(.motif), in: section.entries).take, 2)
     XCTAssertEqual(try entry(.lead(.pentatonicRiff), in: section.entries).take, 63)
@@ -1213,7 +1227,7 @@ final class GenerateOptionsTests: XCTestCase {
         XCTAssertEqual(group.sections.map(\.title), ["Lead line", "Bass line"])
         XCTAssertEqual(group.sections[0].entries.map(\.title), leadTitles)
         XCTAssertEqual(group.sections[1].entries.map(\.title), bassTitles)
-        XCTAssertEqual(group.entries.count, 20, "eleven lead entries and nine bass entries")
+        XCTAssertEqual(group.entries.count, 22, "twelve lead entries and ten bass entries")
         XCTAssertEqual(shape(group.sections[1].items).last, "Riff")
         XCTAssertEqual(group.sections.map(\.isTicked), [false, false])
       }
@@ -1227,7 +1241,7 @@ final class GenerateOptionsTests: XCTestCase {
     XCTAssertEqual(partial.value, "Replace notes in the 2 selected chords")
     let one = try menu(try fixture(both(selecting([4]), role("other", of: 2))), trackId: 2)
     XCTAssertEqual(one.groups.map(\.title), ["Replace notes in the selected chord", "Replace notes in all 4 chords"])
-    XCTAssertEqual(one.groups[0].entries.map(\.scope), Array(repeating: .chords([4]), count: 20))
+    XCTAssertEqual(one.groups[0].entries.map(\.scope), Array(repeating: .chords([4]), count: 22))
   }
 
   func testAnUnknownRoleReadsAsOther() throws {
@@ -1241,24 +1255,24 @@ final class GenerateOptionsTests: XCTestCase {
     // "again" repeats the ticked pattern in each group.
     let recorded = try fixture(all(role("other", of: 2), record("lead", "followFeel", take: 0, of: 1, on: 2)))
     let entries = try menu(recorded, trackId: 2).groups.flatMap(\.entries)
-    XCTAssertEqual(entries.count, 42, "two groups of 11 lead and 9 bass entries and one again")
-    XCTAssertEqual(Set(entries.map(\.id)).count, 42)
+    XCTAssertEqual(entries.count, 46, "two groups of 12 lead and 10 bass entries and one again")
+    XCTAssertEqual(Set(entries.map(\.id)).count, 46)
     XCTAssertEqual(entries.filter { $0.kind == .again }.map(\.id), ["2,3/lead/followFeel/again", "all/lead/followFeel/again"])
     let ids = try menu(try fixture(role("other", of: 2)), trackId: 2).groups.flatMap { $0.entries.map(\.id) }
-    XCTAssertEqual(ids.count, 40, "no record: two groups of 11 lead and 9 bass entries")
-    XCTAssertEqual(Set(ids).count, 40)
+    XCTAssertEqual(ids.count, 44, "no record: two groups of 12 lead and 10 bass entries")
+    XCTAssertEqual(Set(ids).count, 44)
     let lead = try menu(try fixture(), trackId: 2).groups.flatMap { $0.entries.map(\.id) }
-    XCTAssertEqual(Set(lead).count, 22)
+    XCTAssertEqual(Set(lead).count, 24)
     let bass = try menu(try fixture(), trackId: 1).groups.flatMap { $0.entries.map(\.id) }
-    XCTAssertEqual(Set(bass).count, 18)
+    XCTAssertEqual(Set(bass).count, 20)
     for group in try menu(recorded, trackId: 2).groups {
       XCTAssertEqual(Set(group.sections.map(\.id)).count, 2)
     }
-    // Items too (an entry or a submenu each): per group 8 of the lead family (the Arpeggio submenu and seven entries)
-    // and 9 of the bass family.
+    // Items too (an entry or a submenu each): per group 9 of the lead family (the Arpeggio submenu and eight entries)
+    // and 10 of the bass family.
     let items = try menu(recorded, trackId: 2).groups.flatMap { $0.sections.flatMap { $0.items.map(\.id) } }
-    XCTAssertEqual(items.count, 34)
-    XCTAssertEqual(Set(items).count, 34)
+    XCTAssertEqual(items.count, 38)
+    XCTAssertEqual(Set(items).count, 38)
   }
 
   func testEntriesCarryTheTrackAndLineage() throws {
@@ -1397,7 +1411,7 @@ final class GenerateOptionsTests: XCTestCase {
     let riffMoved = try fixture(all(selecting([]), role("other", of: 2),
                                     taken(["lead": ["motif": 3, "pentatonicRiff": 5], "bass": ["riff": 2]], on: 2)))
     let entries = try menu(drawnAt, trackId: 2).groups[0].entries
-    XCTAssertEqual(entries.count, 20)
+    XCTAssertEqual(entries.count, 22)
     for entry in entries {
       XCTAssertNotNil(command(entry, in: drawnAt), entry.title)
       if entry.pattern == .bass(.riff) {
@@ -1718,7 +1732,7 @@ final class GenerateOptionsTests: XCTestCase {
   }
 
   /// The lead family's items as `shape` reads them: the Arpeggio submenu by its directions.
-  private let leadShape = ["Motif", "Pentatonic riff", "Held tone", "Colour tone", "Guide tones",
+  private let leadShape = ["Motif", "Pentatonic riff", "Held tone", "Keep a note", "Colour tone", "Guide tones",
                            "Arpeggio > Up | Down | Up and down | Broken", "Stepwise", "Follow feel"]
 
   func testTheFillTitleCountsTheEmptyChords() throws {
@@ -1775,12 +1789,12 @@ final class GenerateOptionsTests: XCTestCase {
   func testWithoutAsThereIsNoAsBeforeRow() throws {
     let fill = try fillMenu(try fixture(), trackId: 1)
     XCTAssertNil(fill.asBefore, "a track only drawn by hand: just the patterns")
-    XCTAssertEqual(fill.entries.count, 9)
+    XCTAssertEqual(fill.entries.count, 10)
     XCTAssertEqual(fill.entries, fill.sections.flatMap(\.entries))
     for written in [("bass", "futurePattern", 0, 4), ("drums", "riff", 0, 64), ("bass", "motif", 0, 64)] {
       let unknown = try fillMenu(try fixture(filling(1, as: written, on: 1)), trackId: 1)
       XCTAssertNil(unknown.asBefore, "\(written.0) \(written.1): a name this build cannot name draws no row")
-      XCTAssertEqual(unknown.entries.count, 9)
+      XCTAssertEqual(unknown.entries.count, 10)
     }
   }
 
@@ -1792,7 +1806,7 @@ final class GenerateOptionsTests: XCTestCase {
     for (what, take, count) in bad {
       let fill = try fillMenu(try fixture(filling(1, as: ("bass", "riff", take, count), on: 1)), trackId: 1)
       XCTAssertNil(fill.asBefore, what)
-      XCTAssertEqual(fill.entries.count, 9, "\(what): the pattern rows stay")
+      XCTAssertEqual(fill.entries.count, 10, "\(what): the pattern rows stay")
     }
     for (take, count, title) in [(0, 64, "Riff, take 1, as before"), (63, 64, "Riff, take 64, as before"),
                                  (0, 1, "Riff, as before")] {
@@ -1898,7 +1912,7 @@ final class GenerateOptionsTests: XCTestCase {
     XCTAssertNil(fill.sections[0].note)
     XCTAssertEqual(fill.sections[1].note, GenerateOptions.walkingNote(loop: true), "the Walking note last in Bass line")
     XCTAssertEqual(fill.asBefore?.menuTitle, "Arpeggio, down, as before", "the as-before row keeps the full name")
-    XCTAssertEqual(fill.entries.count, 21)
+    XCTAssertEqual(fill.entries.count, 23, "as before, twelve lead rows and ten bass rows")
     XCTAssertTrue(fill.sections.flatMap(\.entries).allSatisfy { $0.kind == .fill })
     // A flat Bass or Lead track: one section, and no note inside Fill (the menu's own note is at its end).
     let bass = try fillMenu(try fixture(), trackId: 1)
@@ -1968,7 +1982,7 @@ final class GenerateOptionsTests: XCTestCase {
     let base = all(selecting([]), record("bass", "walking", take: 0, of: 12, on: 1), filling(2, as: walking, on: 1))
     let drawnAt = try fixture(base)
     let drawn = try fillMenu(drawnAt, trackId: 1, lineage: "A").entries
-    XCTAssertEqual(drawn.count, 10)
+    XCTAssertEqual(drawn.count, 11, "as before and ten patterns")
     for entry in drawn {
       XCTAssertNotNil(command(entry, in: drawnAt, lineage: "A"), entry.title)
       XCTAssertNotNil(command(entry, in: try fixture(all(base, selecting([2]))), lineage: "A"),
@@ -2057,6 +2071,107 @@ final class GenerateOptionsTests: XCTestCase {
     let replace = try menu(tracks, trackId: 1)
     XCTAssertEqual(GenerateOptions.revealAnchors(for: replace.groups[0].entries[0], before: tracks), [2, 3])
     XCTAssertNil(GenerateOptions.revealAnchors(for: replace.groups[1].entries[0], before: tracks))
+  }
+
+  // MARK: - Keep a note (keep a note design K3, K5, K7; plan D19, D24, D25)
+
+  func testTheOtherTracksNestedListsPlaceKeepANoteTheSame() throws {
+    let menu = try menu(try fixture(both(role("other", of: 2), filling(2, on: 2))), trackId: 2)
+    let fill = try XCTUnwrap(menu.fill)
+    for sections in menu.groups.map(\.sections) + [fill.sections] {
+      XCTAssertEqual(sections[0].entries.map(\.pattern), GenerateOptions.leadPatterns.map(GeneratePattern.lead))
+      XCTAssertEqual(sections[1].entries.map(\.pattern), GenerateOptions.bassPatterns.map(GeneratePattern.bass))
+      XCTAssertEqual(Array(shape(sections[0].items)[2...4]), ["Held tone", "Keep a note", "Colour tone"],
+                     "Lead line: right after Held tone")
+      XCTAssertEqual(Array(shape(sections[1].items)[1...3]), ["Root pulse", "Keep a note", "Root–fifth"],
+                     "Bass line: right after Root pulse")
+    }
+  }
+
+  func testTheTickedKeepANoteNamesItsTake() throws {
+    for (family, trackId, pattern) in [("bass", 1, GeneratePattern.bass(.keepANote)),
+                                       ("lead", 2, GeneratePattern.lead(.keepANote))] {
+      for (take, name) in [(0, "Held"), (1, "Pulses")] {
+        let snapshot = try fixture(all(record(family, "keepANote", take: take, of: 2, on: trackId),
+                                       taken([family: ["keepANote": take]], on: trackId),
+                                       recent([(family, "keepANote", take, 2)], on: trackId),
+                                       filling(1, as: (family, "keepANote", take, 2), on: trackId)))
+        let menu = try menu(snapshot, trackId: trackId)
+        for group in menu.groups {
+          let row = try entry(pattern, in: group.entries)
+          XCTAssertTrue(row.isTicked)
+          XCTAssertEqual(row.title, "Keep a note · \(name) · take \(take + 1) of 2", family)
+          XCTAssertEqual(row.menuTitle, row.title, family)
+          XCTAssertEqual(row.accessibilityLabel, "Keep a note, \(name), take \(take + 1) of 2, wrote the current notes",
+                         family)
+          // Every other place keeps the form every pattern has (plan D24).
+          XCTAssertEqual(group.again?.title, "Write Keep a note take \(take + 1) again")
+          XCTAssertEqual(group.previous?.title, "Back to Keep a note take \(2 - take)")
+          XCTAssertEqual(group.recent.map(\.title), ["Keep a note · take \(take + 1)"])
+          XCTAssertEqual(group.recent.map(\.accessibilityLabel),
+                         ["Keep a note · take \(take + 1), wrote the current notes"])
+        }
+        let fill = try XCTUnwrap(menu.fill)
+        XCTAssertEqual(fill.asBefore?.title, "Keep a note, take \(take + 1), as before")
+        XCTAssertEqual(try entry(pattern, .fill, in: fill.entries).menuTitle, "Keep a note", "a Fill row has no tick")
+      }
+      let unticked = try entry(pattern, in: try menu(try fixture(), trackId: trackId).groups[0].entries)
+      XCTAssertEqual(unticked.title, "Keep a note")
+      XCTAssertEqual(unticked.accessibilityLabel, "Keep a note")
+    }
+    // Another two-take pattern has no names.
+    let colour = try fixture(record("lead", "colourTone", take: 1, of: 2, on: 2))
+    XCTAssertEqual(try entry(.lead(.colourTone), in: try menu(colour, trackId: 2).groups[0].entries).title,
+                   "Colour tone · take 2 of 2")
+    XCTAssertNil(GenerateOptions.takeName(.lead(.keepANote), take: 2), "no third take, no name")
+  }
+
+  /// `snapshot` through the tracks fixture's JSON text: track `trackId` with `fill` exactly `json`.
+  private func fillText(_ json: String, on trackId: Int, _ patch: @escaping Patch = { _ in }) throws -> Snapshot {
+    let fill = try JSONSerialization.jsonObject(with: Data(json.utf8))
+    return try fixture(both(track(trackId) { $0["fill"] = fill }, patch))
+  }
+
+  func testFillLeavesKeepANoteOutWhenItWouldWriteNothing() throws {
+    func asJSON(_ family: String, _ pattern: String, _ count: Int) -> String {
+      #""as":{"family":"\#(family)","pattern":"\#(pattern)","take":0,"takeCount":\#(count)}"#
+    }
+    for (family, trackId, pattern, other) in [
+      ("bass", 1, GeneratePattern.bass(.keepANote), "riff"), ("lead", 2, GeneratePattern.lead(.keepANote), "motif"),
+    ] {
+      let count = GenerateOptions.items(pattern.family, scope: .emptyChords(1), chordIds: [], trackId: trackId,
+                                        takes: GenerateTrackTakes(), refused: [:], sevenths: false, lineage: "")
+        .flatMap(\.entries).count
+      // False: neither the pattern row nor an "as before" naming it.
+      let without = try fillText(#"{"chords":1,"keepANote":false,\#(asJSON(family, "keepANote", 2))}"#, on: trackId)
+      let menuWithout = try menu(without, trackId: trackId)
+      let fill = try XCTUnwrap(menuWithout.fill, "the other patterns stay, so Fill does")
+      XCTAssertEqual(fill.title, "Fill the empty chord", "the count is the engine's, unchanged")
+      XCTAssertFalse(fill.entries.contains { $0.pattern == pattern }, "\(family): no Keep a note row in Fill")
+      XCTAssertNil(fill.asBefore, "\(family): no \"Keep a note, as before\"")
+      XCTAssertEqual(fill.entries.count, count - 1, "\(family): nothing else goes")
+      XCTAssertNoThrow(try entry(pattern, in: menuWithout.groups[0].entries), "Replace still offers it")
+      // Another pattern's "as before" stays.
+      let otherAs = try fillText(#"{"chords":1,"keepANote":false,\#(asJSON(family, other, 64))}"#, on: trackId)
+      XCTAssertNotNil(try fillMenu(otherAs, trackId: trackId).asBefore, "\(family): \(other)'s row stays")
+      // True and no member keep both.
+      for (what, member) in [("true", #""keepANote":true,"#), ("no member", "")] {
+        let with = try fillText(#"{"chords":1,\#(member)\#(asJSON(family, "keepANote", 2))}"#, on: trackId)
+        let fill = try fillMenu(with, trackId: trackId)
+        XCTAssertEqual(fill.asBefore?.pattern, pattern, "\(family), \(what)")
+        XCTAssertTrue(fill.entries.contains { $0.pattern == pattern && $0.kind == .fill }, "\(family), \(what)")
+        XCTAssertEqual(fill.entries.count, count + 1, "\(family), \(what)")
+      }
+    }
+    // The Other track's two lists.
+    let other = try fillMenu(try fillText(#"{"chords":1,"keepANote":false}"#, on: 2, role("other", of: 2)), trackId: 2)
+    XCTAssertEqual(other.sections.map { $0.entries.count }, [11, 9], "gone from Lead line and from Bass line")
+    XCTAssertFalse(other.entries.contains { $0.title.hasPrefix("Keep a note") })
+    // A row drawn while Fill offered it, clicked once it would write nothing: dropped.
+    let offered = try fillText(#"{"chords":1,"keepANote":true}"#, on: 1)
+    let row = try entry(.bass(.keepANote), .fill, in: try fillMenu(offered, trackId: 1).entries)
+    XCTAssertNotNil(command(row, in: offered))
+    XCTAssertNil(command(row, in: try fillText(#"{"chords":1,"keepANote":false}"#, on: 1)))
   }
 
   // MARK: - Add sevenths

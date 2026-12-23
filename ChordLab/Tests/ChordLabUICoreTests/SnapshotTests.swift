@@ -531,6 +531,7 @@ final class SnapshotTests: XCTestCase {
     "snapshot-fit.json",
     "snapshot-generated.json",
     "snapshot-contrary.json",
+    "snapshot-keep-a-note.json",
     "state-progression.json",
     "state-contrary.json",
     "link-state-leader.json",
@@ -654,6 +655,73 @@ final class SnapshotTests: XCTestCase {
       XCTAssertNil(snapshot.feelLimited)
     }
     XCTAssertNil(try snapshotFixture("snapshot-legacy-phase1.json").feel)
+  }
+
+  // MARK: - Keep a note (keep a note plan D17, D20)
+
+  /// The engine's own keep-a-note snapshot (plan Task 5): C G Am F in Verse, FΔ7 Em7 Am7 CΔ7 in Chorus.
+  func testTheKeepANoteFixtureDecodes() throws {
+    let snapshot = try snapshotFixture("snapshot-keep-a-note.json")
+    XCTAssertEqual(snapshot.revision, 16)
+    XCTAssertNil(snapshot.hint, "with sections the top-level hint is null")
+    let sections = try XCTUnwrap(snapshot.sections)
+    XCTAssertEqual(sections.map(\.name), ["Verse", "Chorus"])
+    XCTAssertEqual(sections[0].hint,
+                   HintJSON(kind: "swap", note: HintNoteJSON(pc: 0, name: "C", spoken: "C"),
+                            text: "Change G to Gsus4 to keep C in every chord.", eventId: 2,
+                            from: HintChordJSON(root: 7, type: "maj", symbol: "G"),
+                            to: HintChordJSON(root: 7, type: "sus4", symbol: "Gsus4"),
+                            rowText: "Keeps C in every chord."))
+    XCTAssertEqual(sections[1].hint, HintJSON(kind: "shared", note: HintNoteJSON(pc: 4, name: "E", spoken: "E"),
+                                              text: "Every chord has E."))
+    let tracks = try XCTUnwrap(snapshot.tracks)
+    let bass = TrackGeneratedJSON(family: "bass", pattern: "keepANote", take: 0, takeCount: 2)
+    let lead = TrackGeneratedJSON(family: "lead", pattern: "keepANote", take: 0, takeCount: 2)
+    XCTAssertEqual(tracks.map(\.name), ["Bass", "Lead", "Track"])
+    XCTAssertEqual(tracks.map(\.generated), [bass, lead, nil])
+    XCTAssertEqual(tracks.map(\.recent), [[bass], [lead], nil])
+    XCTAssertEqual(tracks.map(\.fill), [TrackFillJSON(chords: 5, asBefore: bass, keepANote: true),
+                                        TrackFillJSON(chords: 1, asBefore: lead, keepANote: false), nil])
+    XCTAssertEqual(tracks[0].notes.pitch, [36, 36, 36])
+    XCTAssertEqual(tracks[0].notes.anchor, [1, 3, 4])
+    XCTAssertEqual(tracks[1].notes.pitch, [84, 84, 84, 76, 76, 76, 76])
+    XCTAssertEqual(tracks[1].notes.anchor, [1, 3, 4, 5, 6, 7, 8])
+    XCTAssertEqual(tracks[2].notes.count, 0)
+  }
+
+  func testTheTopLevelHintDecodes() throws {
+    XCTAssertEqual(try snapshotFixture("snapshot-contrary.json").hint?.text, "Change G to Gsus2 to keep A in every chord.")
+  }
+
+  /// A snapshot from before keep a note has none of its three members (plan D18).
+  func testASnapshotWithoutTheKeepANoteMembersDecodes() throws {
+    XCTAssertNil(try snapshotFixture("snapshot-legacy-phase1.json").hint)
+    let url = try Self.fixturesDirectory().appendingPathComponent("snapshot-keep-a-note.json")
+    var object = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    object.removeValue(forKey: "hint")
+    object["sections"] = try XCTUnwrap(object["sections"] as? [[String: Any]]).map { section in
+      section.filter { $0.key != "hint" }
+    }
+    object["tracks"] = try XCTUnwrap(object["tracks"] as? [[String: Any]]).map { track -> [String: Any] in
+      var track = track
+      if let fill = track["fill"] as? [String: Any] { track["fill"] = fill.filter { $0.key != "keepANote" } }
+      return track
+    }
+    let older = try JSONDecoder().decode(Snapshot.self, from: JSONSerialization.data(withJSONObject: object))
+    XCTAssertNil(older.hint)
+    XCTAssertEqual(older.sections?.map(\.hint), [nil, nil])
+    XCTAssertEqual(older.tracks?.map { $0.fill?.chords }, [5, 1, nil])
+    XCTAssertEqual(older.tracks?.map { $0.fill?.keepANote }, [nil, nil, nil])
+  }
+
+  /// `keepANote` is read off the wire (`TrackFillJSON` names its keys, so a property alone would stay nil for ever).
+  func testTheFillReportDecodesFromJSON() throws {
+    func fill(_ json: String) throws -> TrackFillJSON {
+      try JSONDecoder().decode(TrackFillJSON.self, from: Data(json.utf8))
+    }
+    XCTAssertEqual(try fill(#"{"chords":2,"keepANote":true}"#).keepANote, true)
+    XCTAssertEqual(try fill(#"{"chords":2,"keepANote":false}"#).keepANote, false)
+    XCTAssertNil(try fill(#"{"chords":2}"#).keepANote)
   }
 
   func testRequiredFixturesArePresent() throws {

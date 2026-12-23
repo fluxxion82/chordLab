@@ -83,11 +83,6 @@ std::vector<Chord> sameRootCandidates(const Chord& start, const Key& key) {
     return reserved;
 }
 
-std::string spokenNote(const Spelling& note) {
-    constexpr std::array suffix{" double flat", " flat", "", " sharp", " double sharp"};
-    return std::string(1, note.letter) + suffix.at(note.alter + 2);
-}
-
 class Sentence {
 public:
     void append(std::string_view words) {
@@ -98,7 +93,7 @@ public:
     void note(const Chord& owner, PitchClass pc, const Key& key) {
         const auto spelling = inScale(pc, key.tonicPc(), key.mode) ? spell(pc, key) : chordToneSpelling(owner, pc, key);
         caption_.text += spelling.text();
-        caption_.spoken += spokenNote(spelling);
+        caption_.spoken += detail::spokenNote(spelling);
     }
 
     void keeps(const Chord& start, const std::vector<PitchClass>& kept, const Key& key) {
@@ -183,6 +178,11 @@ detail::AlternativeSentence describeBolder(const Chord& start, const Alternative
 
 namespace detail {
 
+std::string spokenNote(const Spelling& note) {
+    constexpr std::array suffix{" double flat", " flat", "", " sharp", " double sharp"};
+    return std::string(1, note.letter) + suffix.at(note.alter + 2);
+}
+
 const std::vector<SameRootEntry>& sameRootTable(std::string_view startType) {
     using Kind = SameRootKind;
     static const std::map<std::string_view, std::vector<SameRootEntry>> table{
@@ -242,6 +242,19 @@ AlternativeChange changeOf(const Chord& start, const Chord& candidate) {
     return {inDictionaryOrder(startPitches, selected & destination),
             inDictionaryOrder(startPitches, selected & ~destination),
             inDictionaryOrder(candidatePitches, destination & ~selected)};
+}
+
+std::vector<Chord> sameRootRows(const Chord& start, const Key& key, std::size_t limit) {
+    std::vector<NoteSet> used{noteSet(start)};
+    std::vector<Chord> rows;
+    for (const auto& candidate : sameRootCandidates(start, key)) {
+        if (rows.size() == limit) break;
+        const auto set = noteSet(candidate);
+        if (std::find(used.begin(), used.end(), set) != used.end()) continue;
+        used.push_back(set);
+        rows.push_back(candidate);
+    }
+    return rows;
 }
 
 AlternativeSentence sameRootSentence(const Chord& start, const Chord& candidate, const Key& key) {
@@ -306,9 +319,8 @@ std::vector<AlternativeRow> chordAlternatives(const Chord& start, const Key& key
     const auto sameRoot = [&](const Chord& candidate, const AlternativeChange& change) {
         return describeSameRoot(start, candidate, change, key);
     };
-    int sameRootCount = 0;
-    for (const auto& candidate : sameRootCandidates(start, key)) {
-        if (admit(candidate, AlternativeGroup::SameRoot, !fullyInKey(candidate, key), sameRoot) && ++sameRootCount == 3) break;
+    for (const auto& candidate : detail::sameRootRows(start, key)) {
+        admit(candidate, AlternativeGroup::SameRoot, !fullyInKey(candidate, key), sameRoot);
     }
 
     const auto oneNote = [&](const Chord& candidate, const AlternativeChange& change) {
@@ -349,7 +361,7 @@ OutsideTag outsideTag(const Key& key) {
                                "harmonic minor", "melodic minor"};
     const Spelling tonic{key.tonic.letter, key.tonic.alter};
     const auto suffix = " " + std::string(modes.at(static_cast<std::size_t>(key.mode)));
-    return {"outside " + tonic.text() + suffix, "outside " + spokenNote(tonic) + suffix};
+    return {"outside " + tonic.text() + suffix, "outside " + detail::spokenNote(tonic) + suffix};
 }
 
 }  // namespace chordlab

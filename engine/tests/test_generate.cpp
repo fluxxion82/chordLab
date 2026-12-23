@@ -155,9 +155,9 @@ const ChordType kNoFifth{"test-no-fifth", "7no5", {0, 4, 10}, Family::Major};
 
 // --- names and helpers -------------------------------------------------------------------
 
-TEST_CASE("bassPatternName / bassPatternFromName: one table, nine names, exact spelling") {
+TEST_CASE("bassPatternName / bassPatternFromName: one table, ten names, exact spelling") {
     const char* const names[] = {"roots",   "rootPulse", "rootFifth",        "octaves", "followFeel",
-                                 "walking", "arpeggio",  "rootFifthSeventh", "riff"};
+                                 "walking", "arpeggio",  "rootFifthSeventh", "riff", "keepANote"};
     static_assert(sizeof(names) / sizeof(names[0]) == kBassPatternCount, "one name per pattern");
     for (int i = 0; i < kBassPatternCount; ++i) {
         const auto pattern = static_cast<BassPattern>(i);
@@ -2249,7 +2249,7 @@ TEST_CASE("Contrary generateBass: the store and JSON command write roots to a tr
           std::vector<TrackNote>{{1, 36, c, 0, 3840, 100}, {2, 29, f, 0, 3840, 100}});
 }
 
-TEST_CASE("takeCount: each bass pattern's count of the table, 64 for the lead riff patterns, 1 for every other lead") {
+TEST_CASE("takeCount: each bass pattern's count of the table, 64 for the lead riff patterns, 2 for Keep a note, 1 for every other lead") {
     static_assert(takeCount(BassPattern::Riff) == 64, "constant expression");
     static_assert(takeCount(LeadPattern::Motif) == 64, "constant expression");
     static_assert(noexcept(takeCount(BassPattern::Roots)), "never throws");
@@ -2257,8 +2257,8 @@ TEST_CASE("takeCount: each bass pattern's count of the table, 64 for the lead ri
     CHECK(takeCount(LeadPattern::Motif) == kMotifVariationCount);
     CHECK(takeCount(LeadPattern::PentatonicRiff) == kMotifVariationCount);
     // The bass takes plan's counts (generate takes design K11, K13), in enum order: Roots, RootPulse, RootFifth,
-    // Octaves, FollowFeel, Walking, Arpeggio, RootFifthSeventh, Riff. Each task of the plan sets its patterns here.
-    constexpr std::array<int, kBassPatternCount> kExpectedBassTakes{8, 8, 8, 8, 4, 12, 8, 8, 64};
+    // Octaves, FollowFeel, Walking, Arpeggio, RootFifthSeventh, Riff, KeepANote. Each task of the plan sets its patterns here.
+    constexpr std::array<int, kBassPatternCount> kExpectedBassTakes{8, 8, 8, 8, 4, 12, 8, 8, 64, 2};
     for (int i = 0; i < kBassPatternCount; ++i) {
         const auto p = static_cast<BassPattern>(i);
         CAPTURE(bassPatternName(p));
@@ -2268,7 +2268,8 @@ TEST_CASE("takeCount: each bass pattern's count of the table, 64 for the lead ri
     for (int i = 0; i < kLeadPatternCount; ++i) {
         const auto p = static_cast<LeadPattern>(i);
         const bool riff = p == LeadPattern::Motif || p == LeadPattern::PentatonicRiff;
-        CHECK(takeCount(p) == (riff ? 64 : 1));
+        const int expected = p == LeadPattern::KeepANote ? 2 : (riff ? 64 : 1);
+        CHECK(takeCount(p) == expected);
         CHECK(hasTakes(p) == (takeCount(p) > 1));
     }
 }

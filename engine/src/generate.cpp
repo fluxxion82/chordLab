@@ -4,6 +4,7 @@
 #include "chordlab/document.h"
 #include "chordlab/feel.h"
 #include "chordlab/guide.h"
+#include "chordlab/keep_note.h"
 #include "chordlab/scale.h"
 #include "chordlab/symbol.h"
 #include "chordlab/tracks.h"
@@ -23,9 +24,9 @@ namespace chordlab {
 
 static_assert(kMinBassHitTicks == kMinTrackNoteTicks, "every generated note fits the track domain's shortest note");
 static_assert(kBassHighest - kBassLowest == 11, "the bass register holds each pitch class exactly once");
-static_assert(static_cast<int>(BassPattern::Riff) == kBassPatternCount - 1,
+static_assert(static_cast<int>(BassPattern::KeepANote) == kBassPatternCount - 1,
               "the name table covers the enum");
-static_assert(static_cast<int>(LeadPattern::PentatonicRiff) == kLeadPatternCount - 1,
+static_assert(static_cast<int>(LeadPattern::KeepANote) == kLeadPatternCount - 1,
               "the lead name table covers the enum");
 static_assert(kLeadLowest <= kLeadSeed && kLeadSeed <= kLeadHighest, "the seed lies in the lead register");
 static_assert(kLeadHighest - kLeadLowest >= 11, "the lead register holds every pitch class");
@@ -33,13 +34,13 @@ static_assert(kLeadHighest - kLeadLowest >= 11, "the lead register holds every p
 namespace {
 
 constexpr const char* kPatternNames[] = {"roots",   "rootPulse", "rootFifth",        "octaves", "followFeel",
-                                         "walking", "arpeggio",  "rootFifthSeventh", "riff"};
+                                         "walking", "arpeggio",  "rootFifthSeventh", "riff", "keepANote"};
 static_assert(sizeof(kPatternNames) / sizeof(kPatternNames[0]) == static_cast<std::size_t>(kBassPatternCount),
               "one name per pattern");
 
 constexpr const char* kLeadPatternNames[] = {"heldTone",       "guideTones",     "arpeggio",       "stepwise",
                                              "motif",          "followFeel",     "colourTone",     "arpeggioDown",
-                                             "arpeggioUpDown", "arpeggioBroken", "pentatonicRiff"};
+                                             "arpeggioUpDown", "arpeggioBroken", "pentatonicRiff", "keepANote"};
 static_assert(sizeof(kLeadPatternNames) / sizeof(kLeadPatternNames[0]) == static_cast<std::size_t>(kLeadPatternCount),
               "one name per lead pattern");
 
@@ -529,7 +530,8 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey) {
 }
 
 std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern,
-                                        const std::vector<int>& scopeEventIds, GenerateOptions options) {
+                                        const std::vector<int>& scopeEventIds, GenerateOptions options,
+                                        const KeptNotes& kept) {
     std::vector<GeneratedNote> out;
     const std::size_t count = doc.events.size();
     if (count == 0) {
@@ -543,7 +545,9 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
             inScope[static_cast<std::size_t>(index)] = true;
         }
     }
-    const std::vector<std::vector<int>> voiced = voicings(doc);
+    const bool keepsNote = pattern == BassPattern::KeepANote;
+    const auto sectionNotes = keepsNote ? detail::keptNotesByEvent(doc, kept) : std::vector<PitchClass>{};
+    const auto voiced = keepsNote ? std::vector<std::vector<int>>{} : voicings(doc);
     const auto bassOf = [&](std::size_t i) {
         if (doc.voiceLeading == VoiceLeading::Contrary) {
             const ChordEvent& event = doc.events[i];
@@ -570,7 +574,7 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
         const ChordEvent& event = doc.events[i];
         const int s = timeline.boundaries[i];
         const int e = timeline.boundaries[i + 1];
-        const int bass = bassOf(i);
+        const int bass = keepsNote ? 0 : bassOf(i);
         const ChordNotes notes{event.id, s, out};
         switch (pattern) {
             case BassPattern::Roots: {
@@ -763,6 +767,19 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
                 for (std::size_t k = 0; k < hits.size(); ++k) {
                     const int tone = motifReflectIndex(n, 0, shape[index[k] % shape.size()]);
                     notes.add(hits[k].start, hits[k].length, tones[static_cast<std::size_t>(tone)], hits[k].velocity);
+                }
+                break;
+            }
+            case BassPattern::KeepANote: {
+                const auto note = sectionNotes[i];
+                if (grindsAgainst(note, event.chord)) break;
+                const int pitch = placeBass(note);
+                if (take == 0) {
+                    notes.add(s, e - s, pitch, kAccentStrong);
+                } else {
+                    for (const auto& hit : bassGridHits(doc.meter, s, e, pulse, false)) {
+                        notes.add(hit.start, hit.length, pitch, hit.velocity);
+                    }
                 }
                 break;
             }
@@ -1229,7 +1246,8 @@ int motifReflectIndex(int n, int base, int offset) noexcept {
 }
 
 std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern,
-                                        const std::vector<int>& scopeEventIds, GenerateOptions options) {
+                                        const std::vector<int>& scopeEventIds, GenerateOptions options,
+                                        const KeptNotes& kept) {
     std::vector<GeneratedNote> out;
     const std::size_t count = doc.events.size();
     if (count == 0) {
@@ -1255,8 +1273,9 @@ std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern
     const int pulse = pulseTicks(meter);
     const int subdivision = subdivisionTicks(meter);
     const int bar = barTicks(meter);
-    const int take =
-        ((options.variation % kMotifVariationCount) + kMotifVariationCount) % kMotifVariationCount;
+    const bool keepsNote = pattern == LeadPattern::KeepANote;
+    const auto sectionNotes = keepsNote ? detail::keptNotesByEvent(doc, kept) : std::vector<PitchClass>{};
+    const int take = reducedTake(options.variation, takeCount(pattern));
     const std::vector<int>& rhythm = motifRhythm(take % 8);
     const std::array<int, 4>& contour = motifContour(take / 8);
 
@@ -1268,7 +1287,7 @@ std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern
         const ChordEvent& event = doc.events[i];
         const int s = timeline.boundaries[i];
         const int e = timeline.boundaries[i + 1];
-        const LeadSets sets = leadSets(event.chord, doc.projectKey);
+        const LeadSets sets = keepsNote ? LeadSets{} : leadSets(event.chord, doc.projectKey);
         // T' (G7, G9): read by the four arpeggios and Motif; with `sevenths` off it is T.
         const bool readsColourTones = pattern == LeadPattern::Arpeggio || pattern == LeadPattern::ArpeggioDown ||
                                       pattern == LeadPattern::ArpeggioUpDown ||
@@ -1388,6 +1407,16 @@ std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern
                 arpeggioBrokenOf(tonesWithColour, leadGridHits(meter, s, e, subdivision),
                                  nearestPitch(tonesWithColour, previous), notes);
                 break;
+            case LeadPattern::KeepANote: {
+                const auto note = sectionNotes[i];
+                if (!inScope[i] || grindsAgainst(note, event.chord)) break;
+                const int pitch = 73 + mod12(note - 73);
+                const auto hits = take == 0 ? leadSpanHit(meter, s, e) : leadGridHits(meter, s, e, pulse);
+                for (const auto& hit : hits) {
+                    notes.push_back(LeadNote{hit.start, hit.length, pitch, hit.velocity});
+                }
+                break;
+            }
         }
         // Held tone, Guide tones, the arpeggios, Stepwise and Colour tone read it; Motif, Pentatonic riff and Follow
         // feel ignore it (Follow feel's over-budget fallback is Held tone, which reads it).

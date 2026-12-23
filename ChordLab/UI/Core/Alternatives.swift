@@ -5,7 +5,8 @@ import Foundation
 /// checked and frozen, which row is the chord now in the block, when a quick click or Use swaps it, and what each row
 /// shows and speaks. The engine makes every row and every sentence; nothing here computes one. `ChordLabState` holds
 /// the one opening and its one press and passes the editor's state in; the popover only draws what comes out and calls
-/// back.
+/// back. The two lines about keeping a note (keep a note design K11, K12) are the one thing read from the live snapshot
+/// while a list is open.
 ///
 /// Depends on nothing but Foundation and the snapshot's types; unit-tested by the `ChordLabUICore` package
 /// (Tests/ChordLabUICoreTests/AlternativesTests.swift).
@@ -116,11 +117,15 @@ enum AlternativesModel {
   /// is not that opening or has no list, the index is out of range, the document lineage or the project key changed,
   /// the event is gone or no longer holds `pressedOn` (the chord taken at the press: a chord changed from elsewhere
   /// during the press does not swap), or the row is the chord now in the block (the current row does nothing).
+  ///
+  /// `requiredRevision` is the revision a row's keep line was drawn at (keep a note plan D26a): when it is given and the
+  /// document has moved on, nil, since "Keeps C in every chord." may no longer be true.
   static func swapCommand(index: Int, serial: Int, opening: AlternativesOpening?, pressedOn: AlternativeChord?,
-                          snapshot: Snapshot?, lineage: String) -> [String: Any]? {
+                          snapshot: Snapshot?, lineage: String, requiredRevision: UInt64? = nil) -> [String: Any]? {
     guard let opening, opening.serial == serial, let result = opening.answer, result.rows.indices.contains(index),
           lineage == opening.target.clipboardToken, let snapshot, snapshot.projectKey == result.projectKey,
-          let now = chord(of: opening.target.eventId, in: snapshot), let pressedOn, now == pressedOn else { return nil }
+          let now = chord(of: opening.target.eventId, in: snapshot), let pressedOn, now == pressedOn,
+          requiredRevision == nil || requiredRevision == snapshot.revision else { return nil }
     let row = result.rows[index]
     guard row.chord != now else { return nil }
     return FitCommands.replaceChord(id: opening.target.eventId, root: row.root, type: row.type)
@@ -149,15 +154,39 @@ enum AlternativesModel {
     Array(row.voicing.filter { (0...127).contains($0) }.prefix(8))
   }
 
+  // MARK: Keeping a note (keep a note design K11, K12; plan D26)
+
+  /// The hint drawn once above the rows of a list on event `eventId`: that every chord of its section, or of a
+  /// progression without sections, has a note; nil otherwise. Read from the live snapshot, never from the answer.
+  static func sharedLine(eventId: Int, snapshot: Snapshot?, following: Bool) -> KeepHint? {
+    guard let hint = KeepHint.covering(eventId: eventId, in: snapshot, following: following),
+          case .shared = hint else { return nil }
+    return hint
+  }
+
+  /// The hint drawn under `row` of a list on event `eventId`: the swap the live snapshot offers, when it is of this
+  /// event to this row's chord; nil otherwise.
+  static func keepLine(row: AlternativeRowJSON, eventId: Int, snapshot: Snapshot?, following: Bool) -> KeepHint? {
+    guard let hint = KeepHint.covering(eventId: eventId, in: snapshot, following: following),
+          case .swap(let swap) = hint, swap.eventId == eventId,
+          row.chord == AlternativeChord(root: swap.to.root, type: swap.to.type) else { return nil }
+    return hint
+  }
+
   // MARK: Display (D19)
 
   /// The list as drawn (D19): the start row first, without a heading, then one section per group that has rows, in
-  /// group order, headed "Same root", "One note different", "Bolder". `current` is the current row's index.
-  static func sections(_ result: AlternativesResult, current: Int?) -> [AlternativeSection] {
+  /// group order, headed "Same root", "One note different", "Bolder". `current` is the current row's index. The rows are
+  /// the frozen answer's; only their keep line comes from `snapshot`, the live one, on every draw (keep a note K12).
+  static func sections(_ result: AlternativesResult, current: Int?, snapshot: Snapshot? = nil,
+                       following: Bool = false) -> [AlternativeSection] {
     var sections: [AlternativeSection] = []
     for group in AlternativeGroup.allCases {
       let rows = result.rows.indices.filter { result.rows[$0].group == group }.map { index in
-        displayRow(result.rows[index], index: index, outside: result.outside, current: index == current)
+        let row = result.rows[index]
+        return displayRow(row, index: index, outside: result.outside, current: index == current,
+                          keeps: keepLine(row: row, eventId: result.eventId, snapshot: snapshot, following: following),
+                          revision: snapshot?.revision)
       }
       if !rows.isEmpty { sections.append(AlternativeSection(group: group, heading: group.heading, rows: rows)) }
     }
@@ -170,20 +199,25 @@ enum AlternativesModel {
   }
 
   /// One row as drawn: the symbol and the numeral with glyph accidentals, the sentence through
-  /// `HarmonyText.sentenceGlyphs`, the outside tag as a caption on an outside row, the current mark, and the label.
-  static func displayRow(_ row: AlternativeRowJSON, index: Int, outside: AlternativesOutsideTag,
-                         current: Bool) -> AlternativeDisplayRow {
-    AlternativeDisplayRow(index: index, group: row.group, symbol: ChordSymbol.glyphs(row.symbol),
+  /// `HarmonyText.sentenceGlyphs`, the outside tag as a caption on an outside row, the current mark, the label, and
+  /// `keeps`' line with the `revision` it was read at (without a revision no line: nothing could hold a swap to it).
+  static func displayRow(_ row: AlternativeRowJSON, index: Int, outside: AlternativesOutsideTag, current: Bool,
+                         keeps: KeepHint? = nil, revision: UInt64? = nil) -> AlternativeDisplayRow {
+    let keeps = revision == nil ? nil : keeps
+    return AlternativeDisplayRow(index: index, group: row.group, symbol: ChordSymbol.glyphs(row.symbol),
                           roman: ChordSymbol.glyphs(row.roman), sentence: HarmonyText.sentenceGlyphs(row.sentence),
                           outside: row.outsideKey ? HarmonyText.sentenceGlyphs(outside.text) : nil, current: current,
-                          label: label(row, outside: outside, current: current))
+                          label: label(row, outside: outside, current: current, keeps: keeps?.rowSpoken),
+                          keeps: keeps?.rowSentence, keepsRevision: keeps == nil ? nil : revision)
   }
 
-  /// A row's one spoken label (D19): the chord's spoken name, its numeral, the spoken sentence, the spoken outside tag
-  /// on an outside row, and ", current" on the current one: "E minor, iii, Keeps G and B. D moves up to E.".
-  static func label(_ row: AlternativeRowJSON, outside: AlternativesOutsideTag, current: Bool) -> String {
+  /// A row's one spoken label (D19): the chord's spoken name, its numeral, the spoken sentence, the spoken keep line
+  /// `keeps` on the row that has one (keep a note plan D26), the spoken outside tag on an outside row, and ", current" on
+  /// the current one: "E minor, iii, Keeps G and B. D moves up to E.".
+  static func label(_ row: AlternativeRowJSON, outside: AlternativesOutsideTag, current: Bool,
+                    keeps: String? = nil) -> String {
     ChordSymbol.spokenName(symbol: row.symbol, type: row.type) + ", " + ChordSymbol.glyphs(row.roman) + ", "
-      + row.spoken + (row.outsideKey ? " " + outside.spoken : "") + (current ? ", current" : "")
+      + row.spoken + (keeps.map { " " + $0 } ?? "") + (row.outsideKey ? " " + outside.spoken : "") + (current ? ", current" : "")
   }
 }
 
@@ -276,6 +310,9 @@ struct AlternativesPress: Equatable {
   let index: Int
   /// Nil once any snapshot during the press showed the block holding another chord (`AlternativesModel.pressedChord`).
   var pressedOn: AlternativeChord?
+  /// The revision the row's keep line was drawn at, nil for a row without one: the release swaps only at it (keep a note
+  /// plan D26a).
+  let requiredRevision: UInt64?
 }
 
 /// One group as drawn: its heading (none for the start row) and its rows.
@@ -297,6 +334,10 @@ struct AlternativeDisplayRow: Equatable {
   let outside: String?
   let current: Bool
   let label: String
+  /// The keep line under the sentence, on the row the live hint names, and the content revision it was read at, which a
+  /// swap by this row then asks for (keep a note plan D26, D26a): both or neither.
+  let keeps: String?
+  let keepsRevision: UInt64?
 }
 
 // MARK: - Decoding (D31)

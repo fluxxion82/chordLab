@@ -6,10 +6,12 @@
 #include "chordlab/feel.h"
 #include "chordlab/generate.h"
 #include "chordlab/json_api.h"
+#include "chordlab/keep_note.h"
 #include "chordlab/meter.h"
 #include "chordlab/palette.h"
 #include "chordlab/tracks.h"
 #include "chordlab/transpose.h"
+#include "keep_note_cases.h"
 
 #include <nlohmann/json.hpp>
 
@@ -4929,4 +4931,353 @@ TEST_CASE("fill: after an undo the record and the stored take differ") {
         CHECK(trackAt(filled, 0).generated->take == take);
         CHECK(noteKeysOn(filled, 5, store.nextNoteId()) == noteKeysOn(whole, 5));
     }
+}
+
+namespace {
+
+const Chord kDsus4 = chord(2, "sus4");
+using AnchoredPitches = std::vector<std::pair<int, int>>;
+
+DocumentStore keepNoteStore(Document doc, TrackRole role = TrackRole::Bass) {
+    const auto nextId = static_cast<int>(doc.events.size()) + 1;
+    DocumentStore store;
+    store.replace(std::move(doc), nextId);
+    REQUIRE(store.addTrack(role) == 1);
+    return store;
+}
+
+DocumentStore keepNoteAxis(TrackRole role = TrackRole::Bass) {
+    auto store = keepNoteStore(keep_note_cases::progression(keep_note_cases::axis()), role);
+    REQUIRE(store.addSection(0) == 1);
+    return store;
+}
+
+DocumentStore extendedKeepNoteAxis(TrackRole role = TrackRole::Bass) {
+    auto store = keepNoteAxis(role);
+    REQUIRE(store.generateBass(1, BassPattern::KeepANote, {}));
+    REQUIRE(store.appendChord(kDsus4, 4.0) == 5);
+    REQUIRE(store.appendChord(kDsus4, 4.0) == 6);
+    return store;
+}
+
+DocumentStore staleKeepNoteAxis() {
+    auto store = extendedKeepNoteAxis();
+    REQUIRE(generatedIsCurrent(store.doc(), trackAt(store, 0)));
+    auto quieter = edit(notesOf(store).front().id);
+    quieter.velocity = 90;
+    REQUIRE(store.updateNotes(1, {quieter}));
+    REQUIRE_FALSE(generatedIsCurrent(store.doc(), trackAt(store, 0)));
+    return store;
+}
+
+AnchoredPitches anchoredPitches(const DocumentStore& store, int firstId = 0) {
+    AnchoredPitches result;
+    for (const auto& note : notesOf(store)) {
+        if (note.id >= firstId) result.emplace_back(note.anchorEventId, note.pitch);
+    }
+    return result;
+}
+
+int undoDepth(DocumentStore store) {
+    int depth = 0;
+    while (store.undo()) ++depth;
+    return depth;
+}
+
+void checkKeepNoteUnchanged(const DocumentStore& store, const DocumentStore& before) {
+    checkRefused(store, before);
+    CHECK(takesOf(store.doc(), 1) == takesOf(before.doc(), 1));
+    CHECK(undoDepth(store) == undoDepth(before));
+}
+
+bool fillWrites(const DocumentStore& store) {
+    return keepNoteFillWrites(store.doc(), trackAt(store, 0), chordTimeline(store.doc()));
+}
+
+}  // namespace
+
+TEST_CASE("keep a note: nothing to play refuses before anything is deleted") {
+    auto before = keepNoteAxis(TrackRole::Other);
+    REQUIRE(before.generateBass(1, BassPattern::KeepANote, {}, {1}));
+    REQUIRE(before.insertNotes(1, {ns(43, kBar, 960)}).size() == 1);
+    for (int take : {0, 1}) {
+        for (bool bass : {true, false}) {
+            CAPTURE(take);
+            CAPTURE(bass);
+            DocumentStore store = before;
+            std::string refusal;
+            const bool changed = bass
+                ? store.generateBass(1, BassPattern::KeepANote, {2}, {take}, &refusal)
+                : store.generateLead(1, LeadPattern::KeepANote, {2}, {take}, &refusal);
+            CHECK_FALSE(changed);
+            CHECK(refusal == "Keep a note has nothing to play here.");
+            checkKeepNoteUnchanged(store, before);
+        }
+    }
+}
+
+TEST_CASE("keep a note: a mixed replace clears the resting chord") {
+    auto store = keepNoteAxis();
+    REQUIRE(store.insertNotes(1, {ns(48, 0, kBar + 30), ns(50, kBar, 30), ns(51, 2 * kBar, 30),
+                                  ns(53, 3 * kBar, 30)}).size() == 4);
+    const TrackNote ringsIn = notesOf(store).front();
+    REQUIRE(store.generateBass(1, BassPattern::KeepANote, {2, 3, 4}));
+    CHECK(anchoredPitches(store) == AnchoredPitches{{1, 48}, {3, 36}, {4, 36}});
+    CHECK(notesOf(store).front() == ringsIn);
+}
+
+TEST_CASE("keep a note: fill carries the written note on") {
+    auto store = extendedKeepNoteAxis();
+    auto chords = keep_note_cases::axis();
+    chords.insert(chords.end(), 2, kDsus4);
+    REQUIRE(keptNote(chords, store.doc().projectKey) == 7);
+    REQUIRE(store.fillBass(1, BassPattern::KeepANote));
+    CHECK(anchoredPitches(store) == AnchoredPitches{{1, 36}, {3, 36}, {4, 36}, {5, 36}, {6, 36}});
+}
+
+TEST_CASE("keep a note: replace chooses afresh") {
+    auto store = extendedKeepNoteAxis();
+    REQUIRE(store.generateBass(1, BassPattern::KeepANote, {}));
+    CHECK(anchoredPitches(store) == AnchoredPitches{{1, 31}, {2, 31}, {3, 31}, {4, 31}, {5, 31}, {6, 31}});
+}
+
+TEST_CASE("keep a note: fill in the other family uses its register") {
+    auto store = extendedKeepNoteAxis(TrackRole::Other);
+    const int firstId = store.nextNoteId();
+    REQUIRE(store.fillLead(1, LeadPattern::KeepANote));
+    CHECK(anchoredPitches(store, firstId) == AnchoredPitches{{5, 84}, {6, 84}});
+    REQUIRE(trackAt(store, 0).generated.has_value());
+    CHECK(trackAt(store, 0).generated->family == GenerateFamily::Lead);
+
+    REQUIRE(store.appendChord(kDsus4, 4.0) == 7);
+    REQUIRE(generatedIsCurrent(store.doc(), trackAt(store, 0)));
+    REQUIRE(store.fillBass(1, BassPattern::KeepANote));
+    CHECK(anchoredPitches(store) == AnchoredPitches{{1, 36}, {3, 36}, {4, 36}, {5, 84}, {6, 84}, {7, 36}});
+    CHECK(noteKeysOn(store, 2).empty());
+    CHECK(trackAt(store, 0).generated == expectedRecord(store, GenerateFamily::Bass, static_cast<int>(BassPattern::KeepANote),
+                                                        0, {1, 2, 3, 4, 5, 6, 7}));
+}
+
+TEST_CASE("keep a note: a changed role keeps the note") {
+    auto store = extendedKeepNoteAxis();
+    REQUIRE(store.patchTrack(1, std::nullopt, TrackRole::Lead));
+    REQUIRE(generatedIsCurrent(store.doc(), trackAt(store, 0)));
+    REQUIRE(trackAt(store, 0).generated->family == GenerateFamily::Bass);
+    const int firstId = store.nextNoteId();
+    REQUIRE(store.fillLead(1, LeadPattern::KeepANote));
+    CHECK(anchoredPitches(store, firstId) == AnchoredPitches{{5, 84}, {6, 84}});
+    CHECK(noteKeysOn(store, 2).empty());
+}
+
+TEST_CASE("keep a note: fill after a hand edit chooses afresh") {
+    auto store = staleKeepNoteAxis();
+    CHECK(anchoredPitches(store) == AnchoredPitches{{1, 36}, {3, 36}, {4, 36}});
+    const int firstId = store.nextNoteId();
+    REQUIRE(store.fillBass(1, BassPattern::KeepANote));
+    CHECK(anchoredPitches(store, firstId) == AnchoredPitches{{2, 31}, {5, 31}, {6, 31}});
+}
+
+TEST_CASE("keep a note: two notes in one section fall back to the choice") {
+    auto store = keepNoteStore(keep_note_cases::progression({kC, chord(2, "min"), kC, chord(4, "min")}));
+    REQUIRE(store.addSection(0) == 1);
+    REQUIRE(store.addSection(2) == 2);
+    REQUIRE(store.generateBass(1, BassPattern::KeepANote, {}));
+    REQUIRE(anchoredPitches(store) == AnchoredPitches{{1, 36}, {2, 36}, {3, 28}, {4, 28}});
+    REQUIRE(store.appendChord(kC, 4.0) == 5);
+    store.removeSection(2);
+    REQUIRE(store.doc().sections.size() == 1);
+    REQUIRE(generatedIsCurrent(store.doc(), trackAt(store, 0)));
+    const int firstId = store.nextNoteId();
+    REQUIRE(store.fillBass(1, BassPattern::KeepANote));
+    CHECK(anchoredPitches(store, firstId) == AnchoredPitches{{5, 31}});
+}
+
+TEST_CASE("keep a note: only active, recorded notes are read") {
+    auto chords = keep_note_cases::axis();
+    chords.insert(chords.end(), 2, kDsus4);
+    auto doc = keep_note_cases::progression(chords);
+    doc.sections = {{1, "Section", 0, 0}};
+    const std::vector<TrackNote> notes{{1, 36, 1, 0, kBar, 100}, {2, 28, 2, kBar + 30, 30, 100},
+                                       {3, 36, 3, 0, kBar, 100}, {4, 36, 4, 0, kBar, 100},
+                                       {5, 33, 5, 0, kBar, 100}};
+    const std::vector<int> chordIds{1, 2, 3, 4};
+    doc.tracks.push_back({1, "Bass", TrackRole::Bass, false, false, notes,
+                          GeneratedRecord{GenerateFamily::Bass, static_cast<int>(BassPattern::KeepANote), 0, chordIds,
+                                          noteFingerprint(notes, chordIds)}});
+    sortTrackNotes(doc.tracks.front().notes, chordTimeline(doc));
+    DocumentStore store;
+    store.replace(std::move(doc), 7);
+    const auto timeline = chordTimeline(store.doc());
+    REQUIRE(generatedIsCurrent(store.doc(), trackAt(store, 0)));
+    REQUIRE_FALSE(noteActive(timeline, notes[1]));
+    REQUIRE(noteActive(timeline, notes[4]));
+    REQUIRE(emptyChordIds(trackAt(store, 0), timeline) == std::vector<int>{6});
+    const int firstId = store.nextNoteId();
+    REQUIRE(store.fillBass(1, BassPattern::KeepANote));
+    CHECK(anchoredPitches(store, firstId) == AnchoredPitches{{6, 36}});
+}
+
+TEST_CASE("keep a note: a stale record gives no ids to the union") {
+    auto store = staleKeepNoteAxis();
+    REQUIRE(store.fillBass(1, BassPattern::KeepANote));
+    REQUIRE(trackAt(store, 0).generated.has_value());
+    CHECK(trackAt(store, 0).generated->chordIds == std::vector<int>{2, 5, 6});
+}
+
+TEST_CASE("keep a note: the record is the union after a fill") {
+    auto store = extendedKeepNoteAxis();
+    const auto& previous = trackAt(store, 0).generated;
+    REQUIRE(previous.has_value());
+    CHECK(previous->chordIds == std::vector<int>{1, 2, 3, 4});
+    CHECK(emptyChordIds(trackAt(store, 0), chordTimeline(store.doc())) == std::vector<int>{2, 5, 6});
+    REQUIRE(store.fillBass(1, BassPattern::KeepANote));
+    CHECK(noteKeysOn(store, 2).empty());
+    CHECK(trackAt(store, 0).generated == expectedRecord(store, GenerateFamily::Bass, static_cast<int>(BassPattern::KeepANote),
+                                                        0, {1, 2, 3, 4, 5, 6}));
+    REQUIRE(generatedIsCurrent(store.doc(), trackAt(store, 0)));
+
+    REQUIRE(store.appendChord(kDsus4, 4.0) == 7);
+    const int firstId = store.nextNoteId();
+    REQUIRE(store.fillBass(1, BassPattern::KeepANote, {1}));
+    CHECK(anchoredPitches(store, firstId) == AnchoredPitches{{7, 36}, {7, 36}, {7, 36}, {7, 36}});
+    CHECK(trackAt(store, 0).generated == expectedRecord(store, GenerateFamily::Bass, static_cast<int>(BassPattern::KeepANote),
+                                                        1, {1, 2, 3, 4, 5, 6, 7}));
+    CHECK(generatedIsCurrent(store.doc(), trackAt(store, 0)));
+}
+
+TEST_CASE("keep a note: fill over another pattern's record is not a union") {
+    auto store = keepNoteAxis();
+    REQUIRE(store.generateBass(1, BassPattern::Roots, {1, 3, 4}));
+    REQUIRE(store.appendChord(kDsus4, 4.0) == 5);
+    REQUIRE(generatedIsCurrent(store.doc(), trackAt(store, 0)));
+    REQUIRE(store.fillBass(1, BassPattern::KeepANote));
+    CHECK(trackAt(store, 0).generated == expectedRecord(store, GenerateFamily::Bass, static_cast<int>(BassPattern::KeepANote),
+                                                        0, {2, 5}));
+}
+
+TEST_CASE("keep a note: a fill that writes nothing is accepted and records nothing") {
+    auto store = keepNoteAxis();
+    REQUIRE(store.generateBass(1, BassPattern::KeepANote, {}));
+    REQUIRE(emptyChordIds(trackAt(store, 0), chordTimeline(store.doc())) == std::vector<int>{2});
+    const DocumentStore before = store;
+    std::string refusal = "stale";
+    CHECK_FALSE(store.fillBass(1, BassPattern::KeepANote, {1}, &refusal));
+    CHECK(refusal.empty());
+    checkKeepNoteUnchanged(store, before);
+}
+
+TEST_CASE("keep a note: the fill report carries C until a hand edit lets G sound") {
+    for (bool bass : {true, false}) {
+        CAPTURE(bass);
+        auto store = keepNoteStore(keep_note_cases::progression({kC}), bass ? TrackRole::Bass : TrackRole::Lead);
+        const bool generated = bass ? store.generateBass(1, BassPattern::KeepANote, {})
+                                    : store.generateLead(1, LeadPattern::KeepANote, {});
+        REQUIRE(generated);
+        REQUIRE(anchoredPitches(store) == AnchoredPitches{{1, bass ? 36 : 84}});
+        REQUIRE(store.appendChord(chord(7, "maj"), 4.0) == 2);
+        REQUIRE(generatedIsCurrent(store.doc(), trackAt(store, 0)));
+        const auto report = [&] {
+            const auto& doc = store.doc();
+            const auto snapshot = nlohmann::json::parse(snapshotJson(doc, buildPalette(doc.browsedKey, doc.projectKey)));
+            return snapshot.at("tracks").at(0).at("fill").at("keepANote").get<bool>();
+        };
+        std::string refusal;
+        const auto fill = [&] {
+            return bass ? store.fillBass(1, BassPattern::KeepANote, {}, &refusal)
+                        : store.fillLead(1, LeadPattern::KeepANote, {}, &refusal);
+        };
+        const DocumentStore before = store;
+        CHECK_FALSE(report());
+        CHECK_FALSE(fill());
+        CHECK(refusal.empty());
+        checkKeepNoteUnchanged(store, before);
+
+        auto quieter = edit(notesOf(store).front().id);
+        quieter.velocity = 90;
+        REQUIRE(store.updateNotes(1, {quieter}));
+        REQUIRE_FALSE(generatedIsCurrent(store.doc(), trackAt(store, 0)));
+        CHECK(report());
+        REQUIRE(fill());
+        CHECK(anchoredPitches(store) == AnchoredPitches{{1, bass ? 36 : 84}, {2, bass ? 31 : 79}});
+    }
+}
+
+TEST_CASE("keep a note: the report agrees with the fill") {
+    std::vector<DocumentStore> cases;
+    for (int occupied = 0; occupied < 15; ++occupied) {
+        for (bool mute : {false, true}) {
+            auto store = keepNoteAxis();
+            std::vector<NoteSpec> notes;
+            for (int i = 0; i < 4; ++i) {
+                if ((occupied & (1 << i)) != 0) notes.push_back(ns(60, i * kBar, 30));
+            }
+            if (!notes.empty()) REQUIRE(store.insertNotes(1, notes).size() == notes.size());
+            if (mute) REQUIRE(store.setTrackMute(1, true));
+            cases.push_back(std::move(store));
+        }
+    }
+    cases.push_back(extendedKeepNoteAxis());
+    cases.push_back(staleKeepNoteAxis());
+    auto sections = keepNoteAxis();
+    for (const auto& chord : keep_note_cases::filterHouse()) REQUIRE(sections.appendChord(chord, 4.0) != kNoEventId);
+    REQUIRE(sections.addSection(4) == 2);
+    cases.push_back(std::move(sections));
+    auto ring = keepNoteAxis();
+    REQUIRE(ring.insertNotes(1, {ns(60, kBar, kBar + 30)}).size() == 1);
+    cases.push_back(std::move(ring));
+
+    REQUIRE(cases.size() >= 20);
+    int writes = 0;
+    for (std::size_t i = 0; i < cases.size(); ++i) {
+        CAPTURE(i);
+        const bool report = fillWrites(cases[i]);
+        writes += report;
+        for (int take : {0, 1}) {
+            CAPTURE(take);
+            auto bass = cases[i];
+            auto lead = cases[i];
+            CHECK(bass.fillBass(1, BassPattern::KeepANote, {take}) == report);
+            CHECK((bass.doc() != cases[i].doc()) == report);
+            CHECK(lead.fillLead(1, LeadPattern::KeepANote, {take}) == report);
+            CHECK((lead.doc() != cases[i].doc()) == report);
+        }
+    }
+    CHECK(writes > 0);
+    CHECK(static_cast<std::size_t>(writes) < cases.size());
+}
+
+TEST_CASE("keep a note: a fill at the note limit") {
+    DocumentStore before;
+    for (int i = 0; i < kMaxNotesPerTrack / 64; ++i) {
+        REQUIRE(before.appendChord(kC, kMaxLengthBeats) == i + 1);
+    }
+    REQUIRE(before.appendChord(kF, 4.0) != kNoEventId);
+    REQUIRE(before.addTrack(TrackRole::Bass) == 1);
+    std::vector<NoteSpec> notes;
+    for (int i = 0; i < kMaxNotesPerTrack - 1; ++i) {
+        notes.push_back(ns(48, std::int64_t{i} * kFeelTicksPerBeat, kMinTrackNoteTicks));
+    }
+    REQUIRE(before.insertNotes(1, notes).size() == notes.size());
+    CHECK(fillWrites(before));
+    auto held = before;
+    REQUIRE(held.fillBass(1, BassPattern::KeepANote, {0}));
+    CHECK(notesOf(held).size() == kMaxNotesPerTrack);
+    auto pulses = before;
+    std::string refusal;
+    CHECK_FALSE(pulses.fillBass(1, BassPattern::KeepANote, {1}, &refusal));
+    CHECK(refusal == "At most 1024 notes per track");
+    checkKeepNoteUnchanged(pulses, before);
+    CHECK(fillWrites(pulses));
+}
+
+TEST_CASE("keep a note: a swap keeps the notes, fill closes the gap") {
+    auto store = keepNoteAxis();
+    REQUIRE(store.generateBass(1, BassPattern::KeepANote, {}));
+    const auto notes = notesOf(store);
+    REQUIRE(store.replaceChord(2, chord(7, "sus4")));
+    CHECK(notesOf(store) == notes);
+    const int firstId = store.nextNoteId();
+    REQUIRE(store.fillBass(1, BassPattern::KeepANote));
+    CHECK(anchoredPitches(store, firstId) == AnchoredPitches{{2, 36}});
+    CHECK(anchoredPitches(store) == AnchoredPitches{{1, 36}, {2, 36}, {3, 36}, {4, 36}});
 }

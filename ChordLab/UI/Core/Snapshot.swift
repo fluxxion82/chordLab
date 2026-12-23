@@ -170,6 +170,38 @@ struct SectionJSON: Codable, Equatable, Identifiable {
   /// initialiser every existing caller uses still compiles.
   var variations: [SectionVariationItemJSON]? = nil
   var variation: SectionVariationJSON? = nil
+  /// What the section's chords say about keeping a note (keep a note design K10; plan D17): nil (JSON null, or absent
+  /// from an older plug-in) for nothing to say. Read it through `KeepHint`.
+  var hint: HintJSON? = nil
+}
+
+/// The note a hint is about (keep a note plan D15, D17): its pitch class, its name in the engine's ASCII spelling and
+/// that name in words.
+struct HintNoteJSON: Codable, Equatable {
+  let pc: Int
+  let name: String
+  let spoken: String
+}
+
+/// A chord a swap hint names: root, dictionary type and symbol (ASCII accidentals).
+struct HintChordJSON: Codable, Equatable {
+  let root: Int
+  let type: String
+  let symbol: String
+}
+
+/// A section's `hint`, and the snapshot's own for a progression without sections (keep a note plan D17), as the engine
+/// writes it: `kind` "shared" (every chord has `note`) or "swap" (one swap, of event `eventId` from `from` to `to`,
+/// would keep `note` in every chord; `rowText` is the sentence for that row of Try another chord). Kept whole, unknown
+/// kinds included, so that a target can compare it as it stands (`HintTarget`); `KeepHint` is what the views read.
+struct HintJSON: Codable, Equatable {
+  let kind: String
+  let note: HintNoteJSON
+  let text: String
+  var eventId: Int? = nil
+  var from: HintChordJSON? = nil
+  var to: HintChordJSON? = nil
+  var rowText: String? = nil
 }
 
 /// One next-chord suggestion (P2-D3) for the selected (else the last) chord: the chord as the engine
@@ -368,10 +400,14 @@ struct TrackJSON: Codable, Equatable, Identifiable {
 struct TrackFillJSON: Codable, Equatable {
   let chords: Int
   let asBefore: TrackGeneratedJSON?
+  /// Whether Keep a note would write at least one note into the empty chords (keep a note design K7, plan D17); absent
+  /// from older builds, which reads as true (D18).
+  var keepANote: Bool? = nil
 
   enum CodingKeys: String, CodingKey {
     case chords
     case asBefore = "as"
+    case keepANote
   }
 }
 
@@ -507,6 +543,9 @@ struct Snapshot: Codable, Equatable {
   var revision: UInt64? = nil
   /// The tracks in order, empty without tracks; each track's notes are column-wise.
   var tracks: [TrackJSON]? = nil
+  /// The whole progression's hint about keeping a note, only while there are no sections (keep a note plan D17); nil
+  /// (JSON null, or absent) for nothing to say, and always with sections. Read it through `KeepHint`.
+  var hint: HintJSON? = nil
   /// The chords lane's mute and solo flags and their outcome (`chordsAudible`, as a track's `audible`).
   var chordsMuted: Bool? = nil
   var chordsSolo: Bool? = nil

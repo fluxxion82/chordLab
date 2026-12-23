@@ -878,8 +878,12 @@ public:
 
     /// Generate into the chords that are empty on this track when applied (fill design F3, F9). No existing note is
     /// removed. Refuses a negative variation, an unknown track, an empty progression, a dangling anchor, or an empty
-    /// scope ("No empty chords to fill"), in that order. Otherwise the same as scoped Generate, including its
-    /// validation, record, takes, recent list and no-op rule.
+    /// scope ("No empty chords to fill"), in that order. The rules for scoped Generate apply with these exceptions
+    /// for Keep a note (K6, K7). Fill uses the track's current Keep a note record from either family. If the active
+    /// notes on the recorded chords in a section have exactly one pitch class, Fill carries it forward in that
+    /// section. Otherwise it chooses afresh. A write records the sorted union of the earlier record's chord ids and the
+    /// resolved Fill scope. A Fill that would write nothing is a no-op. Replace refuses before deleting any notes
+    /// when every requested chord would rest.
     bool fillBass(int trackId, BassPattern pattern, GenerateOptions options = {}, std::string* refusal = nullptr);
     bool fillLead(int trackId, LeadPattern pattern, GenerateOptions options = {}, std::string* refusal = nullptr);
 
@@ -1025,22 +1029,31 @@ private:
         int take = 0;
     };
 
+    enum class GenerateMode { Replace, Fill };
+    bool writeBass(int trackId, BassPattern pattern, const std::vector<int>& scopeEventIds,
+                   GenerateOptions options, GenerateMode mode, std::string* refusal);
+    bool writeLead(int trackId, LeadPattern pattern, const std::vector<int>& scopeEventIds,
+                   GenerateOptions options, GenerateMode mode, std::string* refusal);
+    KeptNotes keptForWrite(int trackId, const GenerateMark& mark, GenerateMode mode) const;
+
     /// Resolves a non-empty scope for Fill, checking the track's anchors before deriving its empty chords.
     bool fillScope(int trackId, int variation, std::vector<int>& scope, std::string* refusal) const;
 
     /// The one body of `generateBass` and `generateLead` (D16, D22): refuses an unknown track, an empty progression,
     /// an unknown scope id (the first in the list) and, before anything is derived, a note of the track anchoring no
-    /// chord; calls `generate`; refuses a result that would exhaust the note ids; removes the track's notes owned by
+    /// chord; calls `generate`; refuses an all-rest Keep a note Replace or a result that would exhaust the note ids;
+    /// removes the track's notes owned by
     /// the scope's chords (inactive ones included), inserts the generated notes with fresh ids, re-sorts, and commits
     /// through `commitTracks` (whole validation). The note selection is not set. When the resulting notes equal the
     /// track's current ones (nothing owned, nothing generated) it is a no-op (false, no reason) that records nothing
     /// (generate takes design K6, clarification 8); otherwise the same candidate also sets the track's `generated`
-    /// to `mark` over the resolved scope (ascending) with the `noteFingerprint` of the new notes, and its
+    /// to `mark` over the resolved scope (ascending), including the earlier current Keep a note record's chords
+    /// when doing a Keep a note Fill, with the `noteFingerprint` of the new notes, and its
     /// `takes` entry for `mark`'s pattern to `mark.take` and puts `mark` in front of its `recent` list (an equal entry
     /// moves to the front, a new one evicts the oldest past `kMaxRecentTakes`, generate takes design K15), so notes,
     /// record, take and list are one step. A refusal changes nothing, the takes and the list included.
     bool generateIntoTrack(int trackId, const std::vector<int>& scopeEventIds, const NoteGenerator& generate,
-                           const GenerateMark& mark, std::string* refusal);
+                           const GenerateMark& mark, GenerateMode mode, std::string* refusal);
 
     /// `commitTiming` publishing `nextTrackId` and `nextNoteId` with the document (an insert that created tracks
     /// and notes): validated with them; the caller assigns the counters after a true return, as the track edits do.
