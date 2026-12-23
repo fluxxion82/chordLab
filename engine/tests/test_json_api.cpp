@@ -3581,6 +3581,46 @@ TEST_CASE("loadPresetAtSection before / after: a new section named after the pre
     }
 }
 
+TEST_CASE("loadPresetAtSection: the new chords have no moved notes, the chords beside them keep theirs") {
+    for (const char* place : {"replace", "before", "after"}) {
+        CAPTURE(place);
+        DocumentStore store = threeChords();
+        REQUIRE(store.addSection(0, "Intro") == 1);
+        REQUIRE(store.addSection(1, "Verse") == 2);
+        REQUIRE(store.addSection(2, "Outro") == 3);
+        store.moveChordNote(1, 1, 1);   // C, its E up
+        store.moveChordNote(2, 0, -1);  // F, its root down
+        store.moveChordNote(3, 3, -1);  // G7, its seventh down
+        const Document before = store.doc();
+        const std::vector<std::vector<int>> notes = voicings(before);
+        applyOk(store, atSection("axis", 2, place));
+        const Document& after = store.doc();
+        const std::vector<std::vector<int>> played = voicings(after);
+        for (int id = 4; id <= 7; ++id) {  // the preset's chords
+            CAPTURE(id);
+            const int at = store.findIndex(id);
+            REQUIRE(at >= 0);
+            const ChordEvent& event = after.events[static_cast<std::size_t>(at)];
+            CHECK(event.toneMoves == ToneMoves{});
+            CHECK_FALSE(event.manualVoicing);
+        }
+        const bool replaced = std::string(place) == "replace";
+        CHECK((store.findIndex(2) < 0) == replaced);
+        for (int id : {1, 2, 3}) {
+            if (id == 2 && replaced) {
+                continue;
+            }
+            CAPTURE(id);
+            const int at = store.findIndex(id);
+            REQUIRE(at >= 0);
+            const auto i = static_cast<std::size_t>(id - 1);
+            CHECK(anyToneMove(before.events[i].toneMoves));
+            CHECK(after.events[static_cast<std::size_t>(at)] == before.events[i]);
+            CHECK(played[static_cast<std::size_t>(at)] == notes[i]);
+        }
+    }
+}
+
 TEST_CASE("loadPresetAtSection: one-bar steps follow the meter in every place") {
     for (const char* place : {"replace", "before", "after"}) {
         CAPTURE(place);

@@ -4,6 +4,7 @@
 #include "untouched_store.h"
 
 #include "chordlab/chord.h"
+#include "chordlab/compiler.h"
 #include "chordlab/document.h"
 #include "chordlab/harmony.h"
 #include "chordlab/json_api.h"
@@ -12,6 +13,7 @@
 #include "chordlab/scale.h"
 #include "chordlab/tracks.h"
 #include "chordlab/variations.h"
+#include "chordlab/voicing.h"
 
 #include <nlohmann/json.hpp>
 
@@ -1172,4 +1174,128 @@ TEST_CASE("insertVariation: the rolling onset limit through the command, exact a
     DocumentStore over = make(8);
     refused(over, insertVariation(1, "doubleTime"),
             "\"insertVariation\" refused: That change would leave more than 15 track notes starting within one beat");
+}
+
+// --- Moved notes (move a note design M15a) ----------------------------------------------------------
+
+namespace {
+
+/// The moves of each chord of section `id`.
+std::vector<ToneMoves> movesOf(const DocumentStore& store, int id) {
+    std::vector<ToneMoves> out;
+    for (const ChordEvent& e : sectionChords(store.doc(), id)) {
+        out.push_back(e.toneMoves);
+    }
+    return out;
+}
+
+/// The sounding notes of each chord of section `id`.
+std::vector<std::vector<int>> notesOf(const DocumentStore& store, int id) {
+    const auto first = static_cast<std::size_t>(sectionById(store, id).firstEventIndex);
+    const std::vector<std::vector<int>> all = voicings(store.doc());
+    const std::size_t count = sectionChords(store.doc(), id).size();
+    REQUIRE(first + count <= all.size());
+    const auto begin = all.begin() + static_cast<std::ptrdiff_t>(first);
+    return std::vector<std::vector<int>>(begin, begin + static_cast<std::ptrdiff_t>(count));
+}
+
+/// Sends `cmd`, which must be one undo step: undo gives the document back as it was, redo the new one again.
+void sendUndoRedo(DocumentStore& store, const json& cmd) {
+    CAPTURE(cmd.dump());
+    const Document before = store.doc();
+    const Reply r = send(store, cmd);
+    REQUIRE_MESSAGE(r.ok, r.error);
+    const Document after = store.doc();
+    CHECK(after != before);
+    REQUIRE(store.undo());
+    CHECK(store.doc() == before);
+    REQUIRE(store.redo());
+    CHECK(store.doc() == after);
+}
+
+const ToneMoves kNoMoves{};
+
+}  // namespace
+
+TEST_CASE("insertVariation: Half time keeps a chord's moved notes") {
+    DocumentStore store = song();
+    store.setInversion(1, 2);
+    store.setOctave(1, -1);
+    store.moveChordNote(1, 1, 1);   // 55 60 64, its E an octave up
+    store.moveChordNote(3, 0, -1);  // 65 69 72, its F an octave down
+    REQUIRE(notesOf(store, 1)[0] == std::vector<int>{55, 60, 76});
+    REQUIRE(notesOf(store, 1)[2] == std::vector<int>{53, 69, 72});
+    sendUndoRedo(store, insertVariation(1, "halfTime"));
+    const std::vector<ChordEvent> source = sectionChords(store.doc(), 1);
+    const std::vector<ChordEvent> half = sectionChords(store.doc(), 3);
+    REQUIRE(half.size() == source.size());
+    for (std::size_t i = 0; i < half.size(); ++i) {
+        CAPTURE(i);
+        CHECK(half[i].chord == source[i].chord);
+        CHECK(half[i].lengthBeats == 2 * source[i].lengthBeats);
+        CHECK(half[i].inversion == source[i].inversion);
+        CHECK(half[i].octave == source[i].octave);
+        CHECK(half[i].manualVoicing == source[i].manualVoicing);
+        CHECK(half[i].toneMoves == source[i].toneMoves);
+    }
+    CHECK(half[0].inversion == 2);
+    CHECK(half[0].octave == -1);
+    CHECK(half[0].manualVoicing);
+    CHECK(movesOf(store, 3) == std::vector<ToneMoves>{{0, 1}, kNoMoves, {-1}, kNoMoves});
+    CHECK(notesOf(store, 3) == notesOf(store, 1));
+}
+
+TEST_CASE("insertVariation: a chord the variation changes starts with no moved notes") {
+    DocumentStore store = song();
+    store.moveChordNote(1, 1, 1);
+    store.moveChordNote(4, 0, 1);  // G, which Different ending replaces
+    sendUndoRedo(store, insertVariation(1, "ending"));
+    REQUIRE(chordsOf(store, 3).back() == chord(9, "min"));
+    CHECK(movesOf(store, 3) == std::vector<ToneMoves>{{0, 1}, kNoMoves, kNoMoves, kNoMoves});
+    CHECK_FALSE(sectionChords(store.doc(), 3).back().manualVoicing);
+    CHECK(movesOf(store, 1) == std::vector<ToneMoves>{{0, 1}, kNoMoves, kNoMoves, {1}});  // the source keeps its own
+    CHECK(notesOf(store, 3)[0] == notesOf(store, 1)[0]);
+}
+
+TEST_CASE("insertVariation: a chord New colour leaves as it is keeps its moved notes") {
+    DocumentStore store = song();
+    REQUIRE(store.replaceChord(4, chord(7, "7")));  // the sevenths recipe leaves G7
+    store.moveChordNote(1, 1, 1);
+    store.moveChordNote(4, 3, -1);
+    sendUndoRedo(store, insertVariation(1, "colour"));
+    REQUIRE(chordsOf(store, 3) ==
+            std::vector<Chord>{chord(0, "maj7"), chord(9, "m7"), chord(5, "maj7"), chord(7, "7")});
+    CHECK(movesOf(store, 3) == std::vector<ToneMoves>{kNoMoves, kNoMoves, kNoMoves, {0, 0, 0, -1}});
+    CHECK(sectionChords(store.doc(), 3)[3].manualVoicing);
+    CHECK(notesOf(store, 3)[3] == notesOf(store, 1)[3]);
+}
+
+TEST_CASE("retakeVariation: New colour's smooth bass starts every chord without moved notes") {
+    DocumentStore store = song();
+    store.moveChordNote(1, 1, 1);
+    store.moveChordNote(3, 2, -1);
+    const std::vector<ToneMoves> sourceMoves{{0, 1}, kNoMoves, {0, 0, -1}, kNoMoves};
+    REQUIRE(movesOf(store, 1) == sourceMoves);
+    const auto takes = variationTakes(store.doc().projectKey, sectionChords(store.doc(), 1),
+                                      variationTarget(store.doc(), 1), VariationKind::Colour);
+    REQUIRE(takes.size() == 5);
+    REQUIRE(takes[4].origin == "smoothBass");
+    REQUIRE(send(store, insertVariation(1, "colour")).ok);
+    for (int take = 1; take <= 4; ++take) {
+        sendUndoRedo(store, retakeVariation(3));
+        REQUIRE(sectionById(store, 3).variation == SectionVariation{VariationKind::Colour, take, 1});
+    }
+    REQUIRE(chordsOf(store, 3) == chordsOf(store, 1));
+    CHECK(movesOf(store, 3) == std::vector<ToneMoves>(4));
+    // Each bass is the one smooth bass chose from the inversions: C, C (Am), C (F), B (G).
+    const std::vector<std::vector<int>> notes = notesOf(store, 3);
+    const std::vector<ChordEvent> smooth = sectionChords(store.doc(), 3);
+    const int basses[] = {0, 0, 0, 11};
+    for (std::size_t i = 0; i < smooth.size(); ++i) {
+        CAPTURE(i);
+        CHECK(smooth[i].manualVoicing);
+        CHECK(notes[i] == voicing(smooth[i].chord, smooth[i].inversion, smooth[i].octave));
+        CHECK(notes[i].front() % 12 == basses[i]);
+    }
+    CHECK(movesOf(store, 1) == sourceMoves);
 }

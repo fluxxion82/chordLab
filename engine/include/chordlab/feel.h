@@ -102,8 +102,8 @@ int arpRandomIndex(int id, int k, int n, int previous);
 /// note i an octave higher (C9 gives 60 64 67 70 74 72 76 79 82 86, its ninth D5 before the octave's C5). For
 /// `RootFirst` each octave is ordered by chord tone (the index of `(pitch - root) mod 12` among the type's
 /// intervals reduced mod 12, ties by pitch). A pitch above 127 stays in the list so the indices stay aligned;
-/// `performDocument` drops it (never with the dictionary: voicings top out at 115). Dictionary voicings have
-/// distinct pitch classes, so the octave never repeats a pitch.
+/// `performDocument` drops it (only the upper copy of a moved note: dictionary voicings top out at 114 without moves,
+/// at 126 with them). Dictionary voicings have distinct pitch classes, so the octave never repeats a pitch.
 std::vector<int> arpeggioNotes(const Chord& chord, const std::vector<int>& voicing, ArpPattern pattern,
                                ArpRange range);
 

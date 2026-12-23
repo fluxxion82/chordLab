@@ -3,6 +3,7 @@
 #include "chordlab/chord.h"
 #include "chordlab/document.h"
 #include "chordlab/pitch.h"
+#include "chordlab/voicing.h"
 
 #include <array>
 #include <cstdint>
@@ -83,8 +84,8 @@ struct VariationTake {
     std::string origin;
 };
 
-/// What a position of a placed variation will hold (D11): chord, length, velocity and voicing, and whether the chord
-/// differs from the source's (`harmonicChange`, which decides note ownership, D13).
+/// What a position of a placed variation will hold (D11): chord, length, velocity and voicing (its moved notes
+/// included), and whether the chord differs from the source's (`harmonicChange`, which decides note ownership, D13).
 struct VariationStoredStep {
     Chord chord;
     double lengthBeats;
@@ -93,6 +94,7 @@ struct VariationStoredStep {
     int octave;
     bool manualVoicing;
     bool harmonicChange;
+    ToneMoves toneMoves{};
 };
 
 bool operator==(const VariationStoredStep& a, const VariationStoredStep& b) noexcept;
@@ -101,7 +103,8 @@ bool operator!=(const VariationStoredStep& a, const VariationStoredStep& b) noex
 /// The stored steps of `take` over `source` (D11): a position without a harmonic change copies the source event,
 /// except that a step's inversion sets the inversion and marks the voicing manual (the octave kept) and the length
 /// factor scales the length; a changed position gets the source's length and velocity, inversion 0, octave 0 and an
-/// automatic voicing.
+/// automatic voicing. A kept chord keeps its moved notes (`toneMoves`) and a changed one has none; when any step of
+/// `take` names an inversion (New colour's smooth bass), no position has any (move a note design M15a).
 std::vector<VariationStoredStep> variationStoredSteps(const std::vector<ChordEvent>& source,
                                                       const VariationTake& take);
 

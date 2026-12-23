@@ -333,7 +333,7 @@ std::vector<VariationStoredStep> sourceSteps(const std::vector<ChordEvent>& sour
     out.reserve(source.size());
     for (const ChordEvent& e : source) {
         out.push_back(VariationStoredStep{e.chord, e.lengthBeats, e.velocity, e.inversion, e.octave, e.manualVoicing,
-                                          false});
+                                          false, e.toneMoves});
     }
     return out;
 }
@@ -622,7 +622,8 @@ std::vector<PoolChord> variationPool(const Key& key) {
 
 bool operator==(const VariationStoredStep& a, const VariationStoredStep& b) noexcept {
     return a.chord == b.chord && a.lengthBeats == b.lengthBeats && a.velocity == b.velocity &&
-           a.inversion == b.inversion && a.octave == b.octave && a.manualVoicing == b.manualVoicing;
+           a.inversion == b.inversion && a.octave == b.octave && a.manualVoicing == b.manualVoicing &&
+           a.toneMoves == b.toneMoves;
 }
 
 bool operator!=(const VariationStoredStep& a, const VariationStoredStep& b) noexcept {
@@ -632,18 +633,21 @@ bool operator!=(const VariationStoredStep& a, const VariationStoredStep& b) noex
 std::vector<VariationStoredStep> variationStoredSteps(const std::vector<ChordEvent>& source,
                                                       const VariationTake& take) {
     assert(take.steps.size() == source.size());
+    // Inversions are picked for the bass they give, which a moved note could change: such a take starts without moves.
+    const bool picksInversions = std::any_of(take.steps.begin(), take.steps.end(),
+                                             [](const VariationStep& s) { return s.inversion.has_value(); });
     std::vector<VariationStoredStep> out;
     out.reserve(source.size());
     for (std::size_t i = 0; i < source.size(); ++i) {
         const ChordEvent& e = source[i];
         const VariationStep& s = take.steps[i];
         if (s.chord != e.chord) {
-            // A new chord: the replaced length and velocity, an automatic voicing.
+            // A new chord: the replaced length and velocity, an automatic voicing, no moved notes.
             out.push_back(VariationStoredStep{s.chord, e.lengthBeats, e.velocity, 0, 0, false, true});
             continue;
         }
         VariationStoredStep kept{e.chord, e.lengthBeats * take.lengthFactor, e.velocity, e.inversion, e.octave,
-                                 e.manualVoicing, false};
+                                 e.manualVoicing, false, picksInversions ? ToneMoves{} : e.toneMoves};
         if (s.inversion.has_value()) {
             kept.inversion = std::clamp(*s.inversion, 0, inversionCount(e.chord) - 1);
             kept.manualVoicing = true;
@@ -1139,7 +1143,7 @@ VariationNotes variationNotes(const Document& doc, int sourceId, int at, const V
     out.specs.reserve(plan.steps.size());
     for (std::size_t j = 0; j < plan.steps.size(); ++j) {
         const VariationStoredStep& s = plan.steps[j];
-        ChordSpec spec{s.chord, s.lengthBeats, s.velocity, s.inversion, s.octave, s.manualVoicing, {}};
+        ChordSpec spec{s.chord, s.lengthBeats, s.velocity, s.inversion, s.octave, s.manualVoicing, {}, s.toneMoves};
         if (!s.harmonicChange) {
             const ChordEvent& from = doc.events[static_cast<std::size_t>(begin) + j];
             const std::int64_t span = boundaries[static_cast<std::size_t>(begin) + j + 1] -

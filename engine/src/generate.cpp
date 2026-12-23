@@ -319,6 +319,19 @@ std::vector<int> octavesOffbeatStarts(int s, int e, int bar, int pulse, int subd
     return sortedDistinct(std::move(starts));
 }
 
+/// Follow feel, bass and lead: whether `hit` sounds a note of `pitchClass`, its notes read as indices into `list`
+/// (`arpeggioNotes`, or the voicing). An entry above 127, an arpeggio's upper copy that `performDocument` drops, does
+/// not sound.
+bool hitSounds(const Hit& hit, const std::vector<int>& list, int pitchClass) {
+    return std::any_of(hit.notes.begin(), hit.notes.end(), [&](int index) {
+        if (index < 0 || static_cast<std::size_t>(index) >= list.size()) {
+            return false;
+        }
+        const int pitch = list[static_cast<std::size_t>(index)];
+        return pitch <= 127 && mod12(pitch) == pitchClass;
+    });
+}
+
 /// Riff's tones over a chord whose sounding bass is `bass` (generators design G5), in this order, a duplicate of an
 /// earlier one dropped: `bass`; the structural fifth above it when the type has one; `bass + 12`; the colour note
 /// above it when used. Not sorted: the order is what the shapes index.
@@ -659,10 +672,7 @@ std::vector<GeneratedNote> generateBass(const Document& doc, BassPattern pattern
                 const int bassClass = mod12(bass);
                 for (const Hit& h : rhythmHits(doc.feel, doc.meter, s, e, static_cast<int>(voicing.size()),
                                                event.velocity, event.id)) {
-                    const bool plays = std::any_of(h.notes.begin(), h.notes.end(), [&](int index) {
-                        return index >= 0 && static_cast<std::size_t>(index) < list.size() &&
-                               mod12(list[static_cast<std::size_t>(index)]) == bassClass;
-                    });
+                    const bool plays = hitSounds(h, list, bassClass);
                     const int start = std::max(h.start, s);
                     const int end = std::min(h.end, e);
                     // Raw hits: a short one is dropped, never stretched over the rest after it.
@@ -1093,6 +1103,19 @@ std::array<bool, 12> keyPentatonic(const Key& key) {
     return in;
 }
 
+/// The pitch Follow feel's lead plays over a chord sounding `voicing` (ascending, not empty): its highest note that
+/// fits `kFollowFeelOctave` up, there, which is the top one unless a moved note puts it above 115; when none fits, the
+/// top one an octave down. Never a pitch of `voicing`, whose notes are of distinct pitch classes: a unison would start
+/// with the chord's own note and playback would merge the two.
+int followFeelLeadPitch(const std::vector<int>& voicing) {
+    for (auto note = voicing.rbegin(); note != voicing.rend(); ++note) {
+        if (*note + kFollowFeelOctave <= 127) {
+            return *note + kFollowFeelOctave;
+        }
+    }
+    return voicing.back() - kFollowFeelOctave;
+}
+
 /// Motif's figure over one chord's `hits` (D22, and Pentatonic riff's, generators design G8): one fragment per
 /// chord/bar intersection, whose first kept hit sets the base, the member of `bases` nearest `kLeadSeed`, and restarts
 /// the contour; hit k of a fragment plays `tones[motifReflectIndex(|tones|, index of base, contour[k % 4])]`.
@@ -1368,24 +1391,15 @@ std::vector<GeneratedNote> generateLead(const Document& doc, LeadPattern pattern
                 const std::vector<int> list =
                     arpeggio ? arpeggioNotes(event.chord, voicing, doc.feel.pattern, doc.feel.range) : voicing;
                 const int topClass = mod12(voicing.back());
-                // The voicing's top note an octave up, for every kept hit (replaces D22's nearest-previous rule): a
-                // unison would start with the chord's own top note and playback would merge the two. Dictionary
-                // voicings top out at 112, so this stays a MIDI pitch (asserted); past 127 a release build plays the
-                // top note itself rather than an invalid pitch.
-                assert(voicing.back() + kFollowFeelOctave <= 127);
-                const int top = voicing.back() + kFollowFeelOctave <= 127 ? voicing.back() + kFollowFeelOctave
-                                                                           : voicing.back();
+                const int pitch = followFeelLeadPitch(voicing);  // for every kept hit (not D22's nearest-previous)
                 for (const Hit& h : rhythmHits(doc.feel, meter, s, e, static_cast<int>(voicing.size()), event.velocity,
                                                event.id)) {
-                    const bool plays = std::any_of(h.notes.begin(), h.notes.end(), [&](int index) {
-                        return index >= 0 && static_cast<std::size_t>(index) < list.size() &&
-                               mod12(list[static_cast<std::size_t>(index)]) == topClass;
-                    });
+                    const bool plays = hitSounds(h, list, topClass);
                     const int start = std::max(h.start, s);
                     const int end = std::min(h.end, e);
                     // Clipped first, then the minimum: a short hit is dropped, never stretched over a rest.
                     if (plays && end - start >= kMinBassHitTicks) {
-                        notes.push_back(LeadNote{start, end - start, top, h.velocity});
+                        notes.push_back(LeadNote{start, end - start, pitch, h.velocity});
                     }
                 }
                 break;
