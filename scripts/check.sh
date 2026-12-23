@@ -53,7 +53,8 @@ cd "$ROOT" || exit 2
 
 DEFAULT_TIMEOUT=300
 UBSAN_TIMEOUT=600    # each step of the UBSan and ASan sections
-TSAN_TIMEOUT=1200    # each step of the TSan section: twice what its test run needed in 2026-12
+TSAN_TIMEOUT=1800    # each step of the TSan section: its test run took 1,117 s on the CI runner on 2026-12-22
+VIEWS_TIMEOUT=600    # the render harness run: about 180 s on a quiet Mac, past 300 s on a busy one
 PLUGIN_TIMEOUT=600   # a cold xcodebuild of the plug-in exceeds the default
 
 want_ubsan=0 want_asan=0 want_tsan=0 want_swift=0 want_bridge=0 want_plugin=0 want_shell=0 want_au=0 want_views=0 want_release=0
@@ -568,7 +569,7 @@ views_harness() {
     echo "run directory:     $run"
     mkdir "$run/views" "$run/views/build" "$run/views/png" || { echo "check.sh: --views could not create its directories in '$run'" >&2; return 1; }
     step "$PLUGIN_TIMEOUT" ChordLab/Tests/viewharness/build.sh "$run/views/build" || rc=1
-    [ "$rc" -eq 0 ] && { step "$DEFAULT_TIMEOUT" caffeinate -d -u "$run/views/build/viewharness" \
+    [ "$rc" -eq 0 ] && { step "$VIEWS_TIMEOUT" caffeinate -d -u "$run/views/build/viewharness" \
         --fixtures engine/tests/fixtures "$run/views/png" || rc=1; }
     after="$(installed_shas)" || return 1
     echo "installed before/after the render harness:"
