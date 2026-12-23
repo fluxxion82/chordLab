@@ -41,3 +41,8 @@ add_executable(alternatives_table tools/alternatives_table/alternatives_table.cp
 target_link_libraries(alternatives_table PRIVATE chordlab_engine)
 target_include_directories(alternatives_table PRIVATE tests)
 target_compile_options(alternatives_table PRIVATE -Wall -Wextra -Wpedantic)
+# Prints the Keep a note preset sweep and the worked guard and ordering cases.
+add_executable(keep_note_table tools/keep_note_table/keep_note_table.cpp)
+target_link_libraries(keep_note_table PRIVATE chordlab_engine)
+target_include_directories(keep_note_table PRIVATE tests)
+target_compile_options(keep_note_table PRIVATE -Wall -Wextra -Wpedantic)

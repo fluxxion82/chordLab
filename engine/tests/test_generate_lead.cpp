@@ -224,11 +224,11 @@ Ints repeated(const Ints& pitches, int times) {
 
 // --- names, constants and helpers ----------------------------------------------------------------
 
-TEST_CASE("leadPatternName / leadPatternFromName: one table, eleven names, exact spelling") {
+TEST_CASE("leadPatternName / leadPatternFromName: one table, twelve names, exact spelling") {
     const char* const names[] = {"heldTone",   "guideTones",   "arpeggio",       "stepwise",       "motif",
                                  "followFeel", "colourTone",   "arpeggioDown",   "arpeggioUpDown", "arpeggioBroken",
-                                 "pentatonicRiff"};
-    static_assert(kLeadPatternCount == 11, "eleven lead patterns");
+                                 "pentatonicRiff", "keepANote"};
+    static_assert(kLeadPatternCount == 12, "twelve lead patterns");
     static_assert(sizeof(names) / sizeof(names[0]) == kLeadPatternCount, "one name per pattern");
     for (int i = 0; i < kLeadPatternCount; ++i) {
         const auto pattern = static_cast<LeadPattern>(i);

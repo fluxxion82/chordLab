@@ -12,6 +12,7 @@
 #include "chordlab/guide.h"
 #include "chordlab/harmony.h"
 #include "chordlab/identify.h"
+#include "chordlab/keep_note.h"
 #include "chordlab/link.h"
 #include "chordlab/link_state.h"
 #include "chordlab/listener.h"
@@ -346,16 +347,37 @@ json stateSectionsJson(const Document& doc) {
     return sections;
 }
 
-/// The snapshot's `sections` (section variations plan D18, D19): the core members, `variations` (the six kinds with
+json namedChordJson(const Chord& chord, const Key& key) {
+    return {{"root", chord.root}, {"type", chord.type->id}, {"symbol", chordSymbol(chord, key)}};
+}
+
+json keepHintJson(const std::optional<KeepHint>& hint, const Key& key) {
+    if (!hint) return nullptr;
+    const auto& note = hint->note;
+    json result = {{"kind", hint->kind == KeepHint::Kind::Shared ? "shared" : "swap"},
+                   {"note", {{"pc", note.pc}, {"name", note.name}, {"spoken", note.spoken}}},
+                   {"text", hint->text}};
+    if (hint->swap) {
+        const auto& swap = *hint->swap;
+        result["eventId"] = swap.eventId;
+        result["from"] = namedChordJson(swap.from, key);
+        result["to"] = namedChordJson(swap.to, key);
+        result["rowText"] = swap.rowText;
+    }
+    return result;
+}
+
+/// The snapshot's `sections` (section variations plan D18, D19): the core members, `hint`, `variations` (the six kinds with
 /// the reason each cannot apply, or null) and `variation` (null, or the record with its take count, next take and
 /// reason). One `VariationCache` serves the whole call and dies with it.
-json snapshotSectionsJson(const Document& doc) {
+json snapshotSectionsJson(const Document& doc, const std::vector<std::optional<KeepHint>>& hints) {
     json sections = json::array();
     VariationCache cache(doc.projectKey);
     const std::vector<SectionVariationSummary> summaries = sectionVariationSummaries(doc, cache);
     for (std::size_t i = 0; i < doc.sections.size(); ++i) {
         const SectionVariationSummary& summary = summaries[i];
         json section = sectionCoreJson(doc.sections[i]);
+        section["hint"] = keepHintJson(hints[i], doc.projectKey);
         json kinds = json::array();
         for (int k = 0; k < kNumVariationKinds; ++k) {
             const auto kind = static_cast<VariationKind>(k);
@@ -502,7 +524,7 @@ json snapshotTracksJson(const Document& doc) {
         if (!t.notes.empty()) {
             const std::size_t empty = emptyChordIds(t, timeline).size();
             if (empty != 0) {
-                json fill = {{"chords", empty}};
+                json fill = {{"chords", empty}, {"keepANote", keepNoteFillWrites(doc, t, timeline)}};
                 if (const auto take = fillAsBefore(t, current)) {
                     fill["as"] = snapshotTakeJson(take->family, take->pattern, take->take);
                 }
@@ -621,15 +643,11 @@ constexpr const char* kFollowPlaces[] = {"end", "before", "after", "replace"};
 constexpr const char* kFollowKinds[] = {"close", "start", "sharedNote", "sameRoots", "secondClose"};
 constexpr const char* kFollowForms[] = {"reorder", "sameSet", "keeps", "startsOn", "endsOn", "sharedNote", "sameRoots"};
 
-json followChordJson(const Chord& chord, const Key& key) {
-    return {{"root", chord.root}, {"type", chord.type->id}, {"symbol", chordSymbol(chord, key)}};
-}
-
 json followRowJson(const FollowRow& row, const Key& key) {
     json chords = json::array();
-    for (const auto& step : row.steps) chords.push_back(followChordJson(step.first, key));
+    for (const auto& step : row.steps) chords.push_back(namedChordJson(step.first, key));
     json named = json::array();
-    for (const auto& chord : row.named) named.push_back(followChordJson(chord, key));
+    for (const auto& chord : row.named) named.push_back(namedChordJson(chord, key));
     json note = nullptr;
     if (row.note) note = {{"pc", *row.note}, {"name", spell(*row.note, key).text()}};
     json reason = {{"form", kFollowForms[static_cast<std::size_t>(row.reason)]},
@@ -1830,7 +1848,7 @@ bool parseRemoveNotes(Fields& fields, Command& out, std::vector<int>& ids, std::
 }
 
 /// `generateBass {trackId, pattern, scope?, variation?, sevenths?, fill?}`: `pattern` one of the `bassPatternName` names
-/// (missing is "missing \"pattern\"", anything else one message listing the nine); `scope` absent, or an array of at
+/// (missing is "missing \"pattern\"", anything else one message listing the ten); `scope` absent, or an array of at
 /// most `kMaxChords` integers read as `ids` are (absent or empty: every chord), into `ids`; `variation` read exactly as
 /// `generateLead`'s, absent (0) or a JSON integer in 0..INT_MAX read at 64 bits before narrowing (anything else is an
 /// error naming the field); every pattern accepts it and the store reduces it modulo the pattern's `takeCount`
@@ -1883,7 +1901,7 @@ bool parseGenerateBass(Fields& fields, Command& out, std::vector<int>& ids, std:
 }
 
 /// `generateLead {trackId, pattern, scope?, variation?, sevenths?, fill?}`: `pattern` one of the `leadPatternName` names (missing is
-/// "missing \"pattern\"", anything else one message listing the eleven); `scope` as `generateBass`'s; `variation`
+/// "missing \"pattern\"", anything else one message listing the twelve); `scope` as `generateBass`'s; `variation`
 /// absent (0) or a JSON integer in 0..INT_MAX, read at 64 bits before narrowing (a negative, fractional, boolean,
 /// null, string or larger value is an error naming the field). Every pattern accepts it and the store reduces it modulo
 /// the pattern's `takeCount` (generate takes design K8). `sevenths` absent (false)
@@ -3734,6 +3752,7 @@ std::string snapshotJson(const Document& doc, const Palette& palette, int select
                                  cellRelations != nullptr ? &cellRelations[i] : nullptr));
     }
 
+    const auto hints = keepHints(doc);
     const json snapshot = {{"schema", kJsonSchema},
                            {"feel", feelToJson(doc.feel)},
                            {"meter", meterToJson(doc.meter)},
@@ -3756,7 +3775,9 @@ std::string snapshotJson(const Document& doc, const Palette& palette, int select
                            {"modes", modesJson()},
                            {"tonics", tonicsJson()},
                            {"events", std::move(events)},
-                           {"sections", snapshotSectionsJson(doc)},
+                           {"sections", snapshotSectionsJson(doc, hints)},
+                           {"hint", doc.sections.empty() && !hints.empty()
+                                        ? keepHintJson(hints.front(), doc.projectKey) : json(nullptr)},
                            {"suggestions", suggestionsJson(previous, doc)},
                            {"homeTriads", homeTriadsJson(home, doc.projectKey, homeRelations)},
                            {"relationMode", relationModeName(doc.relationMode)},

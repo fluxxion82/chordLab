@@ -1,6 +1,7 @@
 #include "chordlab/document.h"
 
 #include "chordlab/fit.h"
+#include "chordlab/keep_note.h"
 #include "chordlab/transpose.h"
 #include "chordlab/variations.h"
 #include "chordlab/voicing.h"
@@ -1684,6 +1685,11 @@ std::vector<int> DocumentStore::insertNotes(int trackId, const std::vector<NoteS
 
 bool DocumentStore::generateBass(int trackId, BassPattern pattern, const std::vector<int>& scopeEventIds,
                                  GenerateOptions options, std::string* refusal) {
+    return writeBass(trackId, pattern, scopeEventIds, options, GenerateMode::Replace, refusal);
+}
+
+bool DocumentStore::writeBass(int trackId, BassPattern pattern, const std::vector<int>& scopeEventIds,
+                              GenerateOptions options, GenerateMode mode, std::string* refusal) {
     clearRefusal(refusal);
     // The argument first, whatever the document holds: a negative variation is refused before the track is looked
     // up. Any other is accepted for every pattern and reduced modulo the pattern's take count (generate takes design
@@ -1694,16 +1700,23 @@ bool DocumentStore::generateBass(int trackId, BassPattern pattern, const std::ve
     }
     const int take = options.variation % takeCount(pattern);
     const GenerateOptions reduced{take, options.sevenths};
+    const GenerateMark mark{GenerateFamily::Bass, static_cast<int>(pattern), take};
+    const auto kept = keptForWrite(trackId, mark, mode);
     return generateIntoTrack(
         trackId, scopeEventIds,
-        [pattern, reduced](const Document& doc, const std::vector<int>& scope) {
-            return chordlab::generateBass(doc, pattern, scope, reduced);
+        [pattern, reduced, &kept](const Document& doc, const std::vector<int>& scope) {
+            return chordlab::generateBass(doc, pattern, scope, reduced, kept);
         },
-        GenerateMark{GenerateFamily::Bass, static_cast<int>(pattern), take}, refusal);
+        mark, mode, refusal);
 }
 
 bool DocumentStore::generateLead(int trackId, LeadPattern pattern, const std::vector<int>& scopeEventIds,
                                  GenerateOptions options, std::string* refusal) {
+    return writeLead(trackId, pattern, scopeEventIds, options, GenerateMode::Replace, refusal);
+}
+
+bool DocumentStore::writeLead(int trackId, LeadPattern pattern, const std::vector<int>& scopeEventIds,
+                              GenerateOptions options, GenerateMode mode, std::string* refusal) {
     clearRefusal(refusal);
     // As generateBass: a negative variation is refused first, any other reduced modulo the pattern's take count (K8).
     if (options.variation < 0) {
@@ -1712,23 +1725,33 @@ bool DocumentStore::generateLead(int trackId, LeadPattern pattern, const std::ve
     }
     const int take = options.variation % takeCount(pattern);
     const GenerateOptions reduced{take, options.sevenths};
-    return generateIntoTrack(trackId, scopeEventIds,
-                             [pattern, reduced](const Document& doc, const std::vector<int>& scope) {
-                                 return chordlab::generateLead(doc, pattern, scope, reduced);
-                             },
-                             GenerateMark{GenerateFamily::Lead, static_cast<int>(pattern), take}, refusal);
+    const GenerateMark mark{GenerateFamily::Lead, static_cast<int>(pattern), take};
+    const auto kept = keptForWrite(trackId, mark, mode);
+    return generateIntoTrack(
+        trackId, scopeEventIds,
+        [pattern, reduced, &kept](const Document& doc, const std::vector<int>& scope) {
+            return chordlab::generateLead(doc, pattern, scope, reduced, kept);
+        },
+        mark, mode, refusal);
+}
+
+KeptNotes DocumentStore::keptForWrite(int trackId, const GenerateMark& mark, GenerateMode mode) const {
+    if (mode != GenerateMode::Fill || !detail::isKeepANote(mark.family, mark.pattern)) return {};
+    const int index = findTrackIndex(trackId);
+    assert(index >= 0);  // fillScope has already checked the track.
+    return carriedNotes(doc_, doc_.tracks[static_cast<std::size_t>(index)]);
 }
 
 bool DocumentStore::fillBass(int trackId, BassPattern pattern, GenerateOptions options, std::string* refusal) {
     std::vector<int> scope;
     return fillScope(trackId, options.variation, scope, refusal) &&
-           generateBass(trackId, pattern, scope, options, refusal);
+           writeBass(trackId, pattern, scope, options, GenerateMode::Fill, refusal);
 }
 
 bool DocumentStore::fillLead(int trackId, LeadPattern pattern, GenerateOptions options, std::string* refusal) {
     std::vector<int> scope;
     return fillScope(trackId, options.variation, scope, refusal) &&
-           generateLead(trackId, pattern, scope, options, refusal);
+           writeLead(trackId, pattern, scope, options, GenerateMode::Fill, refusal);
 }
 
 bool DocumentStore::fillScope(int trackId, int variation, std::vector<int>& scope, std::string* refusal) const {
@@ -1761,7 +1784,7 @@ bool DocumentStore::fillScope(int trackId, int variation, std::vector<int>& scop
 
 bool DocumentStore::generateIntoTrack(int trackId, const std::vector<int>& scopeEventIds,
                                       const NoteGenerator& generate, const GenerateMark& mark,
-                                      std::string* refusal) {
+                                      GenerateMode mode, std::string* refusal) {
     clearRefusal(refusal);
     const int index = findTrackIndex(trackId);
     if (index < 0) {
@@ -1785,10 +1808,16 @@ bool DocumentStore::generateIntoTrack(int trackId, const std::vector<int>& scope
     if (scope.empty()) {
         scope.insert(timeline.eventIds.begin(), timeline.eventIds.end());
     }
-    if (refuseDanglingAnchor(doc_.tracks[static_cast<std::size_t>(index)].notes, timeline, refusal)) {
+    const auto& original = doc_.tracks[static_cast<std::size_t>(index)];
+    if (refuseDanglingAnchor(original.notes, timeline, refusal)) {
         return false;
     }
     const std::vector<GeneratedNote> generated = generate(doc_, scopeEventIds);
+    const bool keep = detail::isKeepANote(mark.family, mark.pattern);
+    if (mode == GenerateMode::Replace && keep && generated.empty()) {
+        refuse(refusal, "Keep a note has nothing to play here.");
+        return false;
+    }
     // Ids stop below INT_MAX, as insertNotes' do: the notes take nextNoteId_ .. nextNoteId_ + n - 1. Compared in
     // 64 bits: n is not bounded by the track limit here (validateTracks refuses an oversized result below).
     const std::int64_t publishedNoteId =
@@ -1813,8 +1842,11 @@ bool DocumentStore::generateIntoTrack(int trackId, const std::vector<int>& scope
     // Unchanged notes (nothing removed, nothing generated) are a no-op without a reason that records nothing (generate
     // takes design K6, clarification 8). Otherwise the record and the take go into the same candidate, so one undo
     // step carries notes and record; `takes` is live (keepLiveState), so undo leaves it as it is now.
-    if (notes == doc_.tracks[static_cast<std::size_t>(index)].notes) {
+    if (notes == original.notes) {
         return false;
+    }
+    if (mode == GenerateMode::Fill && keep && detail::currentKeepNoteRecord(doc_, original)) {
+        scope.insert(original.generated->chordIds.begin(), original.generated->chordIds.end());
     }
     std::vector<int> chordIds(scope.begin(), scope.end());  // a std::set: ascending, unique
     const std::uint64_t fingerprint = noteFingerprint(notes, chordIds);
