@@ -16,6 +16,7 @@ extension Scenario {
       ("keep-open-several-selected", { $0.checkKeepOpenSeveralSelected() }),
       ("keep-open-scrolls", { $0.checkKeepOpenScrolls() }),
       ("keep-open-visible-already", { $0.checkKeepOpenVisibleAlready() }),
+      ("keep-strip-fits", { $0.checkKeepStripFits() }),
       ("keep-open-wide", { $0.checkKeepOpenWide() }),
       ("keep-open-scrolled-away", { $0.checkKeepOpenScrolledAway() }),
       ("keep-open-edit-in-selection", { $0.checkKeepOpenEditInSelection() }),
@@ -365,6 +366,40 @@ extension Harness {
     rig.state.openHint(target)
     check(wait(editor) { rig.state.presentedAlternatives.map { $0.serial != first } == true },
           "a second click on the same hint opens it anew")
+  }
+
+  /// A sketch shorter than the strip leaves it nothing to scroll: content a few points wider than the strip let it rest
+  /// scrolled by that much, with the standing line's first letter and the first block's edge cut off (seen in Live,
+  /// 2026-12-23).
+  func checkKeepStripFits() {
+    let rig = AlternativesRig.axis(self)
+    let editor = alternativesEditor(rig)
+    defer { editor.window.close() }
+    // `strip` only knows a strip with something to scroll, so the smallest scroll view around chord 1 is taken.
+    guard let row = editor.probe.frames["block.1"], let height = editor.window.contentView?.bounds.height else {
+      return check(false, "chord 1 is laid out")
+    }
+    let point = CGPoint(x: row.midX, y: height - row.midY)
+    var stack: [NSView] = [editor.host]
+    var around: [NSScrollView] = []
+    while let view = stack.popLast() {
+      if let scroll = view as? NSScrollView, scroll.convert(scroll.bounds, to: nil).contains(point) { around.append(scroll) }
+      stack.append(contentsOf: view.subviews)
+    }
+    guard let scroll = around.min(by: { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }),
+          let content = scroll.documentView else {
+      return check(false, "the strip's scroll view was found")
+    }
+    let before = (1...4).map { editor.probe.frames["block.\($0)"] }
+    check(before.allSatisfy { $0 != nil }, "the four chords are laid out")
+    check(abs(content.frame.width - scroll.contentView.bounds.width) < 0.5,
+          "the content is as wide as the strip (\(content.frame.width) in \(scroll.contentView.bounds.width))")
+    let clip = scroll.contentView
+    clip.scroll(to: CGPoint(x: max(0, content.frame.width - clip.bounds.width), y: clip.bounds.minY))
+    scroll.reflectScrolledClipView(clip)
+    editor.settled()
+    check((1...4).map { editor.probe.frames["block.\($0)"] } == before, "scrolled to its far end, no chord moved")
+    check(scroll.contentView.bounds.minX == 0, "the strip still rests at its start (\(scroll.contentView.bounds.minX))")
   }
 
   func checkKeepOpenWide() {
