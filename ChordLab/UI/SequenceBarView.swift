@@ -67,6 +67,8 @@ struct SequenceBarView: View {
   @AppStorage(LabelMode.storageKey) private var labelMode = LabelMode.defaultMode
 
   static let pxPerBeat: CGFloat = 24
+  /// The space left and right of the scrolled content.
+  static let sidePadding: CGFloat = 4
   static let height: CGFloat = 132   // header 20 + curve 18 + blocks 56 + ruler 20 + 3 gaps + 12 padding
   static let blockHeight: CGFloat = 56
   static let rulerHeight: CGFloat = 20
@@ -150,7 +152,9 @@ struct SequenceBarView: View {
       // make the scroll view clamp its offset and slide the strip, so the handle would leave the mouse.
       // The space goes with the gesture state when the drag ends or is cancelled.
       let keptEndX = max(layout.endX, resize?.startEndX ?? 0)
-      let contentWidth = SequenceGeometry.contentWidth(visible: geometry.size.width, endX: keptEndX,
+      // The strip's own width less the content's side padding: content any wider than the strip could be scrolled by
+      // the difference and rest there, with the first block's edge cut off.
+      let contentWidth = SequenceGeometry.contentWidth(visible: geometry.size.width - 2 * Self.sidePadding, endX: keptEndX,
                                                        slackBeats: RulerMarks.barBeats(meter), pxPerBeat: Self.pxPerBeat)
       ScrollViewReader { scroller in
         ScrollView(.horizontal) {
@@ -206,7 +210,7 @@ struct SequenceBarView: View {
             }
           }
           .padding(.vertical, 6)
-          .padding(.horizontal, 4)
+          .padding(.horizontal, Self.sidePadding)
         }
         .coordinateSpace(name: Self.viewportSpace)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { state.stripFrames.viewport = $0 }
