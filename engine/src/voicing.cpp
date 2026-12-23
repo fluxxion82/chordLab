@@ -115,6 +115,29 @@ std::vector<int> voicing(const Chord& chord, int inversion, int octave, int lowe
     return notes;
 }
 
+int chordToneOf(const Chord& chord, int pitch) {
+    assert(chord.type != nullptr);
+    const std::vector<int>& intervals = chord.type->intervals;
+    const PitchClass pc = pitchClassOf(pitch - chord.root);
+    for (std::size_t i = 0; i < intervals.size(); ++i) {
+        if (pitchClassOf(intervals[i]) == pc) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+std::vector<int> movedVoicing(const Chord& chord, std::vector<int> notes, const ToneMoves& moves) {
+    for (int& note : notes) {
+        const int tone = chordToneOf(chord, note);
+        if (tone >= 0) {
+            note += kOctave * moves[static_cast<std::size_t>(tone)];
+        }
+    }
+    std::sort(notes.begin(), notes.end());
+    return notes;
+}
+
 std::vector<std::pair<int, int>> voicePairs(const std::vector<int>& from, const std::vector<int>& to) {
     assert(isMidiVoicing(from) && isMidiVoicing(to));
     std::vector<int> a(from);

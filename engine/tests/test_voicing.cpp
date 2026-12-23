@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <climits>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <numeric>
 #include <set>
@@ -361,6 +362,125 @@ TEST_CASE("voicing: distinct inversions of one chord are distinct voicings") {
                 }
             }
         }
+    }
+}
+
+// --- Moved notes -------------------------------------------------------------------------------
+
+TEST_CASE("chordToneOf: each note of a chord names the interval it sounds, any other pitch class none") {
+    for (const ChordType& type : allChordTypes()) {
+        for (PitchClass root = 0; root < 12; ++root) {
+            CAPTURE(type.id);
+            CAPTURE(root);
+            const Chord c{root, &type};
+            for (std::size_t i = 0; i < type.intervals.size(); ++i) {
+                CHECK(chordToneOf(c, 60 + root + type.intervals[i]) == static_cast<int>(i));
+            }
+            const Notes notes = closeVoicing(c);
+            const std::set<PitchClass> members = pitchClassSet(c);
+            for (const int note : notes) {
+                const int tone = chordToneOf(c, note);
+                REQUIRE(tone >= 0);
+                REQUIRE(tone < static_cast<int>(type.intervals.size()));
+                CHECK(pitchClassOf(root + type.intervals[static_cast<std::size_t>(tone)]) == pitchClassOf(note));
+            }
+            for (int pitch = 60; pitch < 72; ++pitch) {
+                if (members.count(pitchClassOf(pitch)) == 0) {
+                    CHECK(chordToneOf(c, pitch) == -1);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("movedVoicing: no moves leave the voicing as it is") {
+    for (const Chord& c : {chord(0, "maj"), chord(9, "min"), chord(11, "9")}) {
+        CAPTURE(c.root);
+        CHECK(movedVoicing(c, voicing(c, 1, -1), ToneMoves{}) == voicing(c, 1, -1));
+    }
+    CHECK_FALSE(anyToneMove(ToneMoves{}));
+    CHECK(anyToneMove(ToneMoves{0, 0, 0, 0, -1}));
+}
+
+TEST_CASE("movedVoicing: a moved note goes an octave up or down and the notes stay sorted") {
+    const Chord c = chord(0, "maj");
+    CHECK(movedVoicing(c, closeVoicing(c), ToneMoves{1}) == Notes{64, 67, 72});
+    CHECK(movedVoicing(c, closeVoicing(c), ToneMoves{-1}) == Notes{48, 64, 67});
+    // A move belongs to a chord tone, wherever the voicing put that tone.
+    CHECK(movedVoicing(c, voicing(c, 1, 0), ToneMoves{-1}) == Notes{60, 64, 67});
+    const Chord ninth = chord(0, "9");
+    CHECK(movedVoicing(ninth, closeVoicing(ninth), ToneMoves{0, 0, 0, 0, -1}) == Notes{60, 62, 64, 67, 70});
+}
+
+TEST_CASE("movedVoicing: moved notes stay in range and apart") {
+    int lowestNote = 127;
+    int highestNote = 0;
+    for (const ChordType& type : allChordTypes()) {
+        const std::size_t tones = type.intervals.size();
+        int choices = 1;
+        for (std::size_t i = 0; i < tones; ++i) {
+            choices *= kMaxToneMove - kMinToneMove + 1;
+        }
+        for (PitchClass root = 0; root < 12; ++root) {
+            const Chord c{root, &type};
+            for (int inversion = 0; inversion < inversionCount(c); ++inversion) {
+                for (int octave = kMinVoicingOctave; octave <= kMaxVoicingOctave; ++octave) {
+                    CAPTURE(type.id);
+                    CAPTURE(root);
+                    CAPTURE(inversion);
+                    CAPTURE(octave);
+                    const Notes base = voicing(c, inversion, octave);
+                    int bad = 0;  // counted, so that the many combinations cost one assertion
+                    for (int choice = 0; choice < choices; ++choice) {
+                        ToneMoves moves{};
+                        int rest = choice;
+                        for (std::size_t i = 0; i < tones; ++i) {
+                            moves[i] = static_cast<std::int8_t>(kMinToneMove + rest % 3);
+                            rest /= 3;
+                        }
+                        const Notes notes = movedVoicing(c, base, moves);
+                        const bool apart = std::adjacent_find(notes.begin(), notes.end(), [](int a, int b) {
+                                               return a >= b;
+                                           }) == notes.end();
+                        if (notes.size() != base.size() || !apart || notes.front() < 0 || notes.back() > 127) {
+                            ++bad;
+                            continue;
+                        }
+                        lowestNote = std::min(lowestNote, notes.front());
+                        highestNote = std::max(highestNote, notes.back());
+                    }
+                    CHECK(bad == 0);
+                }
+            }
+        }
+    }
+    CHECK(lowestNote == 36);
+    CHECK(highestNote == 126);
+}
+
+TEST_CASE("voicing: an inversion and octave name one voicing") {
+    for (const ChordType& type : allChordTypes()) {
+        for (PitchClass root = 0; root < 12; ++root) {
+            CAPTURE(type.id);
+            CAPTURE(root);
+            const Chord c{root, &type};
+            std::set<Notes> seen;
+            int pairs = 0;
+            for (int inversion = 0; inversion < inversionCount(c); ++inversion) {
+                for (int octave = kMinVoicingOctave; octave <= kMaxVoicingOctave; ++octave) {
+                    seen.insert(voicing(c, inversion, octave));
+                    ++pairs;
+                }
+            }
+            CHECK(static_cast<int>(seen.size()) == pairs);
+        }
+    }
+}
+
+TEST_CASE("kMaxChordTones: every chord type has at most that many tones") {
+    for (const ChordType& type : allChordTypes()) {
+        CAPTURE(type.id);
+        CHECK(static_cast<int>(type.intervals.size()) <= kMaxChordTones);
     }
 }
 

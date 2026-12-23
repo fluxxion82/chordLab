@@ -2,6 +2,8 @@
 
 #include "chordlab/chord.h"
 
+#include <array>
+#include <cstdint>
 #include <utility>
 #include <vector>
 
@@ -50,6 +52,35 @@ int inversionCount(const Chord& chord);
 /// (`lowest >= 12`, `highest <= 103`). Anything else is a programmer error: it is ignored and the
 /// defaults are used.
 std::vector<int> voicing(const Chord& chord, int inversion, int octave, int lowest = 60, int highest = 96);
+
+/// The most tones a chord type has.
+constexpr int kMaxChordTones = 5;
+
+/// The moves one chord tone takes: an octave down, none, an octave up.
+constexpr int kMinToneMove = -1;
+constexpr int kMaxToneMove = 1;
+
+/// One octave move per chord tone, in the order of the type's intervals; entries past the chord's tone count are 0.
+using ToneMoves = std::array<std::int8_t, kMaxChordTones>;
+
+/// True if any tone is moved.
+constexpr bool anyToneMove(const ToneMoves& moves) noexcept {
+    for (const std::int8_t move : moves) {
+        if (move != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// The index, among the chord type's intervals, of the tone with `pitch`'s pitch class; -1 when the chord has none.
+/// `chord.type` must be non-null.
+int chordToneOf(const Chord& chord, int pitch);
+
+/// `notes` (a voicing of `chord`) with each note shifted by 12 x the move of its tone, sorted ascending.
+/// A note that is no tone of `chord` stays where it is. Each move is in `kMinToneMove`..`kMaxToneMove`, so a
+/// `voicing` at the default range stays inside 0..127, and its notes, of distinct pitch classes, stay apart.
+std::vector<int> movedVoicing(const Chord& chord, std::vector<int> notes, const ToneMoves& moves);
 
 /// Upper bound on the number of notes `voicePairs`, `voiceLeadingCost`, and `pcVoiceLeadingCost`
 /// (harmony.h) accept per side. A voicing has one note per chord tone, at most five today; six leaves
