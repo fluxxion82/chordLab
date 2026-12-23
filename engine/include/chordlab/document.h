@@ -70,11 +70,13 @@ static_assert(static_cast<std::size_t>(kMaxChords) * 8 * 2 <= kMaxChordEvents,
 /// `kMaxVoicingOctave`, 0 = the default register) are the chord's voicing as `voicing` in voicing.h reads
 /// them, and `manualVoicing` says the user chose them. `DocumentStore::setInversion` and `setOctave` set
 /// the flag along with the value (root position in the default register is a choice like any other), and
-/// `resetVoicing` clears all three, so an event the store was never asked to voice is at 0, 0, not manual
+/// `resetVoicing` clears all of it, so an event the store was never asked to voice is at 0, 0, not manual
 /// until a transpose (`transposeEvents`, transpose.h) moves its `octave` along with its root, flag clear,
 /// so that in Off its notes move by exactly the interval, subject to the octave clamp.
 /// In Smooth or Contrary, `compile` chooses the voicing of each chord after the first whose manual flag
 /// is clear. The first chord and manual chords always keep their stored values (see compiler.h).
+/// `toneMoves` are the octave moves of single notes on top of that voicing (`movedVoicing`, voicing.h), one per chord
+/// tone, 0 past the chord's tones. An event with any move is manual, always.
 struct ChordEvent {
     int id;
     Chord chord;
@@ -83,11 +85,23 @@ struct ChordEvent {
     int inversion = 0;
     int octave = 0;
     bool manualVoicing = false;
+    ToneMoves toneMoves{};
 };
+
+/// Element by element: `std::array`'s own `==` is not constexpr before C++20.
+constexpr bool sameToneMoves(const ToneMoves& a, const ToneMoves& b) noexcept {
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        if (a[i] != b[i]) {
+            return false;
+        }
+    }
+    return true;
+}
 
 constexpr bool operator==(const ChordEvent& a, const ChordEvent& b) noexcept {
     return a.id == b.id && a.chord == b.chord && a.lengthBeats == b.lengthBeats && a.velocity == b.velocity &&
-           a.inversion == b.inversion && a.octave == b.octave && a.manualVoicing == b.manualVoicing;
+           a.inversion == b.inversion && a.octave == b.octave && a.manualVoicing == b.manualVoicing &&
+           sameToneMoves(a.toneMoves, b.toneMoves);
 }
 
 constexpr bool operator!=(const ChordEvent& a, const ChordEvent& b) noexcept {
@@ -120,7 +134,8 @@ struct ChordNoteSpec {
 /// document's new-chord length (`Document::newChordLength`) when absent; its velocity; and a voicing as
 /// `ChordEvent` holds it. A given `inversion` or `octave` makes the chord manual so it sounds as stored in every
 /// mode, unless `manualVoicing` says otherwise, as `appendChord` does with an inversion;
-/// `manualVoicing` alone sets the flag with root position in the default register. The store clamps every
+/// `manualVoicing` alone sets the flag with root position in the default register. `toneMoves` other than 0 make the
+/// chord manual whatever `manualVoicing` says; those past the chord's tones are dropped. The store clamps every
 /// value as its setters clamp it. `notes` are the track notes the chord carries (D21): the copy and paste of
 /// chords with their lanes; empty for a plain insert.
 struct ChordSpec {
@@ -131,6 +146,7 @@ struct ChordSpec {
     std::optional<int> octave = std::nullopt;
     std::optional<bool> manualVoicing = std::nullopt;
     std::vector<ChordNoteSpec> notes = {};
+    ToneMoves toneMoves{};
 };
 
 /// The six kinds of section variation (section variations plan D5), in wire order: "ending", "turnaround",
@@ -566,16 +582,23 @@ public:
     /// manual: no-op.
     void setOctave(int id, int octave);
 
-    /// Returns event `id` to root position in the default register and makes it eligible for automatic
-    /// voicing again. Unknown id, or an event already so: no-op.
+    /// Moves chord tone `tone` (its index in the chord type's intervals) of event `id` one octave in `direction`
+    /// (-1 or +1), within `kMinToneMove`..`kMaxToneMove`, and marks the voicing manual, in one undoable step. When
+    /// Smooth or Contrary chose the event's notes, first stores the inversion and octave that are sounding, so the
+    /// chord's other notes stay. Unknown id, `tone` outside the chord's tones, a direction other than -1 or +1, or a
+    /// move already at its limit: no-op, no undo step, revision unchanged.
+    void moveChordNote(int id, int tone, int direction);
+
+    /// Returns event `id` to root position in the default register with no moved notes and makes it eligible for
+    /// automatic voicing again. Unknown id, or an event already so: no-op.
     void resetVoicing(int id);
 
     /// Replaces the chord of event `id` in place (fit design F7): the event takes `chord` and its voicing returns to
-    /// automatic (inversion 0, octave 0, not manual, as `resetVoicing`), because an inversion chosen for another
-    /// chord means nothing. Its id, length and velocity, the sections, every track note and both selections stay as
-    /// they are: no boundary moves, so no note moves or changes its activity. One undoable step; returns true when
-    /// the chord changed. Unknown id: a no-op (false). The chord the event already has: a no-op (false) whatever its
-    /// voicing, so a manual voicing survives. `chord` must be valid (asserted, as `appendChord`).
+    /// automatic (inversion 0, octave 0, no moves, not manual, as `resetVoicing`), because an inversion chosen for
+    /// another chord means nothing. Its id, length and velocity, the sections, every track note and both selections
+    /// stay as they are: no boundary moves, so no note moves or changes its activity. One undoable step; returns true
+    /// when the chord changed. Unknown id: a no-op (false). The chord the event already has: a no-op (false) whatever
+    /// its voicing, so a manual voicing survives. `chord` must be valid (asserted, as `appendChord`).
     bool replaceChord(int id, const Chord& chord);
 
     /// Removes event `id`; the events after it move up so the sequence stays contiguous, and so do the
@@ -943,6 +966,7 @@ public:
     /// `doc` must satisfy the store's invariants (valid chords and keys, finite lengths within
     /// [kMinLengthBeats, kMaxLengthBeats], velocities within [kMinVelocity, kMaxVelocity], inversions
     /// within 0..`inversionCount(chord) - 1`, octaves within [kMinVoicingOctave, kMaxVoicingOctave],
+    /// tone moves as `validToneMoves` (voicing.h) requires and none on an event that is not manual,
     /// `newChordBeats` absent or a value `snapNewChordBeats` leaves unchanged,
     /// distinct ids, at most `kMaxChords` events; sections as `sectionsWellFormed` requires, in particular
     /// ids in 1..INT_MAX-1) and `nextId` must be >= 1 and greater than every event id, so that ids stay

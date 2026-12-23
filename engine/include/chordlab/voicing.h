@@ -77,9 +77,15 @@ constexpr bool anyToneMove(const ToneMoves& moves) noexcept {
 /// `chord.type` must be non-null.
 int chordToneOf(const Chord& chord, int pitch);
 
+/// True if every move is within `kMinToneMove`..`kMaxToneMove` and those past the tones of `chord` are 0.
+/// `chord.type` must be non-null.
+bool validToneMoves(const Chord& chord, const ToneMoves& moves);
+
 /// `notes` (a voicing of `chord`) with each note shifted by 12 x the move of its tone, sorted ascending.
-/// A note that is no tone of `chord` stays where it is. Each move is in `kMinToneMove`..`kMaxToneMove`, so a
+/// A note that is no tone of `chord`, or a tone past the first `kMaxChordTones` (no dictionary type has one), stays
+/// where it is. Each move is in `kMinToneMove`..`kMaxToneMove`, so a
 /// `voicing` at the default range stays inside 0..127, and its notes, of distinct pitch classes, stay apart.
+/// `chord.type` must be non-null.
 std::vector<int> movedVoicing(const Chord& chord, std::vector<int> notes, const ToneMoves& moves);
 
 /// Upper bound on the number of notes `voicePairs`, `voiceLeadingCost`, and `pcVoiceLeadingCost`

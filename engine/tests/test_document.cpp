@@ -1,6 +1,7 @@
 #include "doctest.h"
 
 #include "chordlab/chord.h"
+#include "chordlab/compiler.h"
 #include "chordlab/document.h"
 #include "chordlab/feel.h"
 #include "chordlab/limits.h"
@@ -770,6 +771,268 @@ TEST_CASE("setInversion / setOctave: survive a move and a remove of another chor
     REQUIRE(store.undo());
     CHECK(store.doc().events[1].inversion == 0);
     CHECK(store.doc().events[1].manualVoicing == false);
+}
+
+// --- moveChordNote ---------------------------------------------------------------------------
+
+namespace {
+
+using Notes = std::vector<int>;
+
+/// What each chord of the store's progression sounds.
+std::vector<Notes> heard(const DocumentStore& store) {
+    return voicings(store.doc());
+}
+
+/// A store holding C (id 1), F (id 2), G major (id 3) in `mode`: the third chord is chosen as G in its first
+/// inversion, an octave down.
+DocumentStore cFG(VoiceLeading mode) {
+    DocumentStore store;
+    store.appendChord(kC);
+    store.appendChord(kF);
+    store.appendChord(chord(7, "maj"));
+    store.setVoiceLeading(mode);
+    return store;
+}
+
+}  // namespace
+
+TEST_CASE("ChordEvent: equality compares the move of every chord tone") {
+    static_assert(ChordEvent{1, Chord{}, 4.0, 100, 0, 0, true, ToneMoves{0, 1}} ==
+                  ChordEvent{1, Chord{}, 4.0, 100, 0, 0, true, ToneMoves{0, 1}});
+    const ChordEvent still{1, chord(0, "9"), 4.0, 100, 0, 0, true};
+    for (std::size_t tone = 0; tone < still.toneMoves.size(); ++tone) {
+        CAPTURE(tone);
+        ChordEvent moved = still;
+        moved.toneMoves[tone] = 1;
+        CHECK(moved != still);
+    }
+}
+
+TEST_CASE("moveChordNote: moves one note of a manual chord by an octave, undo puts it back and redo moves it again") {
+    DocumentStore store = threeChords();
+    store.setInversion(1, 1);  // already manual: only the move tells the two events apart
+    REQUIRE(heard(store)[0] == Notes{64, 67, 72});
+    const std::uint64_t revision = store.revision();
+    store.moveChordNote(1, 1, 1);
+    CHECK(store.revision() == revision + 1);
+    CHECK(store.doc().events[0] == ChordEvent{1, kC, 4.0, 100, 1, 0, true, ToneMoves{0, 1}});
+    CHECK(heard(store) == std::vector<Notes>{{67, 72, 76}, {65, 69, 72}, {67, 71, 74, 77}});
+    REQUIRE(store.undo());
+    CHECK(store.doc().events[0] == ChordEvent{1, kC, 4.0, 100, 1, 0, true});
+    CHECK(heard(store)[0] == Notes{64, 67, 72});
+    REQUIRE(store.redo());
+    CHECK(heard(store)[0] == Notes{67, 72, 76});
+}
+
+TEST_CASE("moveChordNote: a note already an octave from home stays, with no undo entry") {
+    for (const int direction : {-1, 1}) {
+        CAPTURE(direction);
+        DocumentStore store = threeChords();
+        const Document before = store.doc();
+        store.moveChordNote(1, 2, direction);
+        const Document moved = store.doc();
+        const std::uint64_t revision = store.revision();
+        store.moveChordNote(1, 2, direction);
+        CHECK(store.revision() == revision);
+        CHECK(store.doc() == moved);
+        REQUIRE(store.undo());  // the first move, not a phantom entry
+        CHECK(store.doc() == before);
+    }
+}
+
+TEST_CASE("moveChordNote: a note moved home again leaves the chord manual, with no moves") {
+    DocumentStore store = threeChords();
+    store.moveChordNote(1, 1, 1);
+    store.moveChordNote(1, 1, -1);
+    CHECK(store.doc().events[0] == ChordEvent{1, kC, 4.0, 100, 0, 0, true});
+    CHECK(heard(store)[0] == Notes{60, 64, 67});
+}
+
+TEST_CASE("moveChordNote: with voice leading off, the move and the manual flag are one undo step") {
+    DocumentStore store = threeChords();
+    REQUIRE_FALSE(store.doc().events[0].manualVoicing);
+    const Document before = store.doc();
+    store.moveChordNote(1, 0, -1);
+    CHECK(store.doc().events[0] == ChordEvent{1, kC, 4.0, 100, 0, 0, true, ToneMoves{-1}});
+    CHECK(heard(store)[0] == Notes{48, 64, 67});
+    REQUIRE(store.undo());
+    CHECK(store.doc() == before);
+    CHECK(heard(store)[0] == Notes{60, 64, 67});
+}
+
+TEST_CASE("moveChordNote: a chord voice leading chose keeps its other notes") {
+    for (const VoiceLeading mode : {VoiceLeading::Smooth, VoiceLeading::Contrary}) {
+        CAPTURE(std::string(voiceLeadingName(mode)));
+        DocumentStore store = cFG(mode);
+        const Notes chosen = heard(store)[2];
+        REQUIRE(chosen == voicing(chord(7, "maj"), 1, -1));  // chosen, and not in root position
+        REQUIRE(chosen == Notes{59, 62, 67});
+        REQUIRE(store.doc().events[2] == ChordEvent{3, chord(7, "maj"), 4.0, 100});
+        const Document before = store.doc();
+        store.moveChordNote(3, 0, 1);
+        CHECK(store.doc().events[2] == ChordEvent{3, chord(7, "maj"), 4.0, 100, 1, -1, true, ToneMoves{1}});
+        CHECK(heard(store)[2] == Notes{59, 62, 79});
+        const Document moved = store.doc();
+        REQUIRE(store.undo());
+        CHECK(store.doc() == before);
+        REQUIRE(store.redo());
+        CHECK(store.doc() == moved);
+    }
+}
+
+TEST_CASE("moveChordNote: under Contrary the next chord follows the moved notes") {
+    DocumentStore store;
+    store.appendChord(kC);
+    store.appendChord(chord(7, "maj"));
+    store.setVoiceLeading(VoiceLeading::Contrary);
+    const std::vector<Notes> home{{60, 64, 67}, {59, 62, 67}};
+    const std::vector<Notes> moved{{64, 67, 72}, {62, 67, 71}};
+    REQUIRE(heard(store) == home);
+    store.moveChordNote(1, 0, 1);
+    CHECK(heard(store) == moved);
+    REQUIRE(store.undo());
+    CHECK(heard(store) == home);
+    REQUIRE(store.redo());
+    CHECK(heard(store) == moved);
+    store.resetVoicing(1);
+    CHECK(heard(store) == home);
+}
+
+TEST_CASE("moveChordNote: the first chord under Smooth keeps its stored octave") {
+    DocumentStore store;
+    ChordSpec raised = spec(kC);
+    raised.octave = 1;
+    raised.manualVoicing = false;
+    store.insertChords(0, {raised, spec(kF)});
+    store.setVoiceLeading(VoiceLeading::Smooth);
+    REQUIRE(store.doc().events[0] == ChordEvent{1, kC, 4.0, 100, 0, 1, false});
+    REQUIRE(heard(store)[0] == Notes{72, 76, 79});
+    store.moveChordNote(1, 1, -1);
+    CHECK(store.doc().events[0] == ChordEvent{1, kC, 4.0, 100, 0, 1, true, ToneMoves{0, -1}});
+    CHECK(heard(store)[0] == Notes{64, 72, 79});
+}
+
+TEST_CASE("moveChordNote: an unknown id, a tone the chord does not have and any other direction are no-ops") {
+    DocumentStore store = threeChords();
+    const Document before = store.doc();
+    const std::uint64_t revision = store.revision();
+    store.moveChordNote(99, 0, 1);
+    store.moveChordNote(0, 0, 1);
+    store.moveChordNote(1, 5, 1);
+    store.moveChordNote(1, -1, 1);
+    store.moveChordNote(1, 3, 1);  // C major has tones 0..2
+    store.moveChordNote(1, 0, 0);
+    store.moveChordNote(1, 0, 2);
+    store.moveChordNote(1, 0, -2);
+    CHECK(store.revision() == revision);
+    CHECK(store.doc() == before);
+    store.moveChordNote(3, 3, 1);  // G7 has the fourth tone
+    CHECK(store.doc().events[2].toneMoves == ToneMoves{0, 0, 0, 1});
+
+    // A type wider than any in the dictionary has no move past the fifth tone.
+    static const ChordType cluster{"cluster8", "cl8", {0, 1, 2, 3, 4, 5, 6, 7}, Family::Other};
+    store.appendChord(Chord{0, &cluster});
+    const std::uint64_t appended = store.revision();
+    store.moveChordNote(4, kMaxChordTones, 1);
+    CHECK(store.revision() == appended);
+}
+
+TEST_CASE("resetVoicing: puts every moved note home; an event already so is a no-op") {
+    DocumentStore store = threeChords();
+    store.setInversion(1, 2);
+    store.setOctave(1, -1);
+    store.moveChordNote(1, 0, 1);
+    store.moveChordNote(1, 2, -1);
+    const Document moved = store.doc();
+    store.resetVoicing(1);
+    CHECK(store.doc().events[0] == ChordEvent{1, kC, 4.0, 100, 0, 0, false});
+    CHECK(store.doc().events[0].toneMoves == ToneMoves{});
+    const std::uint64_t revision = store.revision();
+    store.resetVoicing(1);
+    CHECK(store.revision() == revision);
+    REQUIRE(store.undo());
+    CHECK(store.doc() == moved);
+}
+
+TEST_CASE("replaceChord: another chord starts with no moves, the same chord keeps them") {
+    DocumentStore store = threeChords();
+    store.setInversion(1, 1);
+    store.setOctave(1, 1);
+    store.moveChordNote(1, 2, -1);
+    const Document moved = store.doc();
+    REQUIRE(moved.events[0] == ChordEvent{1, kC, 4.0, 100, 1, 1, true, ToneMoves{0, 0, -1}});
+    const std::uint64_t revision = store.revision();
+    CHECK_FALSE(store.replaceChord(1, kC));
+    CHECK(store.revision() == revision);
+    CHECK(store.doc() == moved);
+    CHECK(store.replaceChord(1, kF));
+    CHECK(store.doc().events[0] == ChordEvent{1, kF, 4.0, 100, 0, 0, false});
+    CHECK(store.doc().events[0].toneMoves == ToneMoves{});
+    REQUIRE(store.undo());
+    CHECK(store.doc() == moved);
+}
+
+TEST_CASE("moved notes: kept by the inversion, the octave, a move, a resize and edits of other chords") {
+    DocumentStore store = threeChords();
+    const ToneMoves moves{0, 1, -1};
+    store.moveChordNote(2, 1, 1);
+    store.moveChordNote(2, 2, -1);
+    REQUIRE(heard(store)[1] == Notes{60, 65, 81});
+    store.setInversion(2, 1);
+    CHECK(store.doc().events[1] == ChordEvent{2, kF, 4.0, 100, 1, 0, true, moves});
+    CHECK(heard(store)[1] == Notes{60, 77, 81});
+    store.setOctave(2, -1);
+    CHECK(store.doc().events[1] == ChordEvent{2, kF, 4.0, 100, 1, -1, true, moves});
+    CHECK(heard(store)[1] == Notes{48, 65, 69});
+    store.moveChord(2, 0);
+    store.setLength(2, 2.0);
+    store.setVelocity(2, 90);
+    store.removeChord(1);
+    store.addSection(0, "A");
+    REQUIRE(store.loadIntoSection(1, SectionPlace::After, {{kC, 4.0}}, "B"));
+    CHECK(store.doc().events[0] == ChordEvent{2, kF, 2.0, 90, 1, -1, true, moves});
+    // A document that holds moves is one `replace` takes.
+    DocumentStore loaded;
+    loaded.replace(store.doc(), store.nextId());
+    CHECK(loaded.doc().events == store.doc().events);
+}
+
+TEST_CASE("ChordSpec: moves make the chord manual, are clamped, and end with the chord's tones") {
+    ChordSpec moved = spec(kG, 1.0);
+    moved.manualVoicing = false;
+    moved.toneMoves = ToneMoves{0, 0, 1, -1};
+    ChordSpec movesOnly = spec(kC, 1.0);
+    movesOnly.toneMoves = ToneMoves{1};
+    ChordSpec beyond = spec(kC, 1.0);  // a triad has no fourth tone
+    beyond.manualVoicing = false;
+    beyond.toneMoves = ToneMoves{0, 0, 0, 1};
+    ChordSpec beyondOnly = beyond;
+    beyondOnly.manualVoicing = std::nullopt;
+    ChordSpec wide = spec(kC, 1.0);
+    wide.inversion = 1;
+    wide.toneMoves = ToneMoves{2, -3, 0, 2, -3};
+    const std::vector<ChordSpec> specs{moved, movesOnly, beyond, beyondOnly, wide};
+
+    const auto check = [](const std::vector<ChordEvent>& events, std::size_t at, int id) {
+        REQUIRE(events.size() >= at + 5);
+        CHECK(events[at] == ChordEvent{id, kG, 1.0, 100, 0, 0, true, ToneMoves{0, 0, 1, -1}});
+        CHECK(events[at + 1] == ChordEvent{id + 1, kC, 1.0, 100, 0, 0, true, ToneMoves{1}});
+        CHECK(events[at + 2] == ChordEvent{id + 2, kC, 1.0, 100, 0, 0, false});
+        CHECK(events[at + 3] == ChordEvent{id + 3, kC, 1.0, 100, 0, 0, false});
+        CHECK(events[at + 4] == ChordEvent{id + 4, kC, 1.0, 100, 1, 0, true, ToneMoves{1, -1}});
+    };
+    SUBCASE("insertChords") {
+        DocumentStore store;
+        store.insertChords(0, specs);
+        check(store.doc().events, 0, 1);
+    }
+    SUBCASE("placed in a section") {
+        DocumentStore store = threeChords();
+        store.addSection(0, "A");
+        REQUIRE(store.placeVariation(1, SectionPlace::After, specs, "", VariationKind::Ending, 0, {0}));
+        check(store.doc().events, 3, 4);
+    }
 }
 
 // --- Voice leading (undoable: it changes the compiled progression) ----------------------------

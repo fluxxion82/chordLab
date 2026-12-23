@@ -16,8 +16,9 @@ struct Compiled {
     bool feelLimited = false;
 };
 
-/// The voicing `compile` gives each chord of `doc`, in playback order. Off uses the stored inversion and
-/// octave for every chord. Smooth picks the least movement from the previous voicing (`smoothVoicing`).
+/// The voicing `compile` gives each chord of `doc`, in playback order. Off uses the stored inversion, octave and
+/// moved notes (`movedVoicing`, voicing.h) for every chord. Smooth picks the least movement from the previous
+/// voicing (`smoothVoicing`).
 /// Contrary also scores movement with the bass and pull toward the middle register (`contraryVoicing`).
 /// Both pick over every inversion at octaves -1..1, breaking ties by smaller |octave|, then smaller
 /// inversion, then lower octave. The first chord and manual chords always sound as stored.
@@ -47,8 +48,9 @@ std::vector<std::vector<int>> voicings(const Document& doc);
 ///
 /// `doc` must satisfy the `DocumentStore` invariants: every chord valid, every length finite and within
 /// `kMinLengthBeats`..`kMaxLengthBeats`, every velocity in `kMinVelocity`..`kMaxVelocity`, every
-/// inversion and octave within the ranges `voicing` accepts. These are preconditions (asserted, not
-/// checked): a document that came from outside the process is validated by the store before it gets here.
+/// inversion and octave within the ranges `voicing` accepts, every tone move as `validToneMoves` requires and none on
+/// a chord that is not manual. These are preconditions (asserted, not checked): a document that
+/// came from outside the process is validated by the store before it gets here.
 Compiled compile(const Document& doc);
 
 /// Compiles what the plug-in plays (tracks design D8): the audible lanes of `doc`, the chords and every track,

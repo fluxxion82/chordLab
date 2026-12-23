@@ -412,6 +412,14 @@ TEST_CASE("movedVoicing: a moved note goes an octave up or down and the notes st
     CHECK(movedVoicing(ninth, closeVoicing(ninth), ToneMoves{0, 0, 0, 0, -1}) == Notes{60, 62, 64, 67, 70});
 }
 
+TEST_CASE("movedVoicing: a tone past the last move stays where it is") {
+    // Wider than any dictionary type, as a few engine tests build.
+    const ChordType cluster{"cluster8", "cl8", {0, 1, 2, 3, 4, 5, 6, 7}, Family::Other};
+    const Chord c{0, &cluster};
+    CHECK(movedVoicing(c, closeVoicing(c), ToneMoves{}) == closeVoicing(c));
+    CHECK(movedVoicing(c, closeVoicing(c), ToneMoves{1, 1, 1, 1, 1}) == Notes{65, 66, 67, 72, 73, 74, 75, 76});
+}
+
 TEST_CASE("movedVoicing: moved notes stay in range and apart") {
     int lowestNote = 127;
     int highestNote = 0;
