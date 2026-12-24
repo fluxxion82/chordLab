@@ -54,10 +54,10 @@ std::vector<std::vector<int>> voicings(const Document& doc);
 /// is a total order over the generated set, so the output is deterministic.
 ///
 /// `doc` must satisfy the `DocumentStore` invariants: every chord valid, every length finite and within
-/// `kMinLengthBeats`..`kMaxLengthBeats`, every velocity in `kMinVelocity`..`kMaxVelocity`, every
-/// inversion and octave within the ranges `voicing` accepts, every tone move as `validToneMoves` requires and none on
-/// a chord that is not manual, the progression octave within `kMinProgressionOctave`..`kMaxProgressionOctave`.
-/// These are preconditions (asserted, not checked): a document that came from outside the process is validated by the store before it gets here.
+/// `kMinLengthBeats`..`kMaxLengthBeats`, every velocity in `kMinVelocity`..`kMaxVelocity`, every inversion and octave
+/// within the ranges `voicing` accepts, every tone move as `validToneMoves` requires and none on a chord that is not
+/// manual, the progression octave within `kMinProgressionOctave`..`kMaxProgressionOctave`. These are preconditions
+/// (asserted, not checked): a document that came from outside the process is validated by the store before it gets here.
 Compiled compile(const Document& doc);
 
 /// Compiles what the plug-in plays (tracks design D8): the audible lanes of `doc`, the chords and every track,

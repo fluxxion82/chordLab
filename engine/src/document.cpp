@@ -300,7 +300,7 @@ std::string sectionNameOr(std::string name, const std::vector<Section>& sections
 /// too, with one exception: a browsed key that is the project key ("home") follows the project key `target`
 /// restores, as it follows `setProjectKey`, so that undoing or redoing a key change leaves the palette on the
 /// key the progression is in, not on the key it just left. A browse elsewhere is kept as it is.
-/// `voiceLeading`, `feel` and `meter` are deliberately absent: they change the notes `compile`
+/// `voiceLeading`, `progressionOctave`, `feel` and `meter` are deliberately absent: they change the notes `compile`
 /// produces, so they are restored with the progression (see `Document`).
 /// The lane flags too: the chords lane's, and each track's `mute`, `solo`, `takes` (generate takes design K6) and
 /// `recent` (K15) by track id, so a restored track that `current` holds takes its current flags and takes, and one it
@@ -1124,10 +1124,20 @@ void DocumentStore::moveChordNote(int id, int tone, int direction) {
     if (move < kMinToneMove || move > kMaxToneMove) {
         return;
     }
+    // One note is never moved past the MIDI range: the whole chord would then take fewer octaves of the progression
+    // octave, so that note would stay and the others would drop.
+    const auto unshifted = unshiftedVoicings(doc_);
+    const std::vector<int>& chosen = unshifted[static_cast<std::size_t>(index)];
+    for (const int note : shiftedVoicing(chosen, doc_.progressionOctave)) {
+        const int moved = note + 12 * direction;
+        if (chordToneOf(event.chord, note) == tone && (moved < 0 || moved > 127)) {
+            return;
+        }
+    }
     // The chords `voicings` does not sound as stored: freeze what sounds, so that only the one note moves. The
     // voicing before the progression octave, which `storeChosenVoicing` knows nothing of.
     if (doc_.voiceLeading != VoiceLeading::Off && index > 0 && !event.manualVoicing) {
-        storeChosenVoicing(event, unshiftedVoicings(doc_)[static_cast<std::size_t>(index)]);
+        storeChosenVoicing(event, chosen);
     }
     current = static_cast<std::int8_t>(move);
     event.manualVoicing = true;
@@ -1458,6 +1468,35 @@ void DocumentStore::setVoiceLeading(VoiceLeading mode) {
 
 void DocumentStore::setAutoVoiceLead(bool on) {
     setVoiceLeading(on ? VoiceLeading::Smooth : VoiceLeading::Off);
+}
+
+bool DocumentStore::shiftProgressionOctave(int direction, std::string* refusal) {
+    clearRefusal(refusal);
+    if (direction != -1 && direction != 1) {
+        return false;
+    }
+    const int target = doc_.progressionOctave + direction;
+    if (target < kMinProgressionOctave) {
+        refuse(refusal, "The chords are already 3 octaves down");
+        return false;
+    }
+    if (target > kMaxProgressionOctave) {
+        refuse(refusal, "The chords are already 2 octaves up");
+        return false;
+    }
+    // A chord that cannot take the whole target stops short of it on the side of 0, so only a step away from 0 is ever
+    // refused: a chord a later edit left short never blocks the way back.
+    for (const std::vector<int>& notes : unshiftedVoicings(doc_)) {
+        const int fit = fittingOctaves(notes, target);
+        if (direction > 0 ? fit < target : fit > target) {
+            refuse(refusal, direction > 0 ? "That would move a chord past the top of the MIDI range"
+                                          : "That would move a chord past the bottom of the MIDI range");
+            return false;
+        }
+    }
+    Document next = doc_;
+    next.progressionOctave = target;
+    return commit(std::move(next));
 }
 
 void DocumentStore::setFeel(Feel feel) {

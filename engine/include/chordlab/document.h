@@ -212,10 +212,9 @@ inline bool operator!=(const Section& a, const Section& b) noexcept {
 ///
 /// Undo scope: `events`, `sections`, `tracks`, `projectKey`, `voiceLeading`, `progressionOctave`, `feel` and
 /// `meter` are undoable. The voice-leading mode and the progression octave can change the notes `compile`
-/// produces. `browsedKey`, `progressionLoop`,
-/// `followHost`, `relationMode`, `transposeWithKey`, `keyHintSeen`, `midiThru`, `newChordBeats`,
-/// `chordsMuted` and `chordsSolo` are live session state, and so are
-/// each track's own `mute`, `solo`, `takes` and `recent` (kept by track id; a track's `generated` is undoable content,
+/// produces. `browsedKey`, `progressionLoop`, `followHost`, `relationMode`, `transposeWithKey`, `keyHintSeen`,
+/// `midiThru`, `newChordBeats`, `chordsMuted` and `chordsSolo` are live session state, and so are each track's own
+/// `mute`, `solo`, `takes` and `recent` (kept by track id; a track's `generated` is undoable content,
 /// generate takes design K6, K15): changing them never creates history, and undo/redo
 /// leave their current values alone while restoring the rest, with one exception: a `browsedKey` equal to
 /// `projectKey` (home) follows the project key wherever it changes, through `setProjectKey`, `undo` and `redo`,
@@ -344,11 +343,9 @@ enum class SectionPlace { Replace, Before, After };
 ///
 /// Undoable state is `Document::events`, `Document::sections`, `Document::tracks`, `Document::projectKey`,
 /// `Document::voiceLeading`, `Document::progressionOctave`, `Document::feel` and `Document::meter`. Every mutation
-/// that changes any of them
-/// pushes the previous document onto the undo stack and clears the redo stack. A call that changes nothing
-/// (an unknown id, a value equal to the
-/// current one after clamping, a move to the chord's current position, a rejected argument) pushes nothing
-/// and leaves the redo stack intact.
+/// that changes any of them pushes the previous document onto the undo stack and clears the redo stack. A call that
+/// changes nothing (an unknown id, a value equal to the current one after clamping, a move to the chord's current
+/// position, a rejected argument) pushes nothing and leaves the redo stack intact.
 /// `browsedKey`, `progressionLoop`, `followHost`, `relationMode`, `transposeWithKey`, `keyHintSeen`,
 /// `midiThru` and `newChordBeats` are live state: their setters never touch the history, and `undo()`/`redo()` keep their current values
 /// while restoring the undoable state, except that a browsed key equal to the project key (home) follows the
@@ -591,8 +588,10 @@ public:
     /// Moves chord tone `tone` (its index in the chord type's intervals) of event `id` one octave in `direction`
     /// (-1 or +1), within `kMinToneMove`..`kMaxToneMove`, and marks the voicing manual, in one undoable step. When
     /// Smooth or Contrary chose the event's notes, first stores the inversion and octave that are sounding, so the
-    /// chord's other notes stay. Unknown id, `tone` outside the chord's tones, a direction other than -1 or +1, or a
-    /// move already at its limit: no-op, no undo step, revision unchanged.
+    /// chord's other notes stay; the inversion and octave stored are those before the progression octave. Unknown id,
+    /// `tone` outside the chord's tones, a direction other than -1 or +1, a move already at its limit, or a move that
+    /// would sound the note outside 0..127 (the note it sounds now, in `voicings`, plus 12 x `direction`; only a
+    /// progression octave above 0 reaches that): no-op, no undo step, revision unchanged.
     void moveChordNote(int id, int tone, int direction);
 
     /// Returns event `id` to root position in the default register with no moved notes and makes it eligible for
@@ -704,6 +703,16 @@ public:
 
     /// Sets Smooth when `on` is true and Off otherwise, whatever mode was set before.
     void setAutoVoiceLead(bool on);
+
+    /// Moves `Document::progressionOctave` one step in `direction` (-1 or +1) as ONE undoable step and returns
+    /// true. It works with no chords too. Refused (false, a reason in `refusal`, nothing changed, no history, the
+    /// revision unchanged) at an end of `kMinProgressionOctave`..`kMaxProgressionOctave` ("The chords are already
+    /// 3 octaves down", "The chords are already 2 octaves up"), and when a step away from 0 would leave some chord
+    /// unable to take the whole new setting (`fittingOctaves`, voicing.h: "That would move a chord past the top of
+    /// the MIDI range", or "... past the bottom ..." going down, which no chord can reach). A step toward 0 is never
+    /// refused by a chord that already does not fit, which a later edit can leave. Any other `direction`: a no-op
+    /// (false, no reason).
+    bool shiftProgressionOctave(int direction, std::string* refusal = nullptr);
 
     /// Undoable: the feel changes how the progression is played. An equal value pushes no history.
     void setFeel(Feel feel);
