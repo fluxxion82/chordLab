@@ -20,8 +20,15 @@ class ChordLabState: NSObject, ObservableObject {
   @Published var errorSerial = 0
   /// Audio blocks the scheduler could not complete (debug aid from `kMsgTagStatus`).
   @Published var incompleteBlocks: Int = 0
-  /// The playhead (`kMsgTagTransport`); nil until the plug-in pushes one.
-  @Published var transport: TransportJSON?
+  /// The playhead (`kMsgTagTransport`); nil until the plug-in pushes one. It lives in `playhead`, a separate observable
+  /// object, not in a `@Published` property here: the plug-in pushes it about 15 times a second while the host plays,
+  /// and a change published by this object re-runs the body of every view that observes it. SwiftUI then builds the
+  /// items of an open menu anew on each push, and no submenu of it ever opens (a look in Live, 2026-12-24). What reads
+  /// it at the moment of an action (Record's beats, `bpm`) reads it here.
+  var transport: TransportJSON? { playhead.transport }
+  /// The playhead's store: only the views that draw the playhead observe it (`StripPlayhead`, `StripSoundingFill`,
+  /// `RollPlayheadOverlay`).
+  let playhead = PlayheadStore()
   /// The host tempo from the last transport push (`TransportJSON.tempo`), 120 until the first one (design D4):
   /// what Record turns a held time into beats with.
   var bpm: Double { transport?.tempo ?? 120 }
@@ -2047,8 +2054,8 @@ class ChordLabState: NSObject, ObservableObject {
 
   /// `kMsgTagTransport` payload.
   func applyTransport(json: Data) {
-    if let transport = try? JSONDecoder().decode(TransportJSON.self, from: json) {
-      self.transport = transport
+    if let transport = try? JSONDecoder().decode(TransportJSON.self, from: json), transport != playhead.transport {
+      playhead.transport = transport
     }
   }
 
@@ -2140,6 +2147,12 @@ class ChordLabState: NSObject, ObservableObject {
 struct AlternativesScroll: Equatable {
   let serial: Int
   let eventId: Int
+}
+
+/// The playhead (`ChordLabState.playhead`): the last transport push, published on its own so that a push redraws the
+/// playhead's views and nothing else (see `ChordLabState.transport`).
+final class PlayheadStore: ObservableObject {
+  @Published var transport: TransportJSON?
 }
 
 /// The piano rolls' UI state (`ChordLabState.rolls`, tracks design D14): every track's `RollViewState` and the roll's

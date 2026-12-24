@@ -136,6 +136,14 @@ final class RollDrawingTests: XCTestCase {
     XCTAssertNil(Playhead.beat(transport: nil, endBeat: 15, loop: true))
   }
 
+  func testAChordSoundsFromItsFirstBeatUpToItsEnd() {
+    XCTAssertTrue(Playhead.isSounding(beat: 4, startBeat: 4, lengthBeats: 4), "its first beat")
+    XCTAssertTrue(Playhead.isSounding(beat: 7.99, startBeat: 4, lengthBeats: 4))
+    XCTAssertFalse(Playhead.isSounding(beat: 8, startBeat: 4, lengthBeats: 4), "its end belongs to the next chord")
+    XCTAssertFalse(Playhead.isSounding(beat: 3.99, startBeat: 4, lengthBeats: 4))
+    XCTAssertFalse(Playhead.isSounding(beat: nil, startBeat: 0, lengthBeats: 4), "no playhead")
+  }
+
   // MARK: - Notes
 
   func testNoteOpacityRisesWithVelocity() {
