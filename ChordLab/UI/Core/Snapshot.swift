@@ -9,7 +9,8 @@ import Foundation
 /// `applied` with its cells' `label` / `target`, and the spelled note names `voicingNames` /
 /// `outOfKeyNames`, and the strip editing's `selectedEventIds` and `newChordBeats`, and the tracks' `ticksPerBeat`,
 /// `revision`, `tracks`, `chordsMuted`, `chordsSolo`, `chordsAudible`, `noteSelection` and `trackLimits` with the
-/// events' `playStart`, `playEnd` and `guide`, and the fit list `fit`) are optional so that a UI built against this file still decodes a
+/// events' `playStart`, `playEnd` and `guide`, and the fit list `fit`, and the moved notes' `voicingTones` and
+/// `toneMoves`) are optional so that a UI built against this file still decodes a
 /// snapshot from an older plug-in build.
 
 /// `{"letter":"C","alter":0}`: a spelled tonic, `alter` -1 flat, 0 natural, 1 sharp.
@@ -61,6 +62,8 @@ struct WhyJSON: Codable, Equatable {
 /// `startBeat` and `startBeat + lengthBeats` unless a feel performs, when they are the tick-rounded boundaries
 /// the scheduler plays. The strip draws the authored positions; the roll's guide bands and chord lookups use
 /// the span. `guide` is the chord's harmonic guide against the project key (tracks design D9).
+/// `voicingTones` and `toneMoves` (move a note design M9) say which chord tone each entry of `voicing` is, and how many
+/// octaves each chord tone is moved (-1, 0 or 1); `VoicingRows` makes the voicing popover's rows of them.
 struct EventJSON: Codable, Equatable, Identifiable {
   let id: Int
   let root: Int
@@ -84,6 +87,8 @@ struct EventJSON: Codable, Equatable, Identifiable {
   var playStart: Double? = nil
   var playEnd: Double? = nil
   var guide: GuideJSON? = nil
+  var voicingTones: [Int]? = nil
+  var toneMoves: [Int]? = nil
 }
 
 /// One palette cell: the chord on scale degree `degree` (0..6) of the browsed key in row `tier`.

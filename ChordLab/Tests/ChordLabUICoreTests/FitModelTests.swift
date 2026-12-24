@@ -291,6 +291,36 @@ final class FitModelTests: XCTestCase {
     XCTAssertEqual(FitModel.outcome(of: release(0.1), press: press, fit: list, lineage: "L"), .none)
   }
 
+  /// A target with a moved note (move a note design M7): Fit's click sends the plain `replaceChord`, which puts the
+  /// notes home; every row, the current chord's too, previews the candidate's own notes, not the moved ones; and the
+  /// current chord's row still sends nothing.
+  func testAMovedTargetChangesNothingInFit() throws {
+    let moved = try snapshot { object in
+      var events = object["events"] as? [[String: Any]] ?? []
+      for i in events.indices where events[i]["id"] as? Int == 2 {   // Am with its root up
+        events[i]["voicing"] = [72, 76, 81]
+        events[i]["voicingNames"] = ["C5", "E5", "A5"]
+        events[i]["voicingTones"] = [1, 2, 0]
+        events[i]["toneMoves"] = [1, 0, 0]
+        events[i]["manualVoicing"] = true
+      }
+      object["events"] = events
+    }
+    XCTAssertEqual(moved.events[1].toneMoves, [1, 0, 0])
+    let list = try XCTUnwrap(moved.fit)
+    let f = FitModel.press(row: list.rows[0], in: list, lineage: "L", token: 1)
+    XCTAssertEqual(FitModel.outcome(of: release(0.1), press: f, fit: list, lineage: "L"), .replace)
+    XCTAssertEqual(FitCommands.replaceChord(id: f.eventId, root: list.rows[0].root, type: list.rows[0].type) as NSDictionary,
+                   ["cmd": "replaceChord", "id": 2, "root": 5, "type": "maj"] as NSDictionary)
+    XCTAssertEqual(list.rows[0].voicing, [65, 69, 72], "F's own notes")
+    let now = try XCTUnwrap(list.rows.first { $0.now })
+    XCTAssertEqual(now.symbol, "Am")
+    XCTAssertEqual(now.voicing, [69, 72, 76], "Am's own notes, not the moved 72 76 81")
+    let same = FitModel.press(row: now, in: list, lineage: "L", token: 2)
+    XCTAssertEqual(FitModel.outcome(of: release(0.1), press: same, fit: list, lineage: "L"), .none,
+                   "the chord it already has sends nothing, moved or not")
+  }
+
   func testEachPressCarriesItsOwnToken() throws {
     let list = try fit()
     let first = FitModel.press(row: list.rows[0], in: list, lineage: "L", token: 7)

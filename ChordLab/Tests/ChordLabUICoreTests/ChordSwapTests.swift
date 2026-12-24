@@ -266,6 +266,28 @@ final class ChordSwapTests: XCTestCase {
     XCTAssertEqual(press.root, 9, "A, as taken at the down")
   }
 
+  /// An anchor with a moved note (move a note design M7): the swap is the plain `replaceChord`, which puts the notes home;
+  /// the cell previews its own notes; and the cell of the chord the anchor already has sends the same command as ever
+  /// (the engine then changes nothing).
+  func testAMovedAnchorChangesNothingInTheSwap() throws {
+    let moved = try snapshot("snapshot-moved-notes")
+    let anchor = try XCTUnwrap(target(moved))
+    XCTAssertEqual(anchor.eventId, 5)
+    let event = try XCTUnwrap(moved.events.first { $0.id == 5 })
+    XCTAssertEqual(event.toneMoves, [0, -1, 0])
+    XCTAssertEqual(event.voicing, [52, 60, 67])
+    let f = try XCTUnwrap(moved.palette.cells.first { $0.root == 5 && $0.type == "maj" })
+    let c = try XCTUnwrap(moved.palette.cells.first { $0.root == 0 && $0.type == "maj" }, "the anchor's own chord")
+    XCTAssertEqual(f.voicing, [65, 69, 72], "F's own notes")
+    XCTAssertEqual(c.voicing, [60, 64, 67], "C's own notes, not the moved 52 60 67")
+    for (cell, root) in [(f, 5), (c, 0)] {
+      let press = swapPress(cell, token: 1, target: anchor)
+      XCTAssertEqual(ChordSwap.releaseAction(buttonUp(), press: press, heldToken: 1, now: target(moved)), replaced(press))
+      XCTAssertEqual(ChordSwap.command(anchor, root: press.root, type: press.type) as NSDictionary,
+                     ["cmd": "replaceChord", "id": 5, "root": root, "type": "maj"] as NSDictionary, cell.symbol)
+    }
+  }
+
   /// An ⌥-press made with nothing selected only previews (swap plan review finding 1b): its button-up neither replaces
   /// nor records, even if a chord is selected by then.
   func testAnOptionPressWithoutATargetNeverRecords() throws {

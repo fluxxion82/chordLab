@@ -75,6 +75,155 @@ final class ClipboardChordsTests: XCTestCase {
     XCTAssertEqual(String(data: data, encoding: .utf8), #"{"cmd":"removeChords","ids":[3,1]}"#)
   }
 
+  // MARK: - Moved notes (move a note design M6, M8)
+
+  /// The snapshot-moved-notes events: C with its root up, Am7 with its seventh down, G9 untouched, D5 with its fifth up,
+  /// C with its third down.
+  private func movedEvents() throws -> [EventJSON] {
+    let url = try SnapshotTests.fixturesDirectory().appendingPathComponent("snapshot-moved-notes.json")
+    return try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: url)).events
+  }
+
+  private func json(_ command: [String: Any]?) throws -> String {
+    String(decoding: try JSONSerialization.data(withJSONObject: XCTUnwrap(command), options: [.sortedKeys]), as: UTF8.self)
+  }
+
+  func testAMovedChordCopiesItsMovesAndAnUnmovedOneHasNoSuchKey() throws {
+    let events = try movedEvents()
+    let chords = ClipboardChords.chords(of: events, ids: [1, 2, 3, 4, 5])
+    XCTAssertEqual(chords.map(\.toneMoves), [[1, 0, 0], [0, 0, 0, -1], nil, [0, 1], [0, -1, 0]])
+    let data = try XCTUnwrap(ClipboardChords.encode(chords))
+    XCTAssertEqual(ClipboardChords.decode(data), chords)
+    let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let entries = try XCTUnwrap(object["chords"] as? [[String: Any]])
+    XCTAssertEqual(entries.map { $0["toneMoves"] as? [Int] }, [[1, 0, 0], [0, 0, 0, -1], nil, [0, 1], [0, -1, 0]])
+    XCTAssertFalse(entries[2].keys.contains("toneMoves"), "no key, not a null")
+  }
+
+  func testTheInsertCommandCarriesTheMoves() throws {
+    let chords = ClipboardChords.chords(of: try movedEvents(), ids: [2, 3])
+    XCTAssertEqual(try json(ClipboardChords.insertCommand(chords, at: 5)),
+                   #"{"chords":[{"inversion":1,"lengthBeats":4,"manualVoicing":true,"octave":0,"root":9,"toneMoves":[0,0,0,-1],"type":"m7","velocity":100},{"inversion":0,"lengthBeats":4,"manualVoicing":false,"octave":0,"root":7,"type":"9","velocity":100}],"cmd":"insertChords","index":5}"#)
+  }
+
+  func testDuplicateKeepsTheMoves() throws {
+    XCTAssertEqual(try json(ClipboardChords.duplicateCommand([5], events: movedEvents(), tracks: nil)),
+                   #"{"chords":[{"inversion":0,"lengthBeats":4,"manualVoicing":true,"octave":0,"root":0,"toneMoves":[0,-1,0],"type":"maj","velocity":100}],"cmd":"insertChords","index":5}"#)
+  }
+
+  /// A chord of a paste from another instance loses its notes' track ids (D21), never its moves.
+  func testAPasteFromAnotherInstanceKeepsTheMoves() throws {
+    let bass = TrackJSON(id: 1, name: "Bass", role: .bass, mute: false, solo: false, audible: true,
+                         notes: TrackNotesJSON(id: [10], pitch: [36], start: [0], length: [960], velocity: [90],
+                                               anchor: [1], offset: [0], active: [true]))
+    let board = FakePasteboard()
+    XCTAssertTrue(ClipboardChords.copy([1], from: try movedEvents(), tracks: [bass], token: "A", to: board))
+    let foreign = try XCTUnwrap(ClipboardChords.paste(from: board, ownToken: "B"))
+    XCTAssertEqual(foreign.map(\.toneMoves), [[1, 0, 0]])
+    XCTAssertEqual(foreign.first?.notes?.map(\.lane.trackId), [nil], "the track id is dropped")
+    XCTAssertEqual(try XCTUnwrap(ClipboardChords.paste(from: board, ownToken: "A")).map(\.toneMoves), [[1, 0, 0]])
+  }
+
+  func testAnItemFromBeforeMovesStillDecodes() throws {
+    let older = Data(#"{"schema":1,"token":"A","chords":[{"root":9,"type":"min","lengthBeats":2.5,"velocity":100,"inversion":1,"octave":0,"manualVoicing":true}]}"#.utf8)
+    XCTAssertEqual(ClipboardChords.decode(older), [ClipChord(root: 9, type: "min", lengthBeats: 2.5, velocity: 100,
+                                                             inversion: 1, octave: 0, manualVoicing: true)])
+  }
+
+  /// The released 1.1.0 reads a new item: this is its payload, field for field (ClipboardChords.swift at v1.1.0).
+  func testANewItemDecodesInTheShapeOf110() throws {
+    struct Chord110: Codable, Equatable {
+      let root: Int
+      let type: String
+      let lengthBeats: Double
+      let velocity: Int
+      var inversion: Int?
+      var octave: Int?
+      var manualVoicing: Bool?
+      var notes: [ClipChordNote]?
+    }
+    struct Payload110: Codable {
+      let schema: Int
+      let chords: [Chord110]
+      var token: String?
+    }
+    let data = try XCTUnwrap(ClipboardChords.encode(ClipboardChords.chords(of: movedEvents(), ids: [1, 2]), token: "A"))
+    XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("toneMoves"))
+    let payload = try JSONDecoder().decode(Payload110.self, from: data)
+    XCTAssertEqual(payload.schema, 1)
+    XCTAssertEqual(payload.token, "A")
+    XCTAssertEqual(payload.chords, [
+      Chord110(root: 0, type: "maj", lengthBeats: 4, velocity: 100, inversion: 0, octave: 0, manualVoicing: true),
+      Chord110(root: 9, type: "m7", lengthBeats: 4, velocity: 100, inversion: 1, octave: 0, manualVoicing: true)])
+  }
+
+  // MARK: - A cut that could not be pasted back
+
+  /// 256 five-tone chords, every note moved (or none), and 6400 notes on them, plus one note on a lane whose name is
+  /// `pad` bytes long, to set the size of the paste to the byte.
+  private func largeSelection(pad: Int, moved: Bool = true) -> (events: [EventJSON], tracks: [TrackJSON]) {
+    let ids = Array(1...256)
+    let events = ids.map { id -> EventJSON in
+      var event = event(id, 11, "maj7#11", "Bmaj7#11", length: 2.5, inversion: 4, octave: -1, manual: true)
+      event.toneMoves = moved ? [-1, -1, -1, -1, -1] : [0, 0, 0, 0, 0]
+      return event
+    }
+    let anchors = ids.flatMap { Array(repeating: $0, count: 25) }
+    let count = anchors.count
+    func notes(_ anchors: [Int]) -> TrackNotesJSON {
+      let n = anchors.count
+      return TrackNotesJSON(id: Array(1...n), pitch: Array(repeating: 100, count: n), start: Array(repeating: 0, count: n),
+                            length: Array(repeating: 1200, count: n), velocity: Array(repeating: 127, count: n),
+                            anchor: anchors, offset: Array(repeating: 1000, count: n), active: Array(repeating: true, count: n))
+    }
+    XCTAssertEqual(count, 6400)
+    return (events, [
+      TrackJSON(id: 1, name: String(repeating: "n", count: 40), role: .lead, mute: false, solo: false, audible: true,
+                notes: notes(anchors)),
+      TrackJSON(id: 2, name: String(repeating: "p", count: pad), role: .bass, mute: false, solo: false, audible: true,
+                notes: notes([1])),
+    ])
+  }
+
+  /// The bytes `ChordLabState.send` hands the plug-in for a paste of `selection` at the strip's end: the command with the
+  /// lineage and `"schema": 1`, JSON-encoded.
+  private func pasteBytes(_ selection: (events: [EventJSON], tracks: [TrackJSON]), token: String) throws -> Int {
+    let chords = ClipboardChords.chords(of: selection.events, ids: selection.events.map(\.id), tracks: selection.tracks)
+    var message = CommandLineage.stamp(ClipboardChords.insertCommand(chords, at: 256), token: token)
+    message["schema"] = 1
+    return try JSONSerialization.data(withJSONObject: message).count
+  }
+
+  func testACutWhosePasteTheEngineWouldRefuseRemovesNothingAndTouchesNothing() throws {
+    let limit = 1_048_576   // kMaxJsonBytes (json_api.h): the engine refuses a longer message
+    let token = "6F1C0B1E-6A53-4B0C-9A53-0D0B6A0F7C11"
+    let ids = Array(1...256)
+    let base = try pasteBytes(largeSelection(pad: 0), token: token)
+    XCTAssertLessThan(base, limit)
+    let pad = limit - base
+
+    let under = largeSelection(pad: pad)
+    XCTAssertEqual(try pasteBytes(under, token: token), limit)
+    let taken = FakePasteboard()
+    XCTAssertEqual(ClipboardChords.cut(ids, from: under.events, tracks: under.tracks, token: token, to: taken) as NSDictionary?,
+                   ["cmd": "removeChords", "ids": ids] as NSDictionary, "exactly the limit pastes back")
+    XCTAssertEqual(ClipboardChords.paste(from: taken)?.count, 256)
+
+    let over = largeSelection(pad: pad + 1)
+    XCTAssertEqual(try pasteBytes(over, token: token), limit + 1)
+    let board = FakePasteboard()
+    XCTAssertTrue(ClipboardChords.copy([1], from: events, to: board))
+    let before = board.items
+    XCTAssertNil(ClipboardChords.cut(ids, from: over.events, tracks: over.tracks, token: token, to: board),
+                 "one byte more: nothing is removed")
+    XCTAssertEqual(board.items, before, "the pasteboard keeps what it held")
+    XCTAssertEqual(board.cleared, 1, "cleared by the first copy only")
+
+    let unmoved = largeSelection(pad: pad + 1, moved: false)
+    XCTAssertNotNil(ClipboardChords.cut(ids, from: unmoved.events, tracks: unmoved.tracks, token: token, to: FakePasteboard()),
+                    "the same selection without its moves is under the limit: the moves are counted")
+  }
+
   // MARK: - Through a pasteboard
 
   func testACopyClearsAndWritesOneItemWithBothForms() {
