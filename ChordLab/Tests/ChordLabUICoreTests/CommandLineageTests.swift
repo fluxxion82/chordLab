@@ -42,6 +42,25 @@ final class CommandLineageTests: XCTestCase {
     XCTAssertEqual(String(decoding: data, as: UTF8.self), #"{"cmd":"setChordsMute","lineage":"A-1","on":true,"schema":1}"#)
   }
 
+  // MARK: - The bytes of a message (EditorMessage)
+
+  func testAMessageIsItsFieldsWithSchemaOne() throws {
+    let data = try XCTUnwrap(EditorMessage.data(CommandLineage.stamp(["cmd": "undo"], token: "A-1")))
+    XCTAssertEqual(try JSONSerialization.jsonObject(with: data) as? NSDictionary,
+                   ["cmd": "undo", "lineage": "A-1", "schema": 1] as NSDictionary, "the schema and nothing else is added")
+    XCTAssertEqual(data.count, #"{"cmd":"undo","lineage":"A-1","schema":1}"#.utf8.count, "no whitespace: what is sent")
+  }
+
+  func testAMessagesOwnSchemaIsOverwritten() throws {
+    let data = try XCTUnwrap(EditorMessage.data(["cmd": "undo", "schema": 9]))
+    XCTAssertEqual(try JSONSerialization.jsonObject(with: data) as? NSDictionary, ["cmd": "undo", "schema": 1] as NSDictionary)
+  }
+
+  func testFieldsThatAreNotJSONMakeNoMessage() {
+    XCTAssertNil(EditorMessage.data(["cmd": "setLength", "beats": Double.nan]))
+    XCTAssertNil(EditorMessage.data(["cmd": Date()]))
+  }
+
   // MARK: - One action, one lineage (Task 24a review)
 
   func testAnActionKeepsTheLineageItBeganWith() {

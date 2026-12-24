@@ -26,6 +26,19 @@ enum CommandLineage {
   }
 }
 
+/// The bytes of an editor message, in one place: what `ChordLabState` sends and what a cut measures before it removes
+/// anything (`ClipboardChords.cut`), so the size measured cannot drift from the size sent. A command is stamped with its
+/// lineage first (`CommandLineage.stamp`).
+enum EditorMessage {
+  /// `fields` with `"schema": 1`, JSON-encoded; nil when they are not valid JSON.
+  static func data(_ fields: [String: Any]) -> Data? {
+    var message = fields
+    message["schema"] = 1
+    guard JSONSerialization.isValidJSONObject(message) else { return nil }
+    return try? JSONSerialization.data(withJSONObject: message)
+  }
+}
+
 /// One user action, one lineage (Task 24a review). The shell answers a command inline, inside the send, and a stale
 /// command's answer is the loaded document's token and snapshot: by the time an action's first `send(command:)`
 /// returns, the state's token may already be the new document's. An action that sends more than one command (a key

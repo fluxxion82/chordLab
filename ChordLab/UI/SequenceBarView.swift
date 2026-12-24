@@ -25,10 +25,10 @@ import SwiftUI
 ///   (only the dragged block moves meanwhile). Both drags act on the block under the mouse alone; a selection
 ///   it belongs to stays selected, and a block outside the selection becomes the selection when its drag starts;
 /// - click the "v" badge at a block's bottom right → the voicing popover (`VoicingPopoverView`:
-///   inversion, octave, Auto); right-click a block → the block menu (Copy, Cut, Paste after, Duplicate, Remove),
-///   then "Try another chord…" (the alternatives list, `AlternativesPopoverView`, hung on a presenter with the
-///   block's bounds), then the voicing choices and "Voicing…" for the popover. A chord with its own voicing wears a "manual"
-///   badge at the top right.
+///   the notes, each movable by an octave, inversion, octave, Auto); right-click a block → the block menu (Copy, Cut,
+///   Paste after, Duplicate, Remove), then "Try another chord…" (the alternatives list, `AlternativesPopoverView`, hung
+///   on a presenter with the block's bounds), then the voicing choices and "Voicing…" for the popover. A chord with its
+///   own voicing wears a "manual" badge at the top right.
 /// Where each block is in the strip's viewport is kept in `ChordLabState.stripFrames`, and a chord that a hint about
 /// keeping a note opens the list on is scrolled into view first (`ChordLabState.alternativesScroll`; keep a note plan
 /// D23).
@@ -121,8 +121,9 @@ struct SequenceBarView: View {
   @State private var handleHovered: Int?
   /// Whether this bar has pushed the resize cursor (and owes the one pop).
   @State private var resizeCursorPushed = false
-  /// The block whose voicing popover is open, if any.
-  @State private var voicingPopoverId: Int?
+  /// The open voicing popover, if any: its block, and the document lineage it was opened on (`VoicingActions`).
+  @State private var voicingPopover: (eventId: Int, lineage: String)?
+  private var voicingPopoverId: Int? { voicingPopover?.eventId }
   @State private var dropTargeted = false
 
   private var events: [EventJSON] { state.snapshot?.events ?? [] }
@@ -242,9 +243,11 @@ struct SequenceBarView: View {
     .onChange(of: state.snapshot) { _, snapshot in
       // The voicing popover belongs to a chord: removed or undone away, the popover goes with it.
       if let id = voicingPopoverId, snapshot?.events.contains(where: { $0.id == id }) != true {
-        voicingPopoverId = nil
+        voicingPopover = nil
       }
     }
+    // Another document (a state load): the popover goes too, even when the new one reuses its chord's id.
+    .onChange(of: state.clipboardToken) { voicingPopover = nil }
     .accessibilityLabel("Progression")
   }
 
@@ -352,7 +355,8 @@ struct SequenceBarView: View {
       BlockDetailView(event: event, snapshot: state.snapshot)
     }
     .popover(isPresented: voicingPresented(event), arrowEdge: .bottom) {
-      VoicingPopoverView(eventId: event.id).environmentObject(state).padding(12)
+      // Closed already ("" is no document's lineage): what is still on screen while it goes away sends nothing.
+      VoicingPopoverView(eventId: event.id, openedOn: voicingPopover?.lineage ?? "").environmentObject(state).padding(12)
     }
     .contextMenu { blockMenu(event) }
     .offset(x: offset)
@@ -399,7 +403,7 @@ struct SequenceBarView: View {
   /// Whether `event`'s voicing popover is open; closing it (the popover dismissing itself) clears the id.
   private func voicingPresented(_ event: EventJSON) -> Binding<Bool> {
     Binding(get: { voicingPopoverId == event.id },
-            set: { if !$0 && voicingPopoverId == event.id { voicingPopoverId = nil } })
+            set: { if !$0 && voicingPopoverId == event.id { voicingPopover = nil } })
   }
 
   /// The "v" badge at the bottom right, left of the handle's hit target, when the block is wide enough to
@@ -499,14 +503,16 @@ struct SequenceBarView: View {
   }
 
   /// The voicing choices: the voicing popover, the inversions and octaves directly, Auto, and Transpose all
-  /// chords (the whole sequence by a semitone).
+  /// chords (the whole sequence by a semitone). The inversions, octaves and Auto go through `VoicingActions`, as the
+  /// popover's controls do, with the document lineage read while the menu is built.
   @ViewBuilder private func voicingMenu(_ event: EventJSON) -> some View {
+    let drawn = state.clipboardToken
     Button("Voicing…") { state.targetChords(); openVoicing(event) }
     Menu("Inversion") {
       ForEach(0..<max(1, event.voicing.count), id: \.self) { inversion in
         Button(VoicingPopoverView.inversionName(inversion) + ((event.inversion ?? 0) == inversion ? "  ✓" : "")) {
           state.targetChords()
-          state.send(command: ["cmd": "setInversion", "id": event.id, "inversion": inversion])
+          VoicingActions.setInversion(inversion, eventId: event.id, drawn: drawn, state: state)
         }
       }
     }
@@ -514,12 +520,15 @@ struct SequenceBarView: View {
       ForEach([1, 0, -1], id: \.self) { octave in
         Button(HarmonyText.octaveLabel(octave) + ((event.octave ?? 0) == octave ? "  ✓" : "")) {
           state.targetChords()
-          state.send(command: ["cmd": "setOctave", "id": event.id, "octave": octave])
+          VoicingActions.setOctave(octave, eventId: event.id, drawn: drawn, state: state)
         }
       }
     }
-    Button("Auto voicing") { state.targetChords(); state.send(command: ["cmd": "resetVoicing", "id": event.id]) }
-      .disabled(!VoicingReset.isAvailable(manual: event.manualVoicing, inversion: event.inversion, octave: event.octave))
+    Button("Auto voicing") {
+      state.targetChords()
+      VoicingActions.auto(eventId: event.id, drawn: drawn, state: state)
+    }
+    .disabled(!VoicingReset.isAvailable(manual: event.manualVoicing, inversion: event.inversion, octave: event.octave))
     // Every chord in the sequence, not just this one (one undo step each).
     Menu("Transpose all chords") {
       Button("Up a semitone") { state.targetChords(); state.send(command: ["cmd": "transposeProgression", "semitones": 1]) }
@@ -529,7 +538,7 @@ struct SequenceBarView: View {
 
   private func openVoicing(_ event: EventJSON) {
     if !selection.contains(event.id) { select(event) }
-    voicingPopoverId = event.id
+    voicingPopover = (event.id, state.clipboardToken)
   }
 
   /// The grab handle at the right edge: a `handleWidth` bar drawn inside a `handleHitWidth` target (the
