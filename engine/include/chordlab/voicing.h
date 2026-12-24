@@ -89,6 +89,20 @@ bool validToneMoves(const Chord& chord, const ToneMoves& moves);
 /// `chord.type` must be non-null.
 std::vector<int> movedVoicing(const Chord& chord, std::vector<int> notes, const ToneMoves& moves);
 
+/// The range of the progression octave (`Document::progressionOctave`): the whole octaves every chord is moved
+/// by after voicing.
+constexpr int kMinProgressionOctave = -3;
+constexpr int kMaxProgressionOctave = 2;
+
+/// How many of `octaves` (either sign) `notes` can move by with every note still in 0..127: `octaves` when that
+/// fits, else the value nearest to it, toward 0, that does. `notes` must lie in 0..127, so 0 always fits. For no
+/// notes, `octaves`.
+int fittingOctaves(const std::vector<int>& notes, int octaves) noexcept;
+
+/// `notes` moved by `12 * fittingOctaves(notes, octaves)`. The whole chord moves together, so its order, spacing
+/// and bass stay.
+std::vector<int> shiftedVoicing(std::vector<int> notes, int octaves);
+
 /// Upper bound on the number of notes `voicePairs`, `voiceLeadingCost`, and `pcVoiceLeadingCost`
 /// (harmony.h) accept per side. A voicing has one note per chord tone, at most five today; six leaves
 /// headroom and keeps the pitch-class cost's search over every bijection (n!) trivial.

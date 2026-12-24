@@ -154,6 +154,24 @@ std::vector<int> movedVoicing(const Chord& chord, std::vector<int> notes, const 
     return notes;
 }
 
+int fittingOctaves(const std::vector<int>& notes, int octaves) noexcept {
+    if (notes.empty()) {
+        return octaves;
+    }
+    const auto [low, high] = std::minmax_element(notes.begin(), notes.end());
+    assert(*low >= 0 && *high <= kMidiMax);
+    // The room below and above, in whole octaves: clamping to it cannot overflow, whatever `octaves` is.
+    return std::clamp(octaves, -(*low / kOctave), (kMidiMax - *high) / kOctave);
+}
+
+std::vector<int> shiftedVoicing(std::vector<int> notes, int octaves) {
+    const int shift = kOctave * fittingOctaves(notes, octaves);
+    for (int& note : notes) {
+        note += shift;
+    }
+    return notes;
+}
+
 std::vector<std::pair<int, int>> voicePairs(const std::vector<int>& from, const std::vector<int>& to) {
     assert(isMidiVoicing(from) && isMidiVoicing(to));
     std::vector<int> a(from);

@@ -454,6 +454,7 @@ void DocumentStore::replace(Document doc, int nextId, int nextSectionId, int nex
     assert(static_cast<int>(doc.relationMode) >= 0 && static_cast<int>(doc.relationMode) < kNumRelationModes);
     assert(!doc.newChordBeats ||
            (std::isfinite(*doc.newChordBeats) && *doc.newChordBeats == snapNewChordBeats(*doc.newChordBeats)));
+    assert(doc.progressionOctave >= kMinProgressionOctave && doc.progressionOctave <= kMaxProgressionOctave);
     assert(nextId >= 1);
     assert(nextSectionId >= 0);
     for ([[maybe_unused]] const ChordEvent& e : doc.events) {
@@ -1123,9 +1124,10 @@ void DocumentStore::moveChordNote(int id, int tone, int direction) {
     if (move < kMinToneMove || move > kMaxToneMove) {
         return;
     }
-    // The chords `voicings` does not sound as stored: freeze what sounds, so that only the one note moves.
+    // The chords `voicings` does not sound as stored: freeze what sounds, so that only the one note moves. The
+    // voicing before the progression octave, which `storeChosenVoicing` knows nothing of.
     if (doc_.voiceLeading != VoiceLeading::Off && index > 0 && !event.manualVoicing) {
-        storeChosenVoicing(event, voicings(doc_)[static_cast<std::size_t>(index)]);
+        storeChosenVoicing(event, unshiftedVoicings(doc_)[static_cast<std::size_t>(index)]);
     }
     current = static_cast<std::int8_t>(move);
     event.manualVoicing = true;

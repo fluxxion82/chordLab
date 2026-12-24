@@ -137,6 +137,7 @@ TEST_CASE("Document: defaults to C Ionian, empty, looping and following the host
     CHECK(doc.progressionLoop == true);
     CHECK(doc.followHost == true);
     CHECK(doc.voiceLeading == VoiceLeading::Off);
+    CHECK(doc.progressionOctave == 0);
     CHECK(doc.sections.empty());
     CHECK(doc.relationMode == RelationMode::Blend);
     CHECK(doc.transposeWithKey == false);
@@ -214,6 +215,9 @@ TEST_CASE("ChordEvent / Document: equality compares every field") {
     CHECK(x != y);
     y = x;
     y.voiceLeading = VoiceLeading::Smooth;
+    CHECK(x != y);
+    y = x;
+    y.progressionOctave = -1;
     CHECK(x != y);
     y = x;
     y.sections.push_back(Section{1, "A", 0, 0});
@@ -878,6 +882,21 @@ TEST_CASE("moveChordNote: a chord voice leading chose keeps its other notes") {
         CHECK(store.doc() == before);
         REQUIRE(store.redo());
         CHECK(store.doc() == moved);
+    }
+}
+
+TEST_CASE("moveChordNote: with a progression octave, a chord voice leading chose keeps its other notes") {
+    for (const VoiceLeading mode : {VoiceLeading::Smooth, VoiceLeading::Contrary}) {
+        CAPTURE(std::string(voiceLeadingName(mode)));
+        DocumentStore store = cFG(mode);
+        Document doc = store.doc();
+        doc.progressionOctave = -2;
+        store.replace(doc, store.nextId());
+        const Notes before = heard(store)[2];
+        REQUIRE(before == Notes{35, 38, 43});
+        store.moveChordNote(3, 0, 1);
+        CHECK(heard(store)[2] == Notes{35, 38, 55});  // only the G is an octave higher
+        CHECK(store.doc().events[2] == ChordEvent{3, chord(7, "maj"), 4.0, 100, 1, -1, true, ToneMoves{1}});
     }
 }
 

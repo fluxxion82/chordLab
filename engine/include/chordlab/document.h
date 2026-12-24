@@ -210,8 +210,9 @@ inline bool operator!=(const Section& a, const Section& b) noexcept {
 /// and hint flag, the MIDI Thru switch, the new-chord length and the chords lane's mute and solo. Plain data
 /// so that `DocumentStore` can snapshot it for undo; mutate it through the store, not directly.
 ///
-/// Undo scope: `events`, `sections`, `tracks`, `projectKey`, `voiceLeading`, `feel` and `meter` are undoable.
-/// The voice-leading mode can change the notes `compile` produces. `browsedKey`, `progressionLoop`,
+/// Undo scope: `events`, `sections`, `tracks`, `projectKey`, `voiceLeading`, `progressionOctave`, `feel` and
+/// `meter` are undoable. The voice-leading mode and the progression octave can change the notes `compile`
+/// produces. `browsedKey`, `progressionLoop`,
 /// `followHost`, `relationMode`, `transposeWithKey`, `keyHintSeen`, `midiThru`, `newChordBeats`,
 /// `chordsMuted` and `chordsSolo` are live session state, and so are
 /// each track's own `mute`, `solo`, `takes` and `recent` (kept by track id; a track's `generated` is undoable content,
@@ -225,6 +226,9 @@ struct Document {
     std::vector<ChordEvent> events;  // playback order; chords abut, no gaps
     std::vector<Section> sections;   // sorted by firstEventIndex, strictly increasing from 0, each < events.size()
     VoiceLeading voiceLeading = VoiceLeading::Off;  // how compile chooses voicings (compiler.h)
+    /// whole octaves every chord sounds away from its voicing (compiler.h); undoable; in
+    /// `kMinProgressionOctave`..`kMaxProgressionOctave` (voicing.h)
+    int progressionOctave = 0;
     Feel feel;                       // how the chords are played (feel.h); undoable
     Meter meter;                     // time signature, 4/4 by default; undoable
     bool progressionLoop = true;
@@ -263,6 +267,7 @@ struct Document {
 inline bool operator==(const Document& a, const Document& b) noexcept {
     return a.projectKey == b.projectKey && a.browsedKey == b.browsedKey && a.events == b.events &&
            a.sections == b.sections && a.voiceLeading == b.voiceLeading &&
+           a.progressionOctave == b.progressionOctave &&
            a.feel == b.feel && a.meter == b.meter &&
            a.progressionLoop == b.progressionLoop && a.followHost == b.followHost &&
            a.relationMode == b.relationMode && a.transposeWithKey == b.transposeWithKey &&
@@ -338,7 +343,8 @@ enum class SectionPlace { Replace, Before, After };
 /// Owns a `Document` and its undo/redo history.
 ///
 /// Undoable state is `Document::events`, `Document::sections`, `Document::tracks`, `Document::projectKey`,
-/// `Document::voiceLeading`, `Document::feel` and `Document::meter`. Every mutation that changes any of them
+/// `Document::voiceLeading`, `Document::progressionOctave`, `Document::feel` and `Document::meter`. Every mutation
+/// that changes any of them
 /// pushes the previous document onto the undo stack and clears the redo stack. A call that changes nothing
 /// (an unknown id, a value equal to the
 /// current one after clamping, a move to the chord's current position, a rejected argument) pushes nothing
@@ -967,6 +973,7 @@ public:
     /// [kMinLengthBeats, kMaxLengthBeats], velocities within [kMinVelocity, kMaxVelocity], inversions
     /// within 0..`inversionCount(chord) - 1`, octaves within [kMinVoicingOctave, kMaxVoicingOctave],
     /// tone moves as `validToneMoves` (voicing.h) requires and none on an event that is not manual,
+    /// `progressionOctave` within `kMinProgressionOctave`..`kMaxProgressionOctave`,
     /// `newChordBeats` absent or a value `snapNewChordBeats` leaves unchanged,
     /// distinct ids, at most `kMaxChords` events; sections as `sectionsWellFormed` requires, in particular
     /// ids in 1..INT_MAX-1) and `nextId` must be >= 1 and greater than every event id, so that ids stay

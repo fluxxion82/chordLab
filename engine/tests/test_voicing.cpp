@@ -450,6 +450,7 @@ TEST_CASE("movedVoicing: moved notes stay in range and apart") {
                     CAPTURE(octave);
                     const Notes base = voicing(c, inversion, octave);
                     int bad = 0;  // counted, so that the many combinations cost one assertion
+                    int badShift = 0;
                     for (int choice = 0; choice < choices; ++choice) {
                         ToneMoves moves{};
                         int rest = choice;
@@ -465,16 +466,50 @@ TEST_CASE("movedVoicing: moved notes stay in range and apart") {
                             ++bad;
                             continue;
                         }
+                        for (int n = kMinProgressionOctave; n <= kMaxProgressionOctave; ++n) {
+                            const Notes shifted = shiftedVoicing(notes, n);
+                            if (shifted.size() != notes.size()) {
+                                ++badShift;
+                                continue;
+                            }
+                            const int by = shifted.front() - notes.front();
+                            bool ok = by % 12 == 0 && (n > 0 || by == 12 * n);
+                            for (std::size_t i = 0; i < notes.size(); ++i) {
+                                ok = ok && shifted[i] >= 0 && shifted[i] <= 127 && shifted[i] - notes[i] == by;
+                            }
+                            if (!ok) {
+                                ++badShift;
+                            }
+                        }
                         lowestNote = std::min(lowestNote, notes.front());
                         highestNote = std::max(highestNote, notes.back());
                     }
                     CHECK(bad == 0);
+                    CHECK(badShift == 0);
                 }
             }
         }
     }
     CHECK(lowestNote == 36);
     CHECK(highestNote == 126);
+}
+
+TEST_CASE("fittingOctaves: the whole move when it fits, else as many octaves as fit, toward 0") {
+    CHECK(fittingOctaves({60, 64, 67}, -3) == -3);
+    CHECK(fittingOctaves({60, 64, 67}, 2) == 2);
+    CHECK(fittingOctaves({60, 64, 67}, 0) == 0);
+    CHECK(fittingOctaves({104, 105, 107, 111, 114}, 2) == 1);  // B13, fourth inversion, an octave up
+    CHECK(fittingOctaves({104, 116}, 1) == 0);
+    CHECK(fittingOctaves({30, 40}, -3) == -2);  // lower than any chord of the dictionary: the rule is symmetric
+    CHECK(fittingOctaves({0, 127}, 1) == 0);
+    CHECK(fittingOctaves({0, 127}, -1) == 0);
+    CHECK(fittingOctaves({}, 2) == 2);
+}
+
+TEST_CASE("shiftedVoicing: every note moves by the same whole octaves") {
+    CHECK(shiftedVoicing({60, 64, 67}, -2) == std::vector<int>{36, 40, 43});
+    CHECK(shiftedVoicing({60, 64, 67}, 0) == std::vector<int>{60, 64, 67});
+    CHECK(shiftedVoicing({83, 87, 90, 93, 104}, 2) == std::vector<int>{95, 99, 102, 105, 116});  // one fits, not two
 }
 
 TEST_CASE("voicing: an inversion and octave name one voicing") {

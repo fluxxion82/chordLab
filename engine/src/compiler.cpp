@@ -43,7 +43,7 @@ bool keyLess(const NoteEvent& a, const NoteEvent& b) {
 
 }  // namespace
 
-std::vector<std::vector<int>> voicings(const Document& doc) {
+std::vector<std::vector<int>> unshiftedVoicings(const Document& doc) {
     std::vector<std::vector<int>> result;
     result.reserve(doc.events.size());
     int previousBass = 0;
@@ -65,6 +65,15 @@ std::vector<std::vector<int>> voicings(const Document& doc) {
             notes = smoothVoicing(event.chord, result.back());
         }
         result.push_back(std::move(notes));
+    }
+    return result;
+}
+
+std::vector<std::vector<int>> voicings(const Document& doc) {
+    assert(doc.progressionOctave >= kMinProgressionOctave && doc.progressionOctave <= kMaxProgressionOctave);
+    std::vector<std::vector<int>> result = unshiftedVoicings(doc);
+    for (std::vector<int>& notes : result) {
+        notes = shiftedVoicing(std::move(notes), doc.progressionOctave);
     }
     return result;
 }
