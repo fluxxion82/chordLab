@@ -696,7 +696,9 @@ struct BlockDetailView: View {
           Text(word).font(.callout).foregroundStyle(.secondary)
         }
       }
-      Text(HarmonyText.voicingText(event.voicing, names: event.voicingNames)).font(.body.monospacedDigit())
+      let notes = HarmonyText.voicingText(event.voicing, names: event.voicingNames)
+      Text(notes).font(.body.monospacedDigit())
+        .probeFrame("blockDetail.notes", text: notes)
       if let inversion = event.inversion, let octave = event.octave {
         let status = HarmonyText.voicingStatus(inversion: inversion, octave: octave, manual: event.manualVoicing ?? false,
                                               isFirst: isFirst, voiceLeading: voiceLeading, bass: event.voicing.first,
