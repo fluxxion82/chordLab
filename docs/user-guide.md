@@ -254,10 +254,10 @@ chords' lengths.
   the move would pass the end of the MIDI range. A moved note
   has a small arrow beside its name, and the rows keep their order, so you can click the same button again. Moving a
   note makes the chord manual, like picking an inversion: its other notes stay where they were sounding, Smooth and
-  Contrary leave it alone, and with either of them the later chords that are not manual follow its new notes. The
-  other notes do move in one case: when the whole progression is moved up and a chord's top note kept that chord from
-  going all the way, moving that note down lets the whole chord move up after all. Undo or **Auto** takes that back. The
-  inversion and octave steppers keep the moved notes.
+  Contrary leave it alone, and with either of them the later chords that are not manual follow its new notes.
+  If the whole progression is moved up and a chord's highest note alone keeps that chord from going all the
+  way, moving that note down can leave it sounding where it was and raise the other notes instead. Undo restores
+  the previous voicing. The inversion and octave steppers keep the moved notes.
   **Auto** puts every note back and returns the chord to automatic voicing. After a move, a step of that one chord's own
   inversion or octave (not the octave of the whole progression) or Auto, from the popover or the block's menu, the
   chord sounds once, so you can hear the change; while the
@@ -1434,8 +1434,8 @@ which last while the window is open. Nothing of the Fit list is saved; a chord y
 any other. A second ChordLab (see [Give a track its own instrument](#give-a-track-its-own-instrument)) also saves
 which ChordLab and which track it plays; the main ChordLab saves nothing about it. ChordLab 1.1.0 opens a set with
 moved notes without the moves, if it knows every chord in the set; if you save the set there, the moves are lost.
-It plays a set whose whole progression is moved by octaves at the normal octave, and saving the set there loses that
-setting too.
+ChordLab 1.1.0 also ignores the octave of the whole progression. It plays the chords at the normal octave,
+and saving the set there loses this setting.
 
 Saved per user, shared by every instance and every set: the **Labels** choice and the palette's
 **Diatonic / Applied** view.
