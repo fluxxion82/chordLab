@@ -148,7 +148,8 @@ struct SnapshotExtras {
 /// project key, `family` the type's family ("Major", "Minor" or "Other", the sequence bar's colour;
 /// additive, no schema bump). Palette cells carry the palette's own `symbol` (spelled in the browsed key)
 /// and `roman`, the same `family`, and `closeVoicing` as the basis for their `voicing`, in the palette's order.
-/// Every `voicing` list is at the progression octave, including the palette, home triads, applied chords and fit rows.
+/// Every `voicing` list is at the progression octave (or as many of its octaves as fit the chord,
+/// `shiftedVoicing`), including the palette, home triads, applied chords and fit rows.
 /// `outOfKey`, on events and cells alike, is the chord's pitch classes that are not in the project key's
 /// scale, ascending and without repeats: what a hover popover lists as borrowed notes. It is empty
 /// exactly when a cell is `filled`. `outOfKeyNames` (additive) spells them as tones of the chord

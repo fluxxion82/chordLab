@@ -569,8 +569,9 @@ struct Snapshot: Codable, Equatable {
   /// The fit list while the plug-in holds a fit target (fit design F9); nil (JSON null, or absent from an older
   /// plug-in build) for none.
   var fit: FitJSON? = nil
-  /// The octaves every chord sounds away from its own voicing, with the setting's range; nil (absent) from older plug-in
-  /// builds. Read the setting through `ProgressionOctaveMenu.value`.
+  /// The octaves every chord is asked to sound away from its own voicing, with the setting's range; nil (absent) from
+  /// older plug-in builds. The engine fits the setting chord by chord, so a chord near the top of the MIDI range can
+  /// sound fewer octaves away. Read the setting through `ProgressionOctaveMenu.value`.
   var progressionOctave: ProgressionOctaveJSON? = nil
 
   /// `relationMode` as a case; nil when absent or unknown.

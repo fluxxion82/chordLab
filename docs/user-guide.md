@@ -250,13 +250,17 @@ chords' lengths.
 - **The octave of the whole progression.** *Transpose all chords ▸ Down an octave* (or *Up an octave*) moves every chord by an octave, however Voices is set, without touching your instrument: what plays, what you drag to Live and what you export all move. Choose it again for a second octave. The range is three octaves down to two up, and the item is greyed at the end. It is a setting of the progression, saved with the set and one undo step per choice: chords you add, replace or load from a preset afterwards, the palette and the previews in the lists sound at the same octave, and while it is not the normal one the menu says so ("Chords are 2 octaves down"). Each chord keeps its own inversion, octave and moved notes, and the voicing popover shows the notes that sound. If a chord would pass the top of the MIDI range, nothing moves and the bottom line says so. A chord that a later change puts past the top moves by as many of the octaves as fit, so it can sound lower than the rest; and a single note cannot be moved past the range. The Bass and Lead lanes do not move (an octave keeps every note's name, so they stay in tune): to move a lane, open its roll, press ⌘A, then ⇧↓ or ⇧↑. When you generate again, the Bass patterns keep their own register, and a Lead written by Follow feel follows the new octave.
 - **Move a note.** The voicing popover lists the chord's notes one per row, in the order they have before any is
   moved, highest first, each with a down and an up arrow that move that one note an octave. A note can go one octave
-  either way from where the inversion and octave put it; the arrow for that direction is then greyed out. A moved note
+  either way from where the inversion and octave put it; the arrow for that direction is then greyed out, as it is when
+  the move would pass the end of the MIDI range. A moved note
   has a small arrow beside its name, and the rows keep their order, so you can click the same button again. Moving a
   note makes the chord manual, like picking an inversion: its other notes stay where they were sounding, Smooth and
   Contrary leave it alone, and with either of them the later chords that are not manual follow its new notes. The
+  other notes do move in one case: when the whole progression is moved up and a chord's top note kept that chord from
+  going all the way, moving that note down lets the whole chord move up after all. Undo or **Auto** takes that back. The
   inversion and octave steppers keep the moved notes.
-  **Auto** puts every note back and returns the chord to automatic voicing. After a move, an inversion or octave
-  step or Auto, from the popover or the block's menu, the chord sounds once, so you can hear the change; while the
+  **Auto** puts every note back and returns the chord to automatic voicing. After a move, a step of that one chord's own
+  inversion or octave (not the octave of the whole progression) or Auto, from the popover or the block's menu, the
+  chord sounds once, so you can hear the change; while the
   song is playing, an edit also strikes again what is sounding. Lines already on your tracks stay as written.
   Generate again, and the bass patterns (all but Keep a note) and the lead's Follow feel use the moved notes.
 - *Try another chord…* in a block's menu opens a short list of chords to put in that block's place, under the
@@ -267,8 +271,8 @@ chords' lengths.
   notes under it stay as they are, and its voicing goes back to automatic, with any moved notes put back). The row of
   the chord now in the block wears a ✓; clicking it changes nothing, not even the voicing. Once you have swapped,
   clicking the first row puts your starting chord back. The list stays open and stays built around the chord you
-  opened it on, so you can try one row after another; a click outside, selecting another chord, removing this one or
-  changing the key closes it. Opening it selects that block alone. The item is greyed, as
+  opened it on, so you can try one row after another; a click outside, selecting another chord, removing this one,
+  changing the key or changing the octave of the whole progression closes it. Opening it selects that block alone. The item is greyed, as
   *Try another chord (select one chord)*, while more than one chord is selected. When ChordLab says that every chord
   of the section has a note, the list says so too, once above its rows. When it offers to change the chord the list is
   open on, and the list has a row for the chord it offers, that row says which note it keeps. These two lines follow
@@ -948,7 +952,7 @@ you generate for a selection only. Loop makes no difference to a lead line.
 | **Arpeggio → Up and down** | On the subdivisions, from the chord note nearest the note before, up through the chord's notes to the same note an octave higher, back down to the first note, and round again. When the octave above would pass the top of the range, it goes down an octave and back up instead. |
 | **Arpeggio → Broken** | On the subdivisions, a four-note figure over the chord's notes, starting from the chord note nearest the note before: first, third, second and last of the notes from there upward, which is 1-5-3-5 on a triad started on its root and 1-5-3-7 on a seventh chord. When the chord's notes do not all fit above the start note inside the range, the same figure runs downward from it. |
 | **Stepwise** | On the subdivisions, a scale run: chord notes on the pulses, moving in one direction until the range ends, and scale notes passing between them. A note that clashes with the chord is used only as a quick passing note between two that fit. |
-| **Follow feel** | The chord's top note, one octave higher, at the octave the chords sound, wherever the progression's [feel](#feel) plays that note, with that hit's timing, length and velocity. With Block chords that is one note per chord. A chord where the feel never plays its top note gets no notes. If a moved note is so high that an octave above it is past the end of the MIDI range, Follow feel plays the highest note that still fits an octave up, or the top note an octave lower. When the feel is too dense and the chords fall back to block chords, Follow feel writes Held tone. |
+| **Follow feel** | The chord's top note, one octave higher, at the octave the chords sound, wherever the progression's [feel](#feel) plays that note, with that hit's timing, length and velocity. With Block chords that is one note per chord. A chord where the feel never plays its top note gets no notes. If the top note is so high that an octave above it is past the end of the MIDI range, Follow feel plays the highest note that still fits an octave up, or the top note an octave lower. When the feel is too dense and the chords fall back to block chords, Follow feel writes Held tone. |
 
 **Keep a note** chooses its note once for each section, from all of the section's chords, also when you generate for
 only a few of them. Generate, and "Write … again", always choose afresh from the chords as they are now. If every
@@ -957,7 +961,7 @@ chord you asked for would be a rest, nothing is changed and ChordLab says "Keep 
 **Fill** goes on with the note already written, as long as Keep a note was the last pattern written on the track, by
 Generate or by Fill, and its line is still exactly as it was written: no note added, changed or taken away under its
 chords, the resting ones included, and none of those chords removed. Swapping the chords, giving them another length
-or changing the track's role is fine; transposing them is not, because it changes the notes too. Where a section's
+or changing the track's role is fine; transposing them by semitones or with the key is not, because it changes the notes too. Where a section's
 part of the line sounds one distinct note, counting different octaves together, Fill writes that note into the empty
 chords there and rests where it would clash. Where it sounds several distinct notes, or none, Fill chooses the
 section's note afresh. If the line is not as it was written, or another pattern was written last, Fill chooses afresh
@@ -1430,6 +1434,8 @@ which last while the window is open. Nothing of the Fit list is saved; a chord y
 any other. A second ChordLab (see [Give a track its own instrument](#give-a-track-its-own-instrument)) also saves
 which ChordLab and which track it plays; the main ChordLab saves nothing about it. ChordLab 1.1.0 opens a set with
 moved notes without the moves, if it knows every chord in the set; if you save the set there, the moves are lost.
+It plays a set whose whole progression is moved by octaves at the normal octave, and saving the set there loses that
+setting too.
 
 Saved per user, shared by every instance and every set: the **Labels** choice and the palette's
 **Diatonic / Applied** view.

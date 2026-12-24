@@ -4,11 +4,11 @@ import XCTest
 /// The block menu's progression octave items (UI/Core/ProgressionOctave.swift, progression octave design O12): the
 /// status line, when each item is enabled, and what it sends.
 final class ProgressionOctaveTests: XCTestCase {
-  /// A snapshot at the setting `value`, with the engine's range.
-  private func snapshot(value: Int) -> Snapshot? {
+  /// A snapshot at the setting `value`, with the engine's range unless another is given.
+  private func snapshot(value: Int, min: Int = -3, max: Int = 2) -> Snapshot? {
     var snapshot = try? SnapshotTests.decode(Snapshot.self, SnapshotTests.phase2)
     XCTAssertNotNil(snapshot, "the inline snapshot decodes")
-    snapshot?.progressionOctave = ProgressionOctaveJSON(value: value, min: -3, max: 2)
+    snapshot?.progressionOctave = ProgressionOctaveJSON(value: value, min: min, max: max)
     return snapshot
   }
 
@@ -47,6 +47,15 @@ final class ProgressionOctaveTests: XCTestCase {
     XCTAssertTrue(ProgressionOctaveMenu.isEnabled(direction: -1, in: snapshot(value: 2)))
     XCTAssertTrue(ProgressionOctaveMenu.isEnabled(direction: 1, in: snapshot(value: 0)))
     XCTAssertTrue(ProgressionOctaveMenu.isEnabled(direction: -1, in: nil))   // no entry: the engine answers
+  }
+
+  func testTheEndsAreTheSnapshotsOwn() {   // a range narrower than the engine's: the editor holds no limits of its own
+    XCTAssertFalse(ProgressionOctaveMenu.isEnabled(direction: -1, in: snapshot(value: -1, min: -1, max: 1)))
+    XCTAssertTrue(ProgressionOctaveMenu.isEnabled(direction: 1, in: snapshot(value: -1, min: -1, max: 1)))
+    XCTAssertFalse(ProgressionOctaveMenu.isEnabled(direction: 1, in: snapshot(value: 1, min: -1, max: 1)))
+    XCTAssertTrue(ProgressionOctaveMenu.isEnabled(direction: -1, in: snapshot(value: 1, min: -1, max: 1)))
+    XCTAssertTrue(ProgressionOctaveMenu.isEnabled(direction: -1, in: snapshot(value: 0, min: -1, max: 1)))
+    XCTAssertTrue(ProgressionOctaveMenu.isEnabled(direction: 1, in: snapshot(value: 0, min: -1, max: 1)))
   }
 
   func testTheCommand() throws {   // sorted-keys JSON text; a local helper (the one in ClipboardChordsTests is private)

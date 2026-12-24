@@ -2858,6 +2858,26 @@ TEST_CASE("state: the progression octave is written only when it is not 0, and r
     CHECK(loaded.doc().progressionOctave == 0);
 }
 
+TEST_CASE("state: a chord that takes only part of the progression octave round-trips") {
+    DocumentStore store;
+    store.appendChord(kC, 4.0, 100);
+    const int id = store.appendChord(chord(11, "13"), 4.0, 100);
+    REQUIRE(store.shiftProgressionOctave(1));
+    REQUIRE(store.shiftProgressionOctave(1));
+    store.setOctave(id, 1);  // 83 87 90 93 104: takes one octave of the two
+    const std::string text = stateJson(store);
+
+    DocumentStore loaded;
+    std::string error;
+    REQUIRE_MESSAGE(loadStateJson(loaded, text, error), error);
+    CHECK(loaded.doc().progressionOctave == 2);
+    REQUIRE(loaded.doc().events.size() == 2);
+    CHECK(loaded.doc().events[1] == ChordEvent{id, chord(11, "13"), 4.0, 100, 0, 1, true});
+    CHECK(loaded.doc() == store.doc());
+    CHECK(voicings(loaded.doc()) == std::vector<std::vector<int>>{{84, 88, 91}, {95, 99, 102, 105, 116}});
+    CHECK(stateJson(loaded) == text);
+}
+
 TEST_CASE("state: a progression octave out of range is clamped on load") {
     json state = json::parse(stateJson(threeChords()));
     for (const auto& setting : {std::pair<int, int>{99, 2}, {-99, -3}}) {

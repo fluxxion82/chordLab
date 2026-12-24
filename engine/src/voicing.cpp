@@ -165,6 +165,9 @@ int fittingOctaves(const std::vector<int>& notes, int octaves) noexcept {
 }
 
 std::vector<int> shiftedVoicing(std::vector<int> notes, int octaves) {
+    if (notes.empty()) {
+        return notes;  // `fittingOctaves` gives any `octaves` back unclamped here: 12 times that could overflow
+    }
     const int shift = kOctave * fittingOctaves(notes, octaves);
     for (int& note : notes) {
         note += shift;

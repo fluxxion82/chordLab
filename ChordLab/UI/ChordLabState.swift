@@ -1621,8 +1621,8 @@ class ChordLabState: NSObject, ObservableObject {
   }
 
   /// After a snapshot (D17): the opening ends when its event is gone or no longer the sole selected chord, the
-  /// project key is no longer the frozen one, the lineage changed or this editor follows. A changed chord of the
-  /// event only moves the current row.
+  /// project key is no longer the frozen one, the progression octave or the lineage changed, or this editor follows. A
+  /// changed chord of the event only moves the current row.
   /// A held press loses its chord at the first snapshot that shows the block holding another (review round 1,
   /// finding 2), and the chord epoch counts the change.
   @MainActor private func updateAlternatives(for snapshot: Snapshot) {

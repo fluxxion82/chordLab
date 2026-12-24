@@ -457,8 +457,8 @@ struct SequenceBarView: View {
   }
 
   /// The block menu's "Try another chord…" (try another chord D14, D15): the target (the event, its chord, the key, the
-  /// lineage) is captured while the menu is built and the list opens through `ChordLabState.openAlternatives`, which
-  /// checks it again. Disabled, as "Try another chord (select one chord)", while more than one chord is selected, the
+  /// lineage, the progression octave) is captured while the menu is built and the list opens through
+  /// `ChordLabState.openAlternatives`, which checks it again. Disabled, as "Try another chord (select one chord)", while more than one chord is selected, the
   /// clicked block inside the selection or not; its action then does nothing.
   @ViewBuilder private func alternativesItem(_ event: EventJSON) -> some View {
     let item = state.alternativesMenuItem

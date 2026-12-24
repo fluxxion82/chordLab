@@ -100,7 +100,7 @@ constexpr int kMaxProgressionOctave = 2;
 int fittingOctaves(const std::vector<int>& notes, int octaves) noexcept;
 
 /// `notes` moved by `12 * fittingOctaves(notes, octaves)`. The whole chord moves together, so its order, spacing
-/// and bass stay.
+/// and bass stay. No notes come back as no notes, whatever `octaves` is.
 std::vector<int> shiftedVoicing(std::vector<int> notes, int octaves);
 
 /// Upper bound on the number of notes `voicePairs`, `voiceLeadingCost`, and `pcVoiceLeadingCost`

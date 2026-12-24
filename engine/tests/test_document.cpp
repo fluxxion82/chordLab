@@ -1132,6 +1132,18 @@ TEST_CASE("shiftProgressionOctave: a chord a later edit pushed past the top play
     CHECK(store.shiftProgressionOctave(1));  // 95 99 102 105 116
     store.setOctave(id, 1);                  // 83 87 90 93 104: takes one octave of the two
     CHECK(heard(store) == std::vector<Notes>{{84, 88, 91}, {95, 99, 102, 105, 116}});
+    // Undo and redo across that edit. The chord sounds the same on both sides, 71 75 78 81 92 two octaves up and
+    // 83 87 90 93 104 one up, so its stored octave tells them apart.
+    const Document partly = store.doc();
+    CHECK(store.undo());
+    CHECK(store.doc().progressionOctave == 2);
+    CHECK(store.doc().events[1].octave == 0);
+    CHECK(heard(store) == std::vector<Notes>{{84, 88, 91}, {95, 99, 102, 105, 116}});
+    CHECK(store.redo());
+    CHECK(store.doc() == partly);
+    CHECK(store.doc().progressionOctave == 2);
+    CHECK(store.doc().events[1].octave == 1);
+    CHECK(heard(store) == std::vector<Notes>{{84, 88, 91}, {95, 99, 102, 105, 116}});
     CHECK(store.shiftProgressionOctave(-1));  // toward 0: never refused
     CHECK(heard(store) == std::vector<Notes>{{72, 76, 79}, {95, 99, 102, 105, 116}});
     std::string reason;
@@ -1264,6 +1276,29 @@ TEST_CASE("moveChordNote: a note cannot be moved past the top of the MIDI range"
     plain.setOctave(other, 1);
     plain.moveChordNote(other, 4, 1);
     CHECK(heard(plain) == std::vector<Notes>{{83, 87, 90, 93, 116}});
+}
+
+TEST_CASE("moveChordNote: the top of the MIDI range counts from the notes voice leading chose") {
+    const Chord b13 = chord(11, "13");
+    DocumentStore store;
+    const int first = store.appendChord(b13, 4.0, 100);
+    const int second = store.appendChord(b13, 4.0, 100);
+    store.setOctave(first, 1);  // 83 87 90 93 104, and Smooth puts the second chord, automatic, there with it
+    store.setVoiceLeading(VoiceLeading::Smooth);
+    REQUIRE(store.shiftProgressionOctave(1));
+    const Notes chosen{95, 99, 102, 105, 116};
+    REQUIRE(heard(store) == std::vector<Notes>{chosen, chosen});
+    // Its stored inversion and octave alone would give an octave less, where the thirteenth has room to move up.
+    const ChordEvent stored = store.doc().events[1];
+    REQUIRE(stored == ChordEvent{second, b13, 4.0, 100});
+    REQUIRE(shiftedVoicing(voicing(b13, stored.inversion, stored.octave), 1) == Notes{83, 87, 90, 93, 104});
+
+    const testing::Untouched was(store);
+    store.moveChordNote(second, 4, 1);  // 116 -> 128
+    was.check(store);
+    store.moveChordNote(second, 0, 1);  // 95 -> 107 still works
+    CHECK(store.doc().events[1] == ChordEvent{second, b13, 4.0, 100, 0, 1, true, ToneMoves{1}});
+    CHECK(heard(store) == std::vector<Notes>{chosen, {99, 102, 105, 107, 116}});
 }
 
 TEST_CASE("moveChordNote: moving down the note that kept a chord from the setting lets the chord take it") {

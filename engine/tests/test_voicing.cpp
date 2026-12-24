@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <numeric>
 #include <set>
 #include <string_view>
@@ -473,7 +474,8 @@ TEST_CASE("movedVoicing: moved notes stay in range and apart") {
                                 continue;
                             }
                             const int by = shifted.front() - notes.front();
-                            bool ok = by % 12 == 0 && (n > 0 || by == 12 * n);
+                            // Down always fits (no chord reaches below 36); up, as far as the top note can go.
+                            bool ok = by == 12 * (n > 0 ? std::min(n, (127 - notes.back()) / 12) : n);
                             for (std::size_t i = 0; i < notes.size(); ++i) {
                                 ok = ok && shifted[i] >= 0 && shifted[i] <= 127 && shifted[i] - notes[i] == by;
                             }
@@ -504,12 +506,28 @@ TEST_CASE("fittingOctaves: the whole move when it fits, else as many octaves as 
     CHECK(fittingOctaves({0, 127}, 1) == 0);
     CHECK(fittingOctaves({0, 127}, -1) == 0);
     CHECK(fittingOctaves({}, 2) == 2);
+    CHECK(fittingOctaves({91, 103, 115}, 1) == 1);  // the top lands on 127, the last note there is
+    CHECK(fittingOctaves({91, 103, 115}, 2) == 1);
+    CHECK(fittingOctaves({92, 104, 116}, 1) == 0);  // 128 would not fit
 }
 
 TEST_CASE("shiftedVoicing: every note moves by the same whole octaves") {
     CHECK(shiftedVoicing({60, 64, 67}, -2) == std::vector<int>{36, 40, 43});
     CHECK(shiftedVoicing({60, 64, 67}, 0) == std::vector<int>{60, 64, 67});
     CHECK(shiftedVoicing({83, 87, 90, 93, 104}, 2) == std::vector<int>{95, 99, 102, 105, 116});  // one fits, not two
+    CHECK(shiftedVoicing({91, 103, 115}, 1) == std::vector<int>{103, 115, 127});
+    CHECK(shiftedVoicing({92, 104, 116}, 1) == std::vector<int>{92, 104, 116});
+}
+
+TEST_CASE("fittingOctaves and shiftedVoicing: any number of octaves is safe, with notes and without") {
+    constexpr int kMost = std::numeric_limits<int>::max();
+    constexpr int kLeast = std::numeric_limits<int>::min();
+    CHECK(shiftedVoicing({}, kMost).empty());
+    CHECK(shiftedVoicing({}, kLeast).empty());
+    CHECK(fittingOctaves({60, 64, 67}, kMost) == 5);
+    CHECK(fittingOctaves({60, 64, 67}, kLeast) == -5);
+    CHECK(shiftedVoicing({60, 64, 67}, kMost) == std::vector<int>{120, 124, 127});
+    CHECK(shiftedVoicing({60, 64, 67}, kLeast) == std::vector<int>{0, 4, 7});
 }
 
 TEST_CASE("voicing: an inversion and octave name one voicing") {

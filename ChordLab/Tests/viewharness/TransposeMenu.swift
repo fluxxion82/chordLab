@@ -13,7 +13,8 @@ extension Scenario {
 extension Harness {
   /// The submenu "Transpose all chords" of block 4's menu, read from the editor as a right-click asks for it, at four
   /// settings of the progression octave: its items, the status line and the greyed ends of the range. Then "Down an
-  /// octave" chosen: one command; and chosen from a menu built on another document: none.
+  /// octave" and "Up an octave" chosen: one command each and nothing else, no preview (O15); and chosen from a menu
+  /// built on another document: none.
   func checkTransposeMenu() {
     let title = "Transpose all chords"
     let rig = AlternativesRig(self, selection: [4])
@@ -39,15 +40,20 @@ extension Harness {
             "at \(value): the semitones, a separator, then \(items) (\(tree))")
     }
 
-    // Chosen: one command, one step down.
-    show(0)
-    guard let menu = submenu(editor.blockMenu(4), title) else { return check(false, "the block menu has \"\(title)\"") }
-    rig.shell.clear()
-    choose("Down an octave", in: menu, "at 0")
-    let sent = commands()
-    check(sent.count == 1 && sent.first?["cmd"] as? String == "shiftProgressionOctave"
-            && sent.first?["direction"] as? Int == -1,
-          "\"Down an octave\" sends one shiftProgressionOctave, direction -1 (\(sent))")
+    // Chosen: one command, one step, and no other message of any kind (a preview would be one).
+    for (item, direction) in [("Down an octave", -1), ("Up an octave", 1)] {
+      show(0)
+      guard let menu = submenu(editor.blockMenu(4), title) else {
+        return check(false, "the block menu has \"\(title)\"")
+      }
+      rig.shell.clear()
+      choose(item, in: menu, "at 0")
+      let sent = rig.shell.sent
+      let command = sent.first?.json
+      check(sent.count == 1 && sent.first?.tag == kMsgTagCommand
+              && command?["cmd"] as? String == "shiftProgressionOctave" && command?["direction"] as? Int == direction,
+            "\"\(item)\" sends one shiftProgressionOctave, direction \(direction), and nothing else (\(sent))")
+    }
 
     // The menu built on document A, chosen once document B is loaded.
     guard let stale = submenu(editor.blockMenu(4), title) else {
