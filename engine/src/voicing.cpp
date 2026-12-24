@@ -39,6 +39,11 @@ bool validVoicingRange(int lowest, int highest) {
            std::all_of(notes.begin(), notes.end(), [](int n) { return n >= 0 && n <= kMidiMax; });
 }
 
+/// True if `move` is one a chord tone can take.
+bool isToneMove(int move) {
+    return move >= kMinToneMove && move <= kMaxToneMove;
+}
+
 }  // namespace
 
 std::vector<int> closeVoicing(const Chord& chord, int lowest, int highest) {
@@ -112,6 +117,40 @@ std::vector<int> voicing(const Chord& chord, int inversion, int octave, int lowe
     [[maybe_unused]] const int span = chord.type->intervals.back();
     assert(notes.back() <= std::min(highest + kOctave - 1, lowest + span + 22) + kOctave * octave);
     assert(notes.front() >= 0 && notes.back() <= kMidiMax);  // what `validVoicingRange` guarantees
+    return notes;
+}
+
+int chordToneOf(const Chord& chord, int pitch) {
+    assert(chord.type != nullptr);
+    const std::vector<int>& intervals = chord.type->intervals;
+    const PitchClass pc = pitchClassOf(pitchClassOf(pitch) - chord.root);  // reduced first: no overflow
+    for (std::size_t i = 0; i < intervals.size(); ++i) {
+        if (pitchClassOf(intervals[i]) == pc) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+bool validToneMoves(const Chord& chord, const ToneMoves& moves) {
+    const auto tones = static_cast<std::size_t>(inversionCount(chord));
+    for (std::size_t i = 0; i < moves.size(); ++i) {
+        if (!isToneMove(moves[i]) || (i >= tones && moves[i] != 0)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::vector<int> movedVoicing(const Chord& chord, std::vector<int> notes, const ToneMoves& moves) {
+    assert(std::all_of(moves.begin(), moves.end(), isToneMove));
+    for (int& note : notes) {
+        const int tone = chordToneOf(chord, note);
+        if (tone >= 0 && tone < kMaxChordTones) {
+            note += kOctave * moves[static_cast<std::size_t>(tone)];
+        }
+    }
+    std::sort(notes.begin(), notes.end());
     return notes;
 }
 

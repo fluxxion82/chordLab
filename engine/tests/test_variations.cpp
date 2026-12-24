@@ -662,6 +662,18 @@ TEST_CASE("variations: the three predicates (D11)") {
     }
 }
 
+TEST_CASE("variation stored steps: a kept chord's moves count in the comparison") {
+    const VariationStoredStep still{ch("C9"), 4.0, 100, 0, 0, true, false};
+    CHECK(still == VariationStoredStep{ch("C9"), 4.0, 100, 0, 0, true, false});
+    for (std::size_t tone = 0; tone < still.toneMoves.size(); ++tone) {
+        CAPTURE(tone);
+        VariationStoredStep moved = still;
+        moved.toneMoves[tone] = 1;
+        CHECK(moved != still);
+        CHECK_FALSE(moved == still);
+    }
+}
+
 TEST_CASE("variations: C Phrygian C5 Db5, Different ending ranks exactly nine candidates (D12)") {
     const Key phrygian = key('C', 0, Mode::Phrygian);
     const auto ranked =

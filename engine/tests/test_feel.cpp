@@ -1099,8 +1099,8 @@ TEST_CASE("arpeggioNotes: one octave is the voicing; two octaves add the same an
           Ints{60, 64, 67, 70, 74, 72, 76, 79, 82, 86});
     CHECK(arpeggioNotes(chordOf(0, "9"), {60, 64, 67, 70, 74}, ArpPattern::Down, ArpRange::Two) ==
           Ints{60, 64, 67, 70, 74, 72, 76, 79, 82, 86});  // the list is the same; the pattern walks it
-    // Above 127: kept in the list, so indices stay aligned; performDocument drops such a note (never with the
-    // dictionary, whose voicings top out at 112).
+    // Above 127: kept in the list, so indices stay aligned; performDocument drops such a note (only the upper copy of a
+    // moved note: voicings top out at 114 without moves and at 126 with them).
     CHECK(arpeggioNotes(c, {120, 124}, ArpPattern::Up, ArpRange::Two) == Ints{120, 124, 132, 136});
 }
 
@@ -1159,6 +1159,36 @@ TEST_CASE("perform: an arpeggio over two octaves plays the octave above, root fi
     CHECK(ons[0].pitch % 12 == 0);
     CHECK(ons[1].pitch % 12 == 4);
     CHECK(ons[2].pitch % 12 == 7);
+}
+
+TEST_CASE("perform: a chord moved to the top of the range sounds, and the arpeggio's copies above it do not") {
+    // B13, inversion 4, octave +1, every note moved up: 116 117 119 123 126, whose copies an octave up all pass 127.
+    ChordEvent high = chordEvent(1, chordOf(11, "13"), 5.0);
+    high.inversion = 4;
+    high.octave = 1;
+    high.manualVoicing = true;
+    high.toneMoves = ToneMoves{1, 1, 1, 1, 1};
+    const auto onsOf = [](const Document& doc) {
+        const Performance performance = performDocument(doc);
+        checkSafety(doc, performance);
+        std::vector<Ev> ons;
+        for (const Ev& e : plain(performance)) if (e.on) ons.push_back(e);
+        return ons;
+    };
+    SUBCASE("two octaves, up: hits 1 to 5 sound, hits 6 to 10 are silent") {
+        const Document doc = docOf({high}, arp(ArpPattern::Up, ArpRate::Subdivision, ArpRange::Two));
+        REQUIRE(rhythmHits(doc.feel, doc.meter, 0, 4800, 5, 100, 1).size() == 10);
+        const std::vector<Ev> ons = onsOf(doc);
+        INFO("ons: " << describe(ons));
+        CHECK(ons == std::vector<Ev>{on(0, 116, 100), on(480, 117, 80), on(960, 119, 90), on(1440, 123, 80),
+                                     on(1920, 126, 90)});
+    }
+    SUBCASE("block") {
+        const std::vector<Ev> ons = onsOf(docOf({high}, Feel{}));
+        INFO("ons: " << describe(ons));
+        CHECK(ons == std::vector<Ev>{on(0, 116, 100), on(0, 117, 100), on(0, 119, 100), on(0, 123, 100),
+                                     on(0, 126, 100)});
+    }
 }
 
 TEST_CASE("perform: humanise keys an arpeggio's note by its index in the arpeggio list") {

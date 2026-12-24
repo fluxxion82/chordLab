@@ -180,6 +180,25 @@ json voicingNamesJson(const Chord& chord, const std::vector<int>& voicing, const
     return out;
 }
 
+/// The chord tone (`chordToneOf`, voicing.h) of each of `voicing`'s notes, in its order.
+json voicingTonesJson(const Chord& chord, const std::vector<int>& voicing) {
+    json out = json::array();
+    for (const int note : voicing) {
+        out.push_back(chordToneOf(chord, note));
+    }
+    return out;
+}
+
+/// An event's `toneMoves`, one per tone of its chord.
+json toneMovesJson(const ChordEvent& event) {
+    json out = json::array();
+    const auto tones = static_cast<std::size_t>(inversionCount(event.chord));
+    for (std::size_t tone = 0; tone < tones && tone < event.toneMoves.size(); ++tone) {
+        out.push_back(event.toneMoves[tone]);
+    }
+    return out;
+}
+
 /// An event's `guide`: `harmonicGuide(chord, projectKey)` (guide.h) as four parallel views indexed by pitch
 /// class, `{"roles":[12 guideRoleName], "scale":scaleMask, "degrees":[12], "names":[12]}`.
 json guideJson(const Chord& chord, const Key& projectKey) {
@@ -1184,6 +1203,7 @@ struct Command {
         SetFollowHost,
         SetInversion,
         SetOctave,
+        MoveChordNote,
         ResetVoicing,
         SetAutoVoiceLead,
         SetVoiceLeading,
@@ -1253,6 +1273,8 @@ struct Command {
     int inversion = 0;         // SetInversion, AppendChord (when `hasInversion`)
     bool hasInversion = false; // AppendChord: `inversion` was given; the chord is then manual
     int octave = 0;            // SetOctave
+    int tone = 0;              // MoveChordNote: the chord tone, 0..kMaxChordTones - 1
+    int direction = 0;         // MoveChordNote: -1 or 1
     int colourIndex = 0;       // SetSectionColour
     RelationMode relationMode = RelationMode::Blend;  // SetRelationMode
     const Preset* preset = nullptr;                   // LoadPreset, LoadPresetAtSection: never null once parsed
@@ -1419,6 +1441,23 @@ bool parseSetOctave(Fields& fields, Command& out) {
     return fields.getInt("id", out.id) && fields.getInt("octave", out.octave);
 }
 
+/// `moveChordNote {id, tone, direction}`: `tone` in 0..kMaxChordTones - 1 (one the chord does not have is the store's
+/// no-op), `direction` -1 or 1.
+bool parseMoveChordNote(Fields& fields, Command& out) {
+    out.kind = Command::Kind::MoveChordNote;
+    if (!fields.getInt("id", out.id) || !fields.getIntIn("tone", 0, kMaxChordTones - 1, out.tone)) {
+        return false;
+    }
+    const json* direction = fields.require("direction");
+    if (direction == nullptr) {
+        return false;
+    }
+    if (!toInt(*direction, out.direction) || (out.direction != -1 && out.direction != 1)) {
+        return fields.fail("direction", "must be -1 or 1");
+    }
+    return true;
+}
+
 /// Reads a `name` field: a string of at most `maxBytes` UTF-8 bytes.
 bool getBoundedName(Fields& fields, std::string& name, int maxBytes) {
     if (!fields.getString("name", name)) {
@@ -1577,9 +1616,31 @@ bool parseChordNotes(Fields& chordFields, std::vector<ChordNoteSpec>& out, std::
     return true;
 }
 
+/// The `toneMoves` of one `insertChords` entry: at most one integer in kMinToneMove..kMaxToneMove per tone of `chord`,
+/// the missing ones 0. Errors name the entry ("chords[2].toneMoves[0] must be an integer in -1..1").
+bool parseSpecToneMoves(Fields& fields, const Chord& chord, ToneMoves& out) {
+    const json* list = fields.getArray("toneMoves");
+    if (list == nullptr) {
+        return false;
+    }
+    const int tones = inversionCount(chord);
+    if (list->size() > static_cast<std::size_t>(tones)) {
+        return fields.fail("toneMoves", "must hold at most " + std::to_string(tones) + " moves");
+    }
+    for (std::size_t i = 0; i < list->size(); ++i) {
+        int move = 0;
+        if (!toInt((*list)[i], move) || move < kMinToneMove || move > kMaxToneMove) {
+            return fields.fail(("toneMoves[" + std::to_string(i) + "]").c_str(),
+                               "must be an integer in " + std::to_string(kMinToneMove) + ".." + std::to_string(kMaxToneMove));
+        }
+        out[i] = static_cast<std::int8_t>(move);
+    }
+    return true;
+}
+
 /// One `insertChords` entry, `fields` being `chords[i]`: `root` (0..11) and `type` (a dictionary id) required;
 /// `lengthBeats` (a finite number), `velocity` (an integer), `inversion` (0..tones - 1 of the chord), `octave`
-/// (kMinVoicingOctave..kMaxVoicingOctave) and `manualVoicing` (a boolean) optional. Lengths and velocities
+/// (kMinVoicingOctave..kMaxVoicingOctave), `manualVoicing` (a boolean) and `toneMoves` optional. Lengths and velocities
 /// are clamped by the store; the voicing fields are range-checked here, as `appendChord`'s inversion is. Every
 /// failure names the field with the entry's index ("chords[2].root must be an integer in 0..11").
 bool parseChordSpec(Fields& fields, ChordSpec& out, std::size_t& noteTotal, std::string& error) {
@@ -1623,6 +1684,9 @@ bool parseChordSpec(Fields& fields, ChordSpec& out, std::size_t& noteTotal, std:
             return false;
         }
         spec.manualVoicing = manual;
+    }
+    if (fields.has("toneMoves") && !parseSpecToneMoves(fields, spec.chord, spec.toneMoves)) {
+        return false;
     }
     if (fields.has("notes") && !parseChordNotes(fields, spec.notes, noteTotal, error)) {
         return false;
@@ -2107,6 +2171,9 @@ bool parseCommand(std::string_view text, Command& out, std::string& name, Comman
     if (cmd == "setOctave") {
         return parseSetOctave(fields, out);
     }
+    if (cmd == "moveChordNote") {
+        return parseMoveChordNote(fields, out);
+    }
     if (cmd == "resetVoicing") {
         return parseIdOnly(fields, Command::Kind::ResetVoicing, out);
     }
@@ -2590,6 +2657,9 @@ Refusal applyCommand(DocumentStore& store, const Command& command, std::string& 
             return Refusal::None;
         case Command::Kind::SetOctave:
             store.setOctave(command.id, command.octave);
+            return Refusal::None;
+        case Command::Kind::MoveChordNote:
+            store.moveChordNote(command.id, command.tone, command.direction);
             return Refusal::None;
         case Command::Kind::ResetVoicing:
             store.resetVoicing(command.id);
@@ -3290,6 +3360,27 @@ json instanceJson(const InstanceState& instance) {
     return {{"id", instance.id}, {"doc", instance.documentId}, {"lanes", std::move(lanes)}, {"follow", std::move(follow)}};
 }
 
+/// The `toneMoves` of a saved event of `chord`: an array of integers (each one that fits an `int`, as `inversion` is
+/// read), clamped to kMinToneMove..kMaxToneMove like the store's setters. Missing ones are 0; those past the chord's
+/// tones must be integers too, and are dropped.
+bool parseStateToneMoves(Fields& fields, const Chord& chord, ToneMoves& out) {
+    const json* list = fields.getArray("toneMoves");
+    if (list == nullptr) {
+        return false;
+    }
+    const auto tones = static_cast<std::size_t>(inversionCount(chord));
+    for (std::size_t i = 0; i < list->size(); ++i) {
+        int move = 0;
+        if (!toInt((*list)[i], move)) {
+            return fields.fail(("toneMoves[" + std::to_string(i) + "]").c_str(), "must be an integer");
+        }
+        if (i < tones) {
+            out[i] = static_cast<std::int8_t>(std::clamp(move, kMinToneMove, kMaxToneMove));
+        }
+    }
+    return true;
+}
+
 /// Phase A of `loadStateJson`: parses and validates `text` into a document, the four id counters and an
 /// editor size. `Document` holds vectors and strings, whose destruction frees but never allocates.
 /// `nextSectionId`, `nextTrackId` and `nextNoteId` are 0 when the state carries none: `replace` then derives them.
@@ -3409,6 +3500,10 @@ bool parseState(std::string_view text, Document& doc, int& nextId, int& nextSect
         }
         event.inversion = std::clamp(event.inversion, 0, inversionCount(event.chord) - 1);
         event.octave = std::clamp(event.octave, kMinVoicingOctave, kMaxVoicingOctave);
+        if (eventFields.has("toneMoves") && !parseStateToneMoves(eventFields, event.chord, event.toneMoves)) {
+            return false;
+        }
+        event.manualVoicing = event.manualVoicing || anyToneMove(event.toneMoves);  // a moved chord is hand-set
         maxId = std::max(maxId, event.id);
         doc.events.push_back(event);
     }
@@ -3701,6 +3796,8 @@ std::string snapshotJson(const Document& doc, const Palette& palette, int select
                       {"manualVoicing", e.manualVoicing},
                       {"voicing", compiledVoicings[i]},
                       {"voicingNames", voicingNamesJson(e.chord, compiledVoicings[i], doc.projectKey)},
+                      {"voicingTones", voicingTonesJson(e.chord, compiledVoicings[i])},
+                      {"toneMoves", toneMovesJson(e)},
                       {"outOfKey", outOfKeyJson(e.chord, doc.projectKey)},
                       {"outOfKeyNames", outOfKeyNamesJson(e.chord, doc.projectKey, doc.projectKey)},
                       {"why", i == 0 ? json() : whyJson(doc.events[i - 1].chord, e.chord, doc.projectKey)},
@@ -3870,6 +3967,9 @@ std::string stateJson(const DocumentStore& store, int editorWidth, int editorHei
                       {"inversion", e.inversion},
                       {"octave", e.octave},
                       {"manualVoicing", e.manualVoicing}};
+        if (anyToneMove(e.toneMoves)) {
+            event["toneMoves"] = toneMovesJson(e);
+        }
         events.push_back(std::move(event));
     }
     const json state = {{"schema", kJsonSchema},

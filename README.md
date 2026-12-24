@@ -20,6 +20,7 @@ plug-ins send MIDI and make no sound of their own, so put an instrument after th
   are to the selected chord.
 - **Voicing and feel.** Per-chord inversion and octave, or automatic voice leading: smooth, or moving against the
   bass. Block, pulse, offbeat and arpeggio rhythms (seventeen arpeggio patterns), strum, humanise and any meter.
+  Move one note of a chord an octave up or down.
 - **Listening.** Play into ChordLab's track and it names the key and chord it hears. Add the chord or adopt the key
   in one click; Thru passes your playing on.
 - **Tracks and a piano roll.** Up to four bass, lead or other tracks over the chords. Each is edited in a piano roll

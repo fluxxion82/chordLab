@@ -30,6 +30,8 @@ void assertValidEvent([[maybe_unused]] const ChordEvent& event) {
     assert(event.velocity >= kMinVelocity && event.velocity <= kMaxVelocity);
     assert(event.inversion >= 0 && event.inversion < inversionCount(event.chord));
     assert(event.octave >= kMinVoicingOctave && event.octave <= kMaxVoicingOctave);
+    assert(validToneMoves(event.chord, event.toneMoves));
+    assert(event.manualVoicing || !anyToneMove(event.toneMoves));
 }
 
 /// The sort key: beat, then offs before ons, then ascending pitch. Over one compiled document the key
@@ -48,7 +50,10 @@ std::vector<std::vector<int>> voicings(const Document& doc) {
     for (const ChordEvent& event : doc.events) {
         assertValidEvent(event);
         const bool stored = doc.voiceLeading == VoiceLeading::Off || event.manualVoicing || result.empty();
-        std::vector<int> notes = stored ? voicing(event.chord, event.inversion, event.octave) : std::vector<int>{};
+        std::vector<int> notes;
+        if (stored) {
+            notes = movedVoicing(event.chord, voicing(event.chord, event.inversion, event.octave), event.toneMoves);
+        }
         if (doc.voiceLeading == VoiceLeading::Contrary) {
             const int bass = contraryBass(event.chord, event.manualVoicing, notes);
             if (!stored) {

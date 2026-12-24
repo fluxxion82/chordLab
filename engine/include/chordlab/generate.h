@@ -270,9 +270,10 @@ ColourTone colourTone(const Chord& chord, const Key& projectKey);
 /// - `FollowFeel`: the hits `rhythmHits` gives the chord with the document's feel and meter, its span, its voicing's
 ///   size, its velocity and its id; a hit's indices read the arpeggio list (`arpeggioNotes`, so Root First's order
 ///   and the upper octave count) under an arpeggio, else the voicing. A hit is kept when any of its pitches has `B`'s
-///   pitch class; it becomes one note at `B` with the hit's raw start, end and velocity (no accents), clipped to the
-///   span; strum and humanise are ignored. Hits under `kMinBassHitTicks` are dropped and rests are never bridged (the
-///   exception to the short-hit rule); no qualifying hit means no note. 4 takes (generate takes design K11):
+///   pitch class (an arpeggio's copy above 127 does not play, so it does not count); it becomes one note at `B` with
+///   the hit's raw start, end and velocity (no accents), clipped to the span; strum and humanise are ignored. Hits
+///   under `kMinBassHitTicks` are dropped and rests are never bridged (the exception to the short-hit rule); no
+///   qualifying hit means no note. 4 takes (generate takes design K11):
 ///   pulse only `q = v % 2`, octave `o = v / 2`. With q 1, keep only hits whose clipped start is a multiple of
 ///   `pulse`. With o 1, each kept note at `B` is followed by one at `B + 12` with the same start, length and velocity.
 ///   The store counts both voices toward every track limit (notes, onsets per beat, polyphony) and refuses the whole
@@ -411,7 +412,10 @@ constexpr int kLeadHighest = 84;
 constexpr int kLeadSeed = 72;
 
 /// How far above the voicing's top note Follow feel plays (one octave): a note in unison with the chord's top note,
-/// starting with it, would be merged into it by playback (`compilePlayback`) and never heard.
+/// starting with it, would be merged into it by playback (`compilePlayback`) and never heard. Voicings top out at 114
+/// without moved notes and at 126 with them; where the top note an octave up would pass 127, the line plays the
+/// highest of the chord's notes that fits an octave up, or, when none does, the top note an octave down (move a note
+/// design M15). A voicing's notes are of distinct pitch classes, so neither is a note of the chord.
 constexpr int kFollowFeelOctave = 12;
 
 /// The member of `candidates` nearest `pitch` (D22's `nearest`): the smallest `abs(candidate - pitch)`, an equal
@@ -528,10 +532,10 @@ int motifReflectIndex(int n, int base, int offset) noexcept;
 /// - `FollowFeel`: when the document's feel is over budget (`feelPerforms` and `compile(doc).feelLimited`) the whole
 ///   document is generated as `HeldTone`, then filtered. Otherwise each chord's `rhythmHits` (the feel, meter, span,
 ///   voicing size, chord velocity and id; indices through `arpeggioNotes` under an arpeggio, else the voicing) is kept
-///   where a hit plays the pitch class of the voicing's top note, clipped to the span and dropped under
-///   `kMinBassHitTicks`, at the raw start, end and velocity, at the voicing's top note + `kFollowFeelOctave`
-///   (replacing D22's nearest-previous placement; at most 127 with the dictionary's voicings); one note per hit, strum
-///   and humanise ignored; no qualifying hit means silence.
+///   where a hit plays the pitch class of the voicing's top note (an arpeggio's copy above 127 does not play), clipped
+///   to the span and dropped under `kMinBassHitTicks`, at the raw start, end and velocity, at the voicing's top note +
+///   `kFollowFeelOctave` (replacing D22's nearest-previous placement; see `kFollowFeelOctave` for a top note above
+///   115); one note per hit, strum and humanise ignored; no qualifying hit means silence.
 /// - `ColourTone` (generators design G6): `leadSpanHit`, the pitch nearest(the register's pitches of the class of
 ///   `colourTone(chord, doc.projectKey)`, previous), velocity 100: the colour note always, whatever `options.sevenths`
 ///   says. (C -> G from 72: 71 then 77, F's 65 and 77 tying at 6 from 71 and the tie going up.)

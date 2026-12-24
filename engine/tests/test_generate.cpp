@@ -585,6 +585,110 @@ TEST_CASE("Follow feel: the over-budget 33-bar Cmaj7 document falls back to Root
     CHECK(followed.front() == Pin{0, 216, 36, 100});
 }
 
+// --- Moved notes (move a note design M15) -------------------------------------------------
+
+namespace {
+
+/// B13 in inversion 4 an octave up (104 105 107 111 114 with no moves), with `moves`.
+ChordEvent highB13(const ToneMoves& moves, double beats) {
+    ChordEvent e = ev(1, chordOf(11, "13"), beats, 100, 4);
+    e.octave = 1;
+    e.toneMoves = moves;
+    return e;
+}
+
+const ToneMoves kFifthUp{0, 0, 1};
+const ToneMoves kAllUp{1, 1, 1, 1, 1};
+
+/// `generateLead` at take 0 as pins, for documents whose one chord starts at 0.
+Pins generatedLead(const Document& doc, LeadPattern pattern) {
+    Pins pins;
+    for (const GeneratedNote& n : generateLead(doc, pattern, {})) {
+        pins.push_back(Pin{n.offsetTick, n.lengthTicks, n.pitch, n.velocity});
+    }
+    return pins;
+}
+
+}  // namespace
+
+TEST_CASE("Follow feel: the lead over a chord moved to the top of the range sounds a pitch the chord does not") {
+    struct Case {
+        ToneMoves moves;
+        Ints notes;
+        int lead;
+    };
+    // 126 + 12 is no pitch: the highest note that fits an octave up (111 -> 123), else the top an octave down.
+    for (const Case& c : {Case{kFifthUp, {104, 105, 107, 111, 126}, 123}, Case{kAllUp, {116, 117, 119, 123, 126}, 114}}) {
+        CAPTURE(c.lead);
+        Document doc = docOf({highB13(c.moves, 4.0)});
+        REQUIRE(voicings(doc).front() == c.notes);
+        const Pins pins = generatedLead(doc, LeadPattern::FollowFeel);
+        CHECK(pins == Pins{{0, 3840, c.lead, 100}});
+        CHECK(std::find(c.notes.begin(), c.notes.end(), c.lead) == c.notes.end());
+        Track track{1, "Lead", TrackRole::Lead};
+        for (const Pin& p : pins) {
+            track.notes.push_back(TrackNote{static_cast<int>(track.notes.size()) + 1, p.pitch, 1, p.start, p.length,
+                                            p.velocity});
+        }
+        doc.tracks = {track};
+        Ints ons;
+        for (const NoteEvent& e : compilePlayback(doc).events) {
+            if (e.on) {
+                ons.push_back(e.pitch);
+            }
+        }
+        Ints expected = c.notes;
+        expected.push_back(c.lead);
+        std::sort(expected.begin(), expected.end());
+        CHECK(ons == expected);
+    }
+}
+
+TEST_CASE("Follow feel: a hit on an arpeggio copy above 127 writes no bass and no lead note") {
+    // Ten hits: 1 to 5 play 116 117 119 123 126, 6 to 10 the same an octave up, which never sounds.
+    const Document doc =
+        docOf({highB13(kAllUp, 5.0)}, {4, 4}, arp(ArpPattern::Up, ArpRate::Subdivision, ArpRange::Two));
+    REQUIRE(voicings(doc).front() == Ints{116, 117, 119, 123, 126});
+    REQUIRE(rhythmHits(doc.feel, doc.meter, 0, 4800, 5, 100, 1).size() == 10);
+    CHECK(generated(doc, BassPattern::FollowFeel) == Pins{{0, 432, 32, 100}});             // hit 1, G sharp
+    CHECK(generatedLead(doc, LeadPattern::FollowFeel) == Pins{{1920, 432, 114, 90}});  // hit 5, 126 - 12
+}
+
+TEST_CASE("a moved note: written lines stay, the patterns that read the sounding notes follow it when generated again") {
+    DocumentStore store;
+    store.appendChord(kC, 4.0, 100);
+    const int bass = store.addTrack(TrackRole::Bass);
+    const int lead = store.addTrack(TrackRole::Lead);
+    const int held = store.addTrack(TrackRole::Lead);
+    const auto pitches = [&store](int trackId) {
+        Ints out;
+        for (const TrackNote& n : store.doc().tracks.at(static_cast<std::size_t>(store.findTrackIndex(trackId))).notes) {
+            out.push_back(n.pitch);
+        }
+        return out;
+    };
+    const auto generateAll = [&] {
+        store.generateBass(bass, BassPattern::Roots, {});
+        store.generateLead(lead, LeadPattern::FollowFeel, {});
+        store.generateLead(held, LeadPattern::HeldTone, {});
+    };
+    generateAll();
+    CHECK(pitches(bass) == Ints{36});
+    CHECK(pitches(lead) == Ints{79});
+    const Ints heldBefore = pitches(held);
+    REQUIRE(heldBefore.size() == 1);
+    const std::vector<Track> written = store.doc().tracks;
+
+    store.moveChordNote(1, 0, 1);
+    CHECK(voicings(store.doc()).front() == Ints{64, 67, 72});
+    CHECK(store.doc().tracks == written);
+
+    generateAll();
+    CHECK(pitches(bass) == Ints{28});
+    CHECK(pitches(lead) == Ints{84});
+    CHECK(pitches(held) == heldBefore);
+}
+
 // --- Walking ----------------------------------------------------------------------------
 
 TEST_CASE("Walking: C then G in four meters, full-gap lengths, a chromatic approach to G's bass") {

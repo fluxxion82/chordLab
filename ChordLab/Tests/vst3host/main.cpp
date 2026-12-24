@@ -2,9 +2,10 @@
 // (per-track instruments plan, M2 Task 8b) against it: life cycle, state, playback of one instance, two instances
 // linked through their states alone, a copy, a state load while playing, and previews a leader's editor sends for
 // a lane a follower plays, also under reused ids (M5 Task 9b), and the preset suggestions query an editor sends
-// (presets that follow, plan Task 7), and the chord alternatives query (try another chord, plan Task 7). Every VST3 call is made on this, the main, thread,
-// as Live makes them (plan V14), and `process` is called on the same thread between them. No window on screen (an
-// editor is opened into a view in no window: editor.h), no audio or MIDI device, nothing written anywhere.
+// (presets that follow, plan Task 7), and the chord alternatives query (try another chord, plan Task 7), and a note of
+// a chord moved by the editor, standing and while it plays (move a note, plan Task 4). Every VST3 call is made on this,
+// the main, thread, as Live makes them (plan V14), and `process` is called on the same thread between them. No window
+// on screen (an editor is opened into a view in no window: editor.h), no audio or MIDI device, nothing written anywhere.
 //
 // What the plug-in must play is never computed by the code under test: the expected output of every instance is a
 // lone engine scheduler playing a document of its own (the leader's document with the followed lane muted, the
@@ -36,6 +37,7 @@
 #include "chordlab/json_api.h"
 #include "chordlab/link.h"
 #include "chordlab/link_state.h"
+#include "chordlab/palette.h"
 #include "chordlab/publication.h"
 #include "chordlab/scheduler.h"
 #include "chordlab/tracks.h"
@@ -77,6 +79,7 @@ using chordlab::loadStateJson;
 using chordlab::MidiOut;
 using chordlab::NoteSpec;
 using chordlab::PitchClass;
+using chordlab::PreviewCmd;
 using chordlab::Publication;
 using chordlab::Scheduler;
 using chordlab::Snapshot;
@@ -291,11 +294,18 @@ struct Content {
     std::function<void(DocumentStore&)> tweak;
 };
 
-/// The expected output of an instance that starts processing at span `from` and receives each content at its span:
-/// a lone scheduler, reset as the plug-in's is at setupProcessing, adopting the bare `fillSlot` of each content (a
-/// new generation each time) and processed with the plug-in's flags (playing = the transport's AND the content's
-/// followHost; thru from the content).
-Run reference(const std::vector<Span>& spans, std::size_t from, const std::vector<Content>& contents) {
+/// A preview command one instance is given before it processes `span`.
+struct GivenPreview {
+    std::size_t span;
+    PreviewCmd cmd;
+};
+
+/// The expected output of an instance that starts processing at span `from` and receives each content and each preview
+/// at its span: a lone scheduler, reset as the plug-in's is at setupProcessing, adopting the bare `fillSlot` of each
+/// content (a new generation each time) and processed with the plug-in's flags (playing = the transport's AND the
+/// content's followHost; thru from the content).
+Run reference(const std::vector<Span>& spans, std::size_t from, const std::vector<Content>& contents,
+              const std::vector<GivenPreview>& previews = {}) {
     std::vector<std::unique_ptr<SnapshotSlot>> slots;
     for (const Content& c : contents) {
         DocumentStore store;
@@ -322,6 +332,8 @@ Run reference(const std::vector<Span>& spans, std::size_t from, const std::vecto
                 scheduler->adopt(Snapshot{front->events.data(), front->count, front->endBeat, front->loop, ++generation});
             }
         }
+        for (const GivenPreview& p : previews)
+            if (p.span == i && !scheduler->pushPreview(p.cmd)) fail("reference: the preview queue is full");
         const bool followHost = front ? front->followHost : true;
         const bool thru = front ? front->midiThru : true;
         std::size_t written = 0;
@@ -1191,13 +1203,15 @@ void suggestions(const Plug& plug) {
 class DirtyRecorder : public IComponentHandler, public IComponentHandler2 {
 public:
     int dirtyCalls = 0;
+    bool lastDirty = false;   // the argument of the last setDirty
 
     tresult PLUGIN_API beginEdit(ParamID) override { return kResultOk; }
     tresult PLUGIN_API performEdit(ParamID, ParamValue) override { return kResultOk; }
     tresult PLUGIN_API endEdit(ParamID) override { return kResultOk; }
     tresult PLUGIN_API restartComponent(int32) override { return kResultOk; }
-    tresult PLUGIN_API setDirty(TBool) override {
+    tresult PLUGIN_API setDirty(TBool state) override {
         ++dirtyCalls;
+        lastDirty = state != 0;
         return kResultOk;
     }
     tresult PLUGIN_API requestOpenEditor(FIDString) override { return kResultOk; }
@@ -1386,6 +1400,198 @@ void alternatives(const Plug& plug) {
     editor::releaseParent(parentB);
 }
 
+/// The editor's command to move the note of chord tone `tone` of chord `eventId` by one octave.
+std::string moveNoteCommand(int eventId, int tone, int direction, const std::string& lineage) {
+    return nlohmann::json{{"schema", 1}, {"cmd", "moveChordNote"}, {"id", eventId}, {"tone", tone},
+                          {"direction", direction}, {"lineage", lineage}}.dump();
+}
+
+/// What the engine shows of `store`'s chords.
+nlohmann::json engineEvents(const DocumentStore& store) {
+    const chordlab::Document& d = store.doc();
+    return nlohmann::json::parse(chordlab::snapshotJson(d, chordlab::buildPalette(d.browsedKey, d.projectKey)))["events"];
+}
+
+/// C (id 1) then Dm (id 2), four beats each: no pitch of either, moved or not, is in the other.
+DocumentStore twoChords() {
+    DocumentStore store;
+    store.appendChord(chordOf(0, "maj"), 4.0, 100);
+    store.appendChord(chordOf(2, "min"), 4.0, 100);
+    return store;
+}
+
+/// 11. A moved note (move a note M3, M8, M9): A's editor moves the root of C up; the snapshot that answers, before the
+/// send returns, shows the moved notes, their tones and the moves, and A is marked dirty. The same move again is at its
+/// limit: a snapshot of the same document, no dirty mark, no error. A's saved state restored into B sounds the moved
+/// notes.
+void movedNote(const Plug& plug) {
+    std::puts("== 11 a moved note");
+    DocumentStore expected = twoChords();
+    const std::string before = stateJson(expected);
+    expected.moveChordNote(1, 0, 1);
+
+    DirtyRecorder dirty;   // outlives the instance: its controller holds it until terminate
+    Instance a(plug, "A");
+    a.setState(wrap(before, gTrailer));
+    a.setComponentHandler(&dirty);
+    void* parent = editor::makeParent(kDefaultEditorWidth, kDefaultEditorHeight);
+    a.openEditor(parent);
+    check(editor::hasController(parent), "A's editor is open");
+    const std::string token = editor::clipboardToken(parent);
+    editor::takeErrors();
+    editor::takeMessages(parent);
+    dirty.dirtyCalls = 0;
+
+    // Sends the move; returns the one snapshot that answered it.
+    const auto move = [&](const std::string& what) {
+        setStep("A's editor sends " + what);
+        if (!editor::send(parent, editor::kCommand, moveNoteCommand(1, 0, 1, token)))
+            fail("A's editor is gone before it sends " + what);
+        const std::vector<editor::Message> got = editor::takeMessages(parent);
+        check(got.size() == 1 && got.front().tag == editor::kSnapshot && editor::takeErrors().empty(),
+              what + ": one snapshot, no error, before the send returns " + describeMessages(got));
+        return nlohmann::json::parse(got.front().payload);
+    };
+
+    const nlohmann::json moved = move("the root of C up an octave");
+    const nlohmann::json& c = moved["events"][0];
+    check(c["voicing"] == nlohmann::json({64, 67, 72}) && c["voicingTones"] == nlohmann::json({1, 2, 0}) &&
+              c["toneMoves"] == nlohmann::json({1, 0, 0}) && c["manualVoicing"] == true,
+          "the snapshot shows C as " + c["voicing"].dump() + ", tones " + c["voicingTones"].dump() + ", moves " +
+              c["toneMoves"].dump() + ", hand-set");
+    check(moved["events"] == engineEvents(expected), "the snapshot's chords are the engine's for that document");
+    check(dirty.dirtyCalls >= 1 && dirty.lastDirty, "the move marks A dirty (" + std::to_string(dirty.dirtyCalls) +
+                                                       " setDirty calls, the last " +
+                                                       (dirty.lastDirty ? "true)" : "false)"));
+    dirty.dirtyCalls = 0;
+
+    const nlohmann::json again = move("the same move at its limit");
+    check(again["events"] == moved["events"] && again["revision"] == moved["revision"],
+          "at the limit: the same chords, the same revision");
+    check(dirty.dirtyCalls == 0, "at the limit: A is not marked dirty (" + std::to_string(dirty.dirtyCalls) +
+                                     " setDirty calls)");
+
+    const Bytes saved = a.getState();
+    a.closeEditor();
+    editor::releaseParent(parent);
+    check(documentPart(parse(saved, "A's getState").json) == documentPart(stateJson(expected)),
+          "A's saved state holds the moved document");
+    Instance b(plug, "B");
+    b.setState(saved);
+    b.start();
+    const std::vector<Span> spans = transport(kLoopBlocks, 8);
+    Run got(spans.size());
+    play({&b}, {&got}, spans, 0, spans.size());
+    check(notes(got[0]) == "on64v100 on67v100 on72v100",
+          "B, restored from it, starts with the moved notes: [" + notes(got[0]) + "]");
+    expectRun(got, reference(spans, 0, {Content{0, stateJson(expected), nullptr}}), 0, spans.size(),
+              "B plays the moved document");
+    expectClean(got, 0, spans.size(), "B");
+}
+
+/// 12. A note of the sounding chord moved while a one-shot preview of its new notes starts (move a note M12), as the
+/// editor sends them: the move and the preview in both orders, before the same block and before two blocks in a row.
+/// Any edit makes the scheduler release and strike again what the progression sounds, and a preview joining a pitch
+/// that sounds is silent, so one block with both strikes C5 twice at the same instant: pinned as it is. What must
+/// hold: every note-on has its note-off, the preview's end leaves the chord sounding until it ends, and one second
+/// after the transport stops nothing sounds. The last case moves late in the chord, so that the chord ends first: the
+/// preview's pitches then sound on until its own Stop.
+void movedWhilePlaying(const Plug& plug) {
+    std::puts("== 12 a note moved while its chord plays");
+    const std::string before = stateJson(twoChords());
+    DocumentStore movedStore = twoChords();
+    movedStore.moveChordNote(1, 0, 1);
+    const std::string after = stateJson(movedStore);
+
+    const std::size_t at = blockAtBeat(1.0);                // the first message, one beat into C
+    const std::size_t previewBlocks = 113;                  // 0.6 s
+    const std::size_t chordEnd = blockAtBeat(4.0);
+    const std::size_t late = chordEnd - previewBlocks / 2;  // a preview from here outlasts the chord
+    const std::size_t stop = blockAtBeat(9.0);              // one beat into C again, on the second pass
+    const std::size_t second = static_cast<std::size_t>(kSampleRate / kBlock) + 1;
+    const std::vector<Span> spans = transport(static_cast<int>(stop), static_cast<int>(second) + 20);
+    const PreviewCmd start{PreviewCmd::Start, 1, 100, 3, {64, 67, 72}};
+    const PreviewCmd end{PreviewCmd::Stop, 1, 0, 0, {}};
+    const std::string strikeAgain = "off64 on64v100 off67 on67v100 off72 on72v100";
+
+    struct Case {
+        const char* name;
+        std::size_t moveAt;
+        std::size_t previewAt;
+        bool previewFirst;
+        std::string first;    // block `at`
+        std::string second;   // the block after it
+    };
+    const Case cases[] = {
+        {"preview then move, one block", at, at, true, "on72v100 off60 " + strikeAgain, ""},
+        {"move then preview, one block", at, at, false, "on72v100 off60 " + strikeAgain, ""},
+        {"preview, the move a block later", at + 1, at, true, "on72v100", "off60 " + strikeAgain},
+        {"move, the preview a block later", at, at + 1, false, "off60 off64 off67 on64v100 on67v100 on72v100", ""},
+        {"move, the preview a block later, past the chord's end", late, late + 1, false,
+         "off60 off64 off67 on64v100 on67v100 on72v100", ""},
+    };
+    for (const Case& c : cases) {
+        const std::string name = c.name;
+        Instance a(plug, "A (" + name + ")");
+        a.setState(wrap(before, gTrailer));
+        a.start();
+        void* parent = editor::makeParent(kDefaultEditorWidth, kDefaultEditorHeight);
+        a.openEditor(parent);
+        check(editor::hasController(parent), name + ": A's editor is open");
+        const std::string token = editor::clipboardToken(parent);
+        editor::takeErrors();
+        const auto send = [&](int tag, const std::string& json, const std::string& what) {
+            setStep("A's editor sends " + what + " (" + name + ")");
+            if (!editor::send(parent, tag, json)) fail(name + ": A's editor is gone before it sends " + what);
+        };
+        const auto sendMove = [&] { send(editor::kCommand, moveNoteCommand(1, 0, 1, token), "the move"); };
+        const auto sendPreview = [&] {
+            send(editor::kPreview,
+                 nlohmann::json{{"schema", 1}, {"id", 1}, {"on", true}, {"velocity", 100}, {"pitches", {64, 67, 72}}}.dump(),
+                 "the preview");
+        };
+
+        Run got(spans.size());
+        const std::size_t first = std::min(c.moveAt, c.previewAt);
+        const std::size_t previewEnd = c.previewAt + previewBlocks;
+        play({&a}, {&got}, spans, 0, first);
+        for (std::size_t i = first; i <= first + 1; ++i) {
+            if (c.previewFirst && c.previewAt == i) sendPreview();
+            if (c.moveAt == i) sendMove();
+            if (!c.previewFirst && c.previewAt == i) sendPreview();
+            play({&a}, {&got}, spans, i, i + 1);
+        }
+        play({&a}, {&got}, spans, first + 2, previewEnd);
+        send(editor::kPreview, previewStop(1), "the preview's Stop");
+        play({&a}, {&got}, spans, previewEnd, spans.size());
+        check(editor::takeErrors().empty(), name + ": no error reaches the editor");
+        a.closeEditor();
+        editor::releaseParent(parent);
+
+        check(notes(got[0]) == "on60v100 on64v100 on67v100", name + ": C sounds first [" + notes(got[0]) + "]");
+        check(notes(got[first]) == c.first && notes(got[first + 1]) == c.second,
+              name + ": the two blocks send [" + notes(got[first]) + "] and [" + notes(got[first + 1]) + "]");
+        if (previewEnd < chordEnd) {
+            check(silentBetween(got, first + 2, chordEnd),
+                  name + ": nothing more is sent, at the preview's end either, so the moved chord sounds on");
+            check(notes(got[chordEnd]) == "off64 off67 off72 on62v100 on65v100 on69v100",
+                  name + ": the chord's end releases it [" + notes(got[chordEnd]) + "]");
+        } else {
+            check(silentBetween(got, first + 2, chordEnd) && notes(got[chordEnd]) == "on62v100 on65v100 on69v100",
+                  name + ": the preview holds the moved notes past the chord's end [" + notes(got[chordEnd]) + "]");
+            check(silentBetween(got, chordEnd + 1, previewEnd) && notes(got[previewEnd]) == "off64 off67 off72",
+                  name + ": its own Stop releases them [" + notes(got[previewEnd]) + "]");
+        }
+        check(notes(got[stop]) == "off64 off67 off72", name + ": the transport's stop releases it on the second pass [" +
+                                                           notes(got[stop]) + "]");
+        expectClean(got, 0, stop + second, name + ", one second after the stop");
+        check(silentBetween(got, stop + second, spans.size()), name + ": and it stays silent");
+        expectRun(got, reference(spans, 0, {Content{0, before, nullptr}, Content{c.moveAt, after, nullptr}},
+                                 {GivenPreview{c.previewAt, start}, GivenPreview{previewEnd, end}}),
+                  0, spans.size(), name + ": what a lone scheduler plays");
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1429,6 +1635,8 @@ int main(int argc, char** argv) {
     reusedPreviewIds(plug);
     suggestions(plug);
     alternatives(plug);
+    movedNote(plug);
+    movedWhilePlaying(plug);
 
     setStep("unload the module");
     module.reset();

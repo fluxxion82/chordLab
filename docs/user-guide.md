@@ -139,7 +139,7 @@ back.
   than 880 points it moves to the transport row, right after the Voices menu): when on, changing the
   key's tonic transposes every chord in the sequence, not only the selected ones, by the same interval,
   and keeps each chord's type: C – Am – F – G in C becomes D – Bm – G – A in D. Length, velocity,
-  inversion, sections and any manual voicing stay. The move goes up or down, whichever direction keeps
+  inversion, moved notes, sections and any manual voicing stay. The move goes up or down, whichever direction keeps
   the progression nearer the middle register (C to G moves every chord down a fourth, so C – Am – F – G
   becomes G – Em – C – D). With **Voices** set to Off, every chord moves by exactly the same interval (a
   chord already an octave up or down can land an octave off). With Smooth or Contrary, the first chord and
@@ -239,27 +239,40 @@ chords' lengths.
   never pushes the bottom line or the drag-out control out of view: the palette grid gives up the height,
   and in a window shorter than 700 points the row is drawn smaller and the Diatonic / Applied switch
   steps aside while the row (or the "Moved" note) shows.
-- Click the small **v** badge for the voicing popover: inversion, octave (one below, as is, one above),
-  and Auto. Right-click a block for *Copy*, *Cut*, *Paste after*, *Duplicate* and *Remove* (on the whole selection when
-  the block is part of it, else on that block; Paste after goes after that block), then *Try another chord…*, then *Voicing…*, *Inversion*, *Octave*, *Auto voicing*,
+- Click the small **v** badge for the voicing popover: the chord's notes, inversion, octave (one below, as is,
+  one above), and Auto. Right-click a block for *Copy*, *Cut*, *Paste after*, *Duplicate* and *Remove chord*, or
+  *Remove N chords* (on the whole selection when the block is part of it, else on that block; Paste after goes after
+  that block), then *Try another chord…*, then *Voicing…*, *Inversion*, *Octave*, *Auto voicing* and
   *Transpose all chords* (*Up a semitone* or *Down a semitone*: every chord in the sequence, one undo
-  step, the key unchanged) and *Remove chord*. A chord with its own voicing is marked "manual". A
+  step, the key unchanged). A chord with its own voicing is marked "manual". A
   transposed chord keeps its place relative to the others, so the voicing popover may show a different
   octave afterwards; *Auto voicing* (or the popover's Auto) puts such a chord back in the default register.
+- **Move a note.** The voicing popover lists the chord's notes one per row, in the order they have before any is
+  moved, highest first, each with a down and an up arrow that move that one note an octave. A note can go one octave
+  either way from where the inversion and octave put it; the arrow for that direction is then greyed out. A moved note
+  has a small arrow beside its name, and the rows keep their order, so you can click the same button again. Moving a
+  note makes the chord manual, like picking an inversion: its other notes stay where they were sounding, Smooth and
+  Contrary leave it alone, and with either of them the later chords that are not manual follow its new notes. The
+  inversion and octave steppers keep the moved notes.
+  **Auto** puts every note back and returns the chord to automatic voicing. After a move, an inversion or octave
+  step or Auto, from the popover or the block's menu, the chord sounds once, so you can hear the change; while the
+  song is playing, an edit also strikes again what is sounding. Lines already on your tracks stay as written.
+  Generate again, and the bass patterns (all but Keep a note) and the lead's Follow feel use the moved notes.
 - *Try another chord…* in a block's menu opens a short list of chords to put in that block's place, under the
   block: the chord you started with first, then up to three chords on the same root, up to three that change one
   note, and up to three bolder ones that keep fewer notes. Each row says in a few words what changes, and a chord
   from outside the project key says so in a small line under it. Press and hold a row to hear it; a quick click on a
   different row puts its chord in the block (one undo step; the chord's length, its section and the bass and lead
-  notes under it stay as they are, and its voicing goes back to automatic). The row of the chord now in the block
-  wears a ✓; clicking it changes nothing, not even the voicing. Once you have swapped, clicking the first row puts
-  your starting chord back. The list stays open and stays built around the chord you opened it on, so
-  you can try one row after another; a click outside, selecting another chord, removing this one or changing the key
-  closes it. Opening it selects that block alone. The item is greyed, as *Try another chord (select one
-  chord)*, while more than one chord is selected. When ChordLab says that every chord of the section has a note, the
-  list says so too, once above its rows. When it offers to change the chord the list is open on, and the list has a
-  row for the chord it offers, that row says which note it keeps. These two lines follow your edits while the list is
-  open; the rows do not, so after an edit there may be no row to say it until you open the list again.
+  notes under it stay as they are, and its voicing goes back to automatic, with any moved notes put back). The row of
+  the chord now in the block wears a ✓; clicking it changes nothing, not even the voicing. Once you have swapped,
+  clicking the first row puts your starting chord back. The list stays open and stays built around the chord you
+  opened it on, so you can try one row after another; a click outside, selecting another chord, removing this one or
+  changing the key closes it. Opening it selects that block alone. The item is greyed, as
+  *Try another chord (select one chord)*, while more than one chord is selected. When ChordLab says that every chord
+  of the section has a note, the list says so too, once above its rows. When it offers to change the chord the list is
+  open on, and the list has a row for the chord it offers, that row says which note it keeps. These two lines follow
+  your edits while the list is open; the rows do not, so after an edit there may be no row to say it until you open
+  the list again.
 - Rest the mouse on a block for a tip with its details and the "why" against the previous chord: root
   motion, common tones, voice-leading cost, a dominant-to-tonic resolution, or the parallel mode a borrowed
   chord comes from.
@@ -289,10 +302,11 @@ sevenths, add9, sus and so on), *Half time* and *Double time*. A kind that canno
 chords"). The new section is named after its source ("Chorus 2", then "Chorus 3"; a source with an automatic name like
 "Section 2" gives the next automatic one), the chords that changed are selected (Half time and Double time select every
 chord), and the chords that stayed keep their notes from every track, which Half time and Double time stretch or squeeze
-with their chords; one undo takes it out. On such a section *Another take*
-is the first item of its menu: it swaps in the next of up to six takes, read from the source section as it is now
-(hand edits to the take go; Undo brings them back), and wraps round. A preset loaded into it makes it an ordinary
-section again; Half time and Double time have one take and no *Another take*.
+with their chords; one undo takes it out. A chord a variation leaves as it is keeps its moved notes and a chord it
+changes starts without them; a *New colour* take that picks new inversions starts every chord without them. On such a
+section *Another take* is the first item of its menu: it swaps in the next of up to six takes, read from the source
+section as it is now (hand edits to the take go; Undo brings them back), and wraps round. A preset loaded into it
+makes it an ordinary section again; Half time and Double time have one take and no *Another take*.
 The first line of a span's menu (after *Another take*, on a variation), and the tip when you rest the mouse on the span, give the bars the section covers
 ("Chorus · bars 9–16"). In Live, put the start marker on its first bar to start playing there, or set the loop
 brace to those bars to repeat them. ChordLab's bar 1 is Live's bar 1 while ChordLab's meter matches Live's time
@@ -313,9 +327,9 @@ chord." Hold to hear it, click to swap. Notes already written stay as they are. 
 Keep a note just generated in the bass: it plays C and rests under G. After G becomes Gsus4 the rest is still there;
 **Fill** with Keep a note then writes the missing C. In a sketch without sections the same line sits above the chords.
 
-**Clipboard and Record.** ⌘C copies the selected chords, with their lengths, velocities and voicings, the
-track notes that start in them (see [Notes follow their chords](#notes-follow-their-chords)), and their names
-as text for other apps. ⌘V pastes after the anchor, else at the end, and selects what it
+**Clipboard and Record.** ⌘C copies the selected chords, with their lengths, velocities and voicings (moved notes
+included), the track notes that start in them (see [Notes follow their chords](#notes-follow-their-chords)), and their
+names as text for other apps. ⌘V pastes after the anchor, else at the end, and selects what it
 pasted; ⌘X cuts; ⌘D duplicates the selection after it. Copy in one ChordLab and paste in another; text
 copied elsewhere does not paste as chords. A paste that would pass 256 chords is refused with a message and
 changes nothing. Every paste, cut, duplicate and multi-block delete is one undo step. **Record**, as in the
@@ -361,12 +375,12 @@ C harmonic minor. Its chords are for playing and dropping; the Next strip and th
   cell as any press does and swaps when you release the mouse, so you can ⌥-click one cell after another to hear
   each in the progression. The block keeps its place, length, velocity and section, and the notes on your tracks
   stay as they are; its voicing goes back to automatic, since an inversion chosen for the old chord means nothing
-  for the new one. Each swap is one undo step. With several blocks selected, the swap acts on the anchor (the
-  brighter-ringed block) only. With no block selected, the menu item is greyed out and an ⌥-click only sounds the
-  cell. An ⌥-click never records, even with Record on. Swapping a block for the chord it already has changes nothing
-  and adds no undo step, so a voicing you set stays. Dragging a cell with ⌥ held still appends it, as any
-  drag does. Home-row cells and applied chords swap the same way. While a block is selected, a cell's tip ends with
-  "⌥-click or right-click: replace Fm7".
+  for the new one; moved notes are put back too. Each swap is one undo step. With several blocks selected, the swap
+  acts on the anchor (the brighter-ringed block) only. With no block selected, the menu item is greyed out and an
+  ⌥-click only sounds the cell. An ⌥-click never records, even with Record on. Swapping a block for the chord it
+  already has changes nothing and adds no undo step, so a voicing you set, moved notes included, stays. Dragging a
+  cell with ⌥ held still appends it, as any drag does. Home-row cells and applied chords swap the same way. While a
+  block is selected, a cell's tip ends with "⌥-click or right-click: replace Fm7".
 - Rest the mouse on a cell for a tip with its notes, function, tension, any notes outside the project
   key, and its relation to the reference chord.
 - A filled circle is entirely in the project key; a ring borrows at least one note from outside it.
@@ -933,7 +947,7 @@ you generate for a selection only. Loop makes no difference to a lead line.
 | **Arpeggio → Up and down** | On the subdivisions, from the chord note nearest the note before, up through the chord's notes to the same note an octave higher, back down to the first note, and round again. When the octave above would pass the top of the range, it goes down an octave and back up instead. |
 | **Arpeggio → Broken** | On the subdivisions, a four-note figure over the chord's notes, starting from the chord note nearest the note before: first, third, second and last of the notes from there upward, which is 1-5-3-5 on a triad started on its root and 1-5-3-7 on a seventh chord. When the chord's notes do not all fit above the start note inside the range, the same figure runs downward from it. |
 | **Stepwise** | On the subdivisions, a scale run: chord notes on the pulses, moving in one direction until the range ends, and scale notes passing between them. A note that clashes with the chord is used only as a quick passing note between two that fit. |
-| **Follow feel** | The chord's top note, one octave higher, wherever the progression's [feel](#feel) plays that note, with that hit's timing, length and velocity. With Block chords that is one note per chord. A chord where the feel never plays its top note gets no notes. When the feel is too dense and the chords fall back to block chords, Follow feel writes Held tone. |
+| **Follow feel** | The chord's top note, one octave higher, wherever the progression's [feel](#feel) plays that note, with that hit's timing, length and velocity. With Block chords that is one note per chord. A chord where the feel never plays its top note gets no notes. If a moved note is so high that an octave above it is past the end of the MIDI range, Follow feel plays the highest note that still fits an octave up, or the top note an octave lower. When the feel is too dense and the chords fall back to block chords, Follow feel writes Held tone. |
 
 **Keep a note** chooses its note once for each section, from all of the section's chords, also when you generate for
 only a few of them. Generate, and "Write … again", always choose afresh from the chords as they are now. If every
@@ -1032,10 +1046,10 @@ notes" row on top when there is one. A chord with no notes of the track over it 
 **Hear and choose.** Press and hold a row to hear its chord for as long as you hold it, as a palette cell sounds.
 A click (released on the row within 0.35 s) puts that chord in place of the chord in the strip, and nothing else
 changes: its length, its place, its section and every note stay as they were; any inversion or octave you gave it
-goes back to automatic. The row is then marked "now" and the list stays open, so with Live looping you can click
-one candidate after another and hear each under the notes on the next pass. Each replacement is one undo step, so
-⌘Z brings the old chord back. A longer hold, or a press dragged off the row, only plays the chord; a click on the
-"now" row changes nothing; **Record** never adds these chords to the strip.
+goes back to automatic and any moved notes are put back. The row is then marked "now" and the list stays open, so with
+Live looping you can click one candidate after another and hear each under the notes on the next pass. Each
+replacement is one undo step, so ⌘Z brings the old chord back. A longer hold, or a press dragged off the row, only
+plays the chord; a click on the "now" row changes nothing; **Record** never adds these chords to the strip.
 
 **Closing it.** A click outside the list, a second click on **Fit**, or another lane's tab closes it. In Live,
 Escape closes the whole ChordLab window, and the list with it. Because a click in the roll closes it, notes
@@ -1404,16 +1418,17 @@ plug-in window; if they do not move notes in the roll, use the triangle buttons 
 
 ## What is saved
 
-Saved with the Live set, per instance: the progression (chords, lengths, velocities, voicings), sections,
-the project key, the browsed key, Follow Live, Loop, Thru, the Voices choice, the Relations mode, the feel and the
-meter, the new-chord length (the **Length** menu with nothing selected), the tracks (their names, roles, order
-and notes) and every lane's **M** and **S**, the Chords lane's included, and the window size. Not saved: the selection (of chords and of notes), Record (off whenever the window opens) and the undo history, which start empty when the
-set loads, and what ChordLab heard: the Heard group starts hidden and fills again from the next note. Nor are the
-open lane (the window opens on Chords), the insert marker, or each roll's Grid, Snap, mode, Other tracks, zoom
-and scroll, which last while the window is open. Nothing of the Fit list is saved; a chord you put in place from it
-is saved like any other. A second ChordLab (see
-[Give a track its own instrument](#give-a-track-its-own-instrument)) also saves which ChordLab and which track it
-plays; the main ChordLab saves nothing about it.
+Saved with the Live set, per instance: the progression (chords, lengths, velocities, voicings and moved notes),
+sections, the project key, the browsed key, Follow Live, Loop, Thru, the Voices choice, the Relations mode, the feel
+and the meter, the new-chord length (the **Length** menu with nothing selected), the tracks (their names, roles, order
+and notes) and every lane's **M** and **S**, the Chords lane's included, and the window size. Not saved: the selection
+(of chords and of notes), Record (off whenever the window opens) and the undo history, which start empty when the set
+loads, and what ChordLab heard: the Heard group starts hidden and fills again from the next note. Nor are the open
+lane (the window opens on Chords), the insert marker, or each roll's Grid, Snap, mode, Other tracks, zoom and scroll,
+which last while the window is open. Nothing of the Fit list is saved; a chord you put in place from it is saved like
+any other. A second ChordLab (see [Give a track its own instrument](#give-a-track-its-own-instrument)) also saves
+which ChordLab and which track it plays; the main ChordLab saves nothing about it. ChordLab 1.1.0 opens a set with
+moved notes without the moves, if it knows every chord in the set; if you save the set there, the moves are lost.
 
 Saved per user, shared by every instance and every set: the **Labels** choice and the palette's
 **Diatonic / Applied** view.

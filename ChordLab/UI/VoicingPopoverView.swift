@@ -1,11 +1,12 @@
 import SwiftUI
 
 /// A block's voicing controls (P2-D5), opened from the block's "v" badge or its context menu: an
-/// inversion stepper (0…n−1 for an n-note chord), an octave stepper (−1/0/+1), the notes that sound
-/// (`voicing`, the compiled result) and "Auto", which drops the chord's manual voicing (`resetVoicing`)
-/// so that Smooth or Contrary can choose again after the first chord. Every step is a command (`setInversion`,
-/// `setOctave`); the values shown are the snapshot's, looked up by id so the popover follows the
-/// snapshot the plug-in answers with. The sequence bar dismisses it when the chord is gone.
+/// inversion stepper (0…n−1 for an n-note chord), an octave stepper (−1/0/+1), the notes that sound, one row each with
+/// buttons that move the note an octave (move a note design M10, M11; `VoicingRows`), and "Auto", which drops the
+/// chord's manual voicing (`resetVoicing`) so that Smooth or Contrary can choose again after the first chord. Every
+/// control is a command through `VoicingActions`; the values shown are the snapshot's, looked up by id so the popover
+/// follows the snapshot the plug-in answers with. The sequence bar dismisses it when the chord is gone or the host
+/// loads another document.
 ///
 /// The first chord, manual chords and all chords under Off show their stored inversion and octave with the
 /// sounding bass. When Smooth or Contrary chooses the voicing, the popover says "Automatic voicing", lists
@@ -13,17 +14,26 @@ import SwiftUI
 struct VoicingPopoverView: View {
   @EnvironmentObject var state: ChordLabState
   let eventId: Int
+  /// The document lineage the popover was opened on (`VoicingActions`' `drawn`), so its controls stay those of that
+  /// document while it closes over another.
+  let openedOn: String
+
+  /// A note row's fonts and spacing: between its parts, and the least gap between the name (and arrow) and the buttons.
+  static let noteFont = Font.body.monospacedDigit()
+  static let noteArrowFont = Font.caption2
+  static let noteSpacing: CGFloat = 6
+  static let noteMinGap: CGFloat = 12
 
   private var event: EventJSON? { state.snapshot?.events.first { $0.id == eventId } }
 
   private var inversion: Binding<Int> {
     Binding(get: { event?.inversion ?? 0 },
-            set: { state.send(command: ["cmd": "setInversion", "id": eventId, "inversion": $0]) })
+            set: { VoicingActions.setInversion($0, eventId: eventId, drawn: openedOn, state: state) })
   }
 
   private var octave: Binding<Int> {
     Binding(get: { event?.octave ?? 0 },
-            set: { state.send(command: ["cmd": "setOctave", "id": eventId, "octave": $0]) })
+            set: { VoicingActions.setOctave($0, eventId: eventId, drawn: openedOn, state: state) })
   }
 
   var body: some View {
@@ -40,7 +50,14 @@ struct VoicingPopoverView: View {
             .font(.callout).foregroundStyle(.secondary)
             .probeFrame("voicing.status.\(status)")
         }
-        Text(HarmonyText.voicingText(event.voicing, names: event.voicingNames)).font(.body.monospacedDigit())
+        let rows = VoicingRows.rows(of: event)
+        if rows.isEmpty {   // an older plug-in build: the notes in one line, nothing to move
+          Text(HarmonyText.voicingText(event.voicing, names: event.voicingNames)).font(.body.monospacedDigit())
+        } else {
+          VStack(alignment: .leading, spacing: 2) {
+            ForEach(rows) { noteRow($0) }
+          }
+        }
         if !storedSounds {
           let explanation = "Voice leading chose these notes; changing a setting below makes the chord manual."
           Text(explanation)
@@ -65,16 +82,50 @@ struct VoicingPopoverView: View {
             .probeFrame("voicing.octave.\(octaveLabel)")
         }
         .accessibilityLabel(storedSounds ? "Octave" : "Manual octave")
-        Button("Auto") { state.send(command: ["cmd": "resetVoicing", "id": eventId]) }
+        Button("Auto") { VoicingActions.auto(eventId: eventId, drawn: openedOn, state: state) }
           .disabled(!VoicingReset.isAvailable(manual: manual, inversion: event.inversion, octave: event.octave))
-          .help("Reset the inversion and octave and clear the manual voicing")
+          .help("Reset the inversion and octave, put moved notes back and clear the manual voicing")
           .accessibilityLabel("Reset to automatic voicing")
       } else {
-        // At most one frame: the sequence bar clears `voicingPopoverId` when the chord leaves the snapshot.
+        // At most one frame: the sequence bar clears `voicingPopover` when the chord leaves the snapshot.
         Text("Chord removed").foregroundStyle(.secondary)
       }
     }
     .frame(minWidth: 220, maxWidth: 280, alignment: .leading)
+  }
+
+  /// One note (M10, M11): its name, a small arrow when it is moved, and the two buttons, down then up, each disabled
+  /// at its limit.
+  private func noteRow(_ row: VoicingRow) -> some View {
+    HStack(spacing: Self.noteSpacing) {
+      Text(row.name).font(Self.noteFont)
+      if row.move != 0 {
+        Image(systemName: row.move > 0 ? "arrow.up" : "arrow.down")
+          .font(Self.noteArrowFont).foregroundStyle(.secondary)
+          .accessibilityHidden(true)   // the buttons' value says it
+      }
+      Spacer(minLength: Self.noteMinGap)
+      moveButton(row, up: false)
+      moveButton(row, up: true)
+    }
+    .probeFrame("voicing.note.\(row.tone)", text: row.name + (row.move > 0 ? " up" : row.move < 0 ? " down" : ""))
+  }
+
+  private func moveButton(_ row: VoicingRow, up: Bool) -> some View {
+    let enabled = up ? row.canMoveUp : row.canMoveDown
+    let label = up ? row.upLabel : row.downLabel
+    let tip = up ? row.upTip : row.downTip
+    return Button { VoicingActions.move(row, up: up, eventId: eventId, drawn: openedOn, state: state) } label: {
+      Image(systemName: up ? "arrow.up" : "arrow.down")
+        .frame(minWidth: 22, minHeight: 18)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.borderless)
+    .disabled(!enabled)
+    .help(tip)
+    .accessibilityLabel(label)
+    .accessibilityValue(row.value ?? "")
+    .probeFrame("voicing.note.\(row.tone).\(up ? "up" : "down")", text: enabled ? "on" : "off")
   }
 
   /// Menu wording of an inversion: "Root position", "1st inversion", "2nd inversion", "3rd inversion".

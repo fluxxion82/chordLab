@@ -830,7 +830,9 @@ class ChordLabState: NSObject, ObservableObject {
   }
 
   /// ⌘X and the block menu's Cut: the copy, then `removeChords` (one undo step), sent only once the copy is
-  /// published (`ClipboardChords.cut`); a failed copy removes nothing.
+  /// published (`ClipboardChords.cut`). Nothing is removed, and nothing said, when the copy failed, or when it could not
+  /// be pasted back: the selection's paste would be longer than the longest command the engine reads
+  /// (`ClipboardChords.maxCommandBytes`); the pasteboard then keeps what it held.
   @MainActor func cutChords(_ ids: [Int]) {
     guard let events = snapshot?.events,
           let removal = ClipboardChords.cut(ids, from: events, tracks: snapshot?.tracks, token: clipboardToken,
@@ -1145,16 +1147,8 @@ class ChordLabState: NSObject, ObservableObject {
     guard let snapshot,
           let command = GenerateOptions.command(for: entry, in: snapshot, refused: rolls.states[trackId].refusedTakes,
                                                 sevenths: generateSevenths, lineage: clipboardToken) else { return }
-    let errors = errorSerial
-    let snapshots = snapshotSerial
-    let revision = snapshot.revision
-    let lineage = clipboardToken
     let anchors = GenerateOptions.revealAnchors(for: entry, before: snapshot)
-    send(command: command)
-    let outcome = GenerateOutcome(errorsBefore: errors, errorsAfter: errorSerial, snapshotsBefore: snapshots,
-                                  snapshotsAfter: snapshotSerial, revisionBefore: revision,
-                                  revisionAfter: self.snapshot?.revision, lineageBefore: lineage,
-                                  lineageAfter: clipboardToken)
+    let outcome = self.outcome { send(command: command) }
     if let take = outcome.refusedTake(for: entry) {
       editRoll(trackId: trackId) { state, _, _ in state.refusedTakes[entry.pattern] = take }
     } else if outcome.forgetsRefusedTake, rolls.states[trackId].refusedTakes[entry.pattern] != nil {
@@ -1163,6 +1157,40 @@ class ChordLabState: NSObject, ObservableObject {
     guard outcome.reveals, let written = self.snapshot?.track(id: trackId),
           let span = RollNoteSpan(notes: written.notes, anchors: anchors) else { return }
     editRoll(trackId: trackId) { $0.reveal(span, viewport: $1, timing: $2) }
+  }
+
+  /// What happened to the command `send` sends (`GenerateOutcome`): the error serial, the snapshot serial, the
+  /// snapshot's content revision and the lineage read before and after it. The engine answers inline, inside the send.
+  @MainActor private func outcome(of send: () -> Void) -> GenerateOutcome {
+    let errors = errorSerial
+    let snapshots = snapshotSerial
+    let revision = snapshot?.revision
+    let lineage = clipboardToken
+    send()
+    return GenerateOutcome(errorsBefore: errors, errorsAfter: errorSerial, snapshotsBefore: snapshots,
+                           snapshotsAfter: snapshotSerial, revisionBefore: revision,
+                           revisionAfter: snapshot?.revision, lineageBefore: lineage, lineageAfter: clipboardToken)
+  }
+
+  /// Sends a voicing command (`VoicingActions`: a note moved, an inversion or octave step, Auto) and, when it was
+  /// applied, plays event `eventId`'s chord once (move a note design M12): a hold on the chords lane with the notes and
+  /// velocity of the snapshot that answered it, released after `VoicingRows.hearSeconds`, as `hearAlternativeRow` does.
+  /// The engine answers inline, inside the send; what happened is read as `generate` reads its own (`GenerateOutcome`),
+  /// so a command that changed nothing, was refused or met another document sounds nothing
+  /// (`VoicingRows.heard`). While this instance follows another ChordLab the command does not leave (`LinkGate`) and no
+  /// hold starts. A newer hold ends this one; its late end then does nothing.
+  @MainActor func sendVoicing(_ command: [String: Any], eventId: Int) {
+    let outcome = self.outcome { send(command: command) }
+    guard LinkGate.allowsHold(following: LinkKeys.isFollowing(linkState)),
+          let heard = VoicingRows.heard(after: outcome, eventId: eventId, in: snapshot) else { return }
+    let held = previews.hold(.cell("voicing-\(eventId)"), pitches: heard.pitches, velocity: heard.velocity)
+    route(held.outputs)
+    DispatchQueue.main.asyncAfter(deadline: .now() + VoicingRows.hearSeconds) { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.route(self.previews.endHold(id: held.id))
+      }
+    }
   }
 
   /// Whether the pasteboard holds ChordLab notes (the roll menu's Paste here is disabled otherwise).
@@ -1904,18 +1932,15 @@ class ChordLabState: NSObject, ObservableObject {
     }
   }
 
-  /// JSON-encodes `fields` plus `"schema": 1` and sends it under `tag`; false (and an error shown) when it is not valid
-  /// JSON. Every command and preview message goes through here, so this is the one place `LinkGate` is asked: while
-  /// this instance follows another ChordLab's lane no editor command but the panel's own and no preview start leaves
-  /// (false, nothing shown), whichever callback the editor left outstanding sends it.
+  /// JSON-encodes `fields` plus `"schema": 1` (`EditorMessage.data`) and sends it under `tag`; false (and an error
+  /// shown) when it is not valid JSON. Every command and preview message goes through here, so this is the one place
+  /// `LinkGate` is asked: while this instance follows another ChordLab's lane no editor command but the panel's own
+  /// and no preview start leaves (false, nothing shown), whichever callback the editor left outstanding sends it.
   @MainActor @discardableResult private func send(_ fields: [String: Any], tag: Int) -> Bool {
     let following = LinkKeys.isFollowing(linkState)
     if tag == kMsgTagCommand, !LinkGate.allowsCommand(fields, following: following) { return false }
     if tag == kMsgTagPreview, !LinkGate.allowsPreview(fields, following: following) { return false }
-    var message = fields
-    message["schema"] = 1
-    guard JSONSerialization.isValidJSONObject(message),
-          let data = try? JSONSerialization.data(withJSONObject: message) else {
+    guard let data = EditorMessage.data(fields) else {
       reportError("message is not valid JSON: \(fields)")
       return false
     }

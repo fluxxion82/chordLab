@@ -299,6 +299,25 @@ DocumentStore keepANoteFixtureStore() {
     return store;
 }
 
+/// The moved notes fixture (move a note design M9), C major, voice leading Off, one section "Verse" over five chords:
+/// C (id 1) with its root up; Am7 (id 2) in first inversion with its seventh down; G9 (id 3), five tones, untouched;
+/// the two-tone D5 (id 4) with its fifth up; C (id 5) with its third down.
+DocumentStore movedNotesStore() {
+    DocumentStore store;
+    REQUIRE(store.appendChord(chordOf(0, "maj"), 4.0) == 1);
+    REQUIRE(store.appendChord(chordOf(9, "m7"), 4.0) == 2);
+    REQUIRE(store.appendChord(chordOf(7, "9"), 4.0) == 3);
+    REQUIRE(store.appendChord(chordOf(2, "5"), 4.0) == 4);
+    REQUIRE(store.appendChord(chordOf(0, "maj"), 4.0) == 5);
+    REQUIRE(store.addSection(0, "Verse") == 1);
+    store.setInversion(2, 1);
+    store.moveChordNote(1, 0, 1);
+    store.moveChordNote(2, 3, -1);
+    store.moveChordNote(4, 1, 1);
+    store.moveChordNote(5, 1, -1);
+    return store;
+}
+
 }  // namespace
 
 // Regenerate one snapshot at a time without writing any state files.
@@ -460,6 +479,42 @@ TEST_CASE("golden fixtures: state-contrary.json matches the committed file byte 
     CHECK(stateJson(loaded, 900, 600) == text);
 }
 
+TEST_CASE("golden fixtures: moved notes: the snapshot and the state match the committed files and round-trip") {
+    const DocumentStore original = movedNotesStore();
+    const std::string text = snapshotOf(original);
+    const json events = json::parse(text).at("events");
+    struct Expected {
+        json voicing;
+        json tones;
+        json moves;
+        bool manual;
+    };
+    const Expected expected[] = {
+        {{64, 67, 72}, {1, 2, 0}, {1, 0, 0}, true},
+        {{67, 72, 76, 81}, {3, 1, 2, 0}, {0, 0, 0, -1}, true},
+        {{67, 71, 74, 77, 81}, {0, 1, 2, 3, 4}, {0, 0, 0, 0, 0}, false},
+        {{62, 81}, {0, 1}, {0, 1}, true},
+        {{52, 60, 67}, {1, 0, 2}, {0, -1, 0}, true},
+    };
+    REQUIRE(events.size() == 5);
+    for (std::size_t i = 0; i < events.size(); ++i) {
+        CAPTURE(i);
+        CHECK(events.at(i).at("voicing") == expected[i].voicing);
+        CHECK(events.at(i).at("voicingTones") == expected[i].tones);
+        CHECK(events.at(i).at("toneMoves") == expected[i].moves);
+        CHECK(events.at(i).at("manualVoicing") == expected[i].manual);
+    }
+    checkGolden("snapshot-moved-notes.json", text);
+
+    const std::string state = stateJson(original, 900, 600);
+    checkGolden("state-moved-notes.json", state);
+    DocumentStore loaded;
+    std::string error;
+    REQUIRE_MESSAGE(loadStateJson(loaded, state, error), error);
+    CHECK(loaded.doc() == original.doc());
+    CHECK(stateJson(loaded, 900, 600) == state);
+}
+
 TEST_CASE("golden fixtures: the generated fixture's recent lists, newest first, outlive a record that is not current") {
     const json state = json::parse(stateGenerated());
     const json snapshot = json::parse(snapshotGenerated());
@@ -489,7 +544,8 @@ TEST_CASE("golden fixtures: the generated fixture's recent lists, newest first, 
 TEST_CASE("golden fixtures: generated snapshots carry the documented top-level keys") {
     for (const std::string& text : {homeEmpty(), homeProgression(), browsingProgression(), snapshotFeel(),
                                     snapshotTracks(), snapshotFit(), snapshotGenerated(), snapshotOf(contraryStore()),
-                                    snapshotOf(fillFixtureStore()), snapshotOf(keepANoteFixtureStore())}) {
+                                    snapshotOf(fillFixtureStore()), snapshotOf(keepANoteFixtureStore()),
+                                    snapshotOf(movedNotesStore())}) {
         checkSnapshotShape(text);
     }
     const json empty = json::parse(homeEmpty());
@@ -818,8 +874,8 @@ TEST_CASE("golden fixtures: the legacy Phase 1 snapshot is well formed and a sub
 TEST_CASE("golden fixtures: every state fixture loads as before without an instance block and empties the out-parameter") {
     // Read only: none of these files is rewritten here, whatever CHORDLAB_UPDATE_FIXTURES says.
     for (const char* name : {"state-progression.json", "state-feel.json", "state-tracks.json", "state-generated.json",
-                             "state-contrary.json", "state-legacy-phase1.json", "state-legacy-feel.json", "state-legacy-length.json",
-                             "state-legacy-tracks.json"}) {
+                             "state-contrary.json", "state-moved-notes.json", "state-legacy-phase1.json",
+                             "state-legacy-feel.json", "state-legacy-length.json", "state-legacy-tracks.json"}) {
         CAPTURE(name);
         std::string text;
         REQUIRE_MESSAGE(readFile(name, text), name << " missing");

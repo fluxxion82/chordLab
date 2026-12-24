@@ -380,6 +380,19 @@ TEST_CASE("voicings: each chord is voiced with its own inversion and octave; the
     CHECK(voicings(Document{}).empty());
 }
 
+TEST_CASE("voicings: a stored chord sounds its moves on top of its inversion and octave, in every mode") {
+    for (const VoiceLeading mode : {VoiceLeading::Off, VoiceLeading::Smooth, VoiceLeading::Contrary}) {
+        CAPTURE(std::string(voiceLeadingName(mode)));
+        Document doc = documentOf({kAm, kC, kF});
+        doc.voiceLeading = mode;
+        doc.events[1] = ChordEvent{2, kC, 4.0, 100, 1, -1, true, ToneMoves{0, 1, -1}};
+        // C in first inversion an octave down, 52 55 60, with the E up and the G down.
+        CHECK(voicings(doc)[1] == std::vector<int>{43, 60, 64});
+        const Compiled compiled = compile(doc);
+        CHECK(onsAt(compiled, 4.0) == std::vector<int>{43, 60, 64});
+    }
+}
+
 TEST_CASE("compile: the ons and offs of a chord follow its inversion and octave") {
     DocumentStore store;
     const int c = store.appendChord(kC, 4.0, 100);

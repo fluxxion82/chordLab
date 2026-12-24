@@ -31,8 +31,8 @@ Chord chord(PitchClass root, std::string_view typeId) {
     return Chord{root, &chordType(typeId)};
 }
 
-ChordEvent event(int id, Chord c, int inversion = 0, int octave = 0, bool manual = false) {
-    return ChordEvent{id, c, 4.0, 100, inversion, octave, manual};
+ChordEvent event(int id, Chord c, int inversion = 0, int octave = 0, bool manual = false, ToneMoves moves = {}) {
+    return ChordEvent{id, c, 4.0, 100, inversion, octave, manual, moves};
 }
 
 /// The notes event `e` sounds when its stored voicing is used as it is (auto voice-leading off).
@@ -650,6 +650,60 @@ TEST_CASE("transposeProgression: a manual inversion-1 chord crossing B to C and 
     CHECK(store.doc().events[1].inversion == 1);
     CHECK(store.doc().events[0].manualVoicing);
     CHECK(store.doc().events[1].manualVoicing);
+}
+
+TEST_CASE("transposeProgression: a chord with a moved note keeps the move, every note exactly the interval away") {
+    DocumentStore store = cAmFG7();
+    store.moveChordNote(1, 1, 1);
+    store.moveChordNote(4, 0, -1);
+    REQUIRE(heard(store) == std::vector<Notes>{{60, 67, 76}, {69, 72, 76}, {65, 69, 72}, {55, 71, 74, 77}});
+    CHECK(store.transposeProgression(2));
+    CHECK(heard(store) == std::vector<Notes>{{62, 69, 78}, {71, 74, 78}, {67, 71, 74}, {57, 73, 76, 79}});
+    CHECK(store.doc().events[0].toneMoves == ToneMoves{0, 1});
+    CHECK(store.doc().events[0].manualVoicing);
+    CHECK(store.doc().events[3].toneMoves == ToneMoves{-1});
+    CHECK(store.doc().events[3].manualVoicing);
+    REQUIRE(store.undo());
+    CHECK(heard(store) == std::vector<Notes>{{60, 67, 76}, {69, 72, 76}, {65, 69, 72}, {55, 71, 74, 77}});
+}
+
+TEST_CASE("transposeProgression: a moved chord at the register limit lands an octave off, its moves kept") {
+    DocumentStore high;
+    high.appendChord(chord(11, "maj"));
+    high.setOctave(1, 1);
+    high.moveChordNote(1, 0, 1);
+    const Document highBefore = high.doc();
+    REQUIRE(heard(high) == std::vector<Notes>{{87, 90, 95}});
+    CHECK(high.transposeProgression(1));
+    CHECK(heard(high) == std::vector<Notes>{{76, 79, 84}});  // an octave below the wanted 88 91 96
+    CHECK(high.doc().events[0] == ChordEvent{1, chord(0, "maj"), 4.0, 100, 0, 1, true, ToneMoves{1}});
+    REQUIRE(high.undo());
+    CHECK(high.doc() == highBefore);
+
+    DocumentStore low;
+    low.appendChord(chord(0, "maj"));
+    low.setOctave(1, -1);
+    low.moveChordNote(1, 0, -1);
+    const Document lowBefore = low.doc();
+    REQUIRE(heard(low) == std::vector<Notes>{{36, 52, 55}});
+    CHECK(low.transposeProgression(-1));
+    CHECK(heard(low) == std::vector<Notes>{{47, 63, 66}});  // an octave above the wanted 35 51 54
+    CHECK(low.doc().events[0] == ChordEvent{1, chord(11, "maj"), 4.0, 100, 0, -1, true, ToneMoves{-1}});
+    REQUIRE(low.undo());
+    CHECK(low.doc() == lowBefore);
+}
+
+TEST_CASE("setProjectKey: the switch on keeps the moves of a chord") {
+    DocumentStore store = cAmFG7();
+    store.setTransposeWithKey(true);
+    store.moveChordNote(1, 2, -1);
+    REQUIRE(heard(store)[0] == Notes{55, 60, 64});
+    const Document before = store.doc();
+    store.setProjectKey(key('D', 0, Mode::Ionian));
+    CHECK(heard(store)[0] == Notes{57, 62, 66});
+    CHECK(store.doc().events[0] == event(1, chord(2, "maj"), 0, 0, true, ToneMoves{0, 0, -1}));
+    REQUIRE(store.undo());
+    CHECK(store.doc() == before);
 }
 
 TEST_CASE("transposeProgression: 0, out of range and an empty sequence are no-ops with no history") {

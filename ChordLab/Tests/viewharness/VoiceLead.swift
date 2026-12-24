@@ -151,6 +151,7 @@ extension Harness {
         var events = $0["events"] as! [[String: Any]]
         events[1]["voicing"] = [67, 71, 74]
         events[1]["voicingNames"] = ["G4", "B4", "D5"]
+        events[1]["voicingTones"] = [0, 1, 2]
         $0["events"] = events
       }
     })
@@ -162,13 +163,18 @@ extension Harness {
                      "Default voicing · Inversion 0 · bass A4 · Octave 0"), second,
                     ("Manual voicing", "Inversion 1 · bass A4", "Octave 0",
                      "Manual voicing · Inversion 1 · bass A4 · Octave 0")]
+    // Each chord's note rows, top to bottom (tone, name): by home spot, whatever sounds lowest.
+    let noteRows: [[(Int, String)]] = [[(2, "E5"), (1, "C5"), (0, "A4")],
+                                       mode == .contrary ? [(0, "G5"), (2, "D5"), (1, "B4")]
+                                         : [(2, "D5"), (1, "B4"), (0, "G4")],
+                                       [(0, "F5"), (2, "C5"), (1, "A4")]]
     let events = state.snapshot?.events ?? []
     check(events.count == expected.count, "\(mode.title): the fixture supplies the three chords")
-    for (event, (status, inversion, octave, detail)) in zip(events, expected) {
+    for ((event, rows), (status, inversion, octave, detail)) in zip(zip(events, noteRows), expected) {
       let probe = FrameProbe()
       let size = CGSize(width: 640, height: 280)
       let root = HStack(alignment: .top, spacing: 20) {
-        VoicingPopoverView(eventId: event.id)
+        VoicingPopoverView(eventId: event.id, openedOn: state.clipboardToken)
         BlockDetailView(event: event, snapshot: state.snapshot)
       }
       .environmentObject(state)
@@ -181,6 +187,8 @@ extension Harness {
                           ("blockDetail.voicing", detail)] {
         check(probe.frames["\(key).\(text)"] != nil, "\(name): \(key) reads \(text)")
       }
+      let drawn = drawnTones(probe).map { "\($0) \(probe.texts["voicing.note.\($0)"] ?? "")" }
+      check(drawn == rows.map { "\($0.0) \($0.1)" }, "\(name): the note rows read \(rows) (\(drawn))")
       let explanations = probe.frames.keys.filter { $0.hasPrefix("voicing.explanation.") }
       let explanation = "voicing.explanation.Voice leading chose these notes; changing a setting below makes the chord manual."
       check(explanations == (status == "Automatic voicing" ? [explanation] : []), "\(name): the explanation matches the status")

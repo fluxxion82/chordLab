@@ -554,6 +554,41 @@ TEST_CASE("snapshot: events carry inversion, octave, manualVoicing and the voici
     CHECK(snap.at("events")[2].at("voicing") == json(closeVoicing(chord(9, "min"))));
 }
 
+TEST_CASE("snapshot: events say which chord tone each sounding note is and how far each tone is moved") {
+    DocumentStore store;
+    store.appendChord(kC);
+    store.appendChord(chord(9, "m7"));
+    store.appendChord(chord(7, "9"));
+    store.appendChord(chord(2, "5"));
+    store.setInversion(2, 1);
+    store.moveChordNote(1, 0, 1);
+    const json snap = snapshot(store);
+
+    // C with its root up: the third is the lowest note now, the root the highest.
+    const json& c = snap.at("events").at(0);
+    CHECK(c.at("voicing") == json({64, 67, 72}));
+    CHECK(c.at("voicingTones") == json({1, 2, 0}));
+    CHECK(c.at("toneMoves") == json({1, 0, 0}));
+    CHECK(c.at("voicingNames") == json({"E4", "G4", "C5"}));
+    CHECK(c.at("manualVoicing") == true);
+
+    // Both lists are written without moves too: the tones follow the inversion, one move per tone of the chord.
+    const json& am7 = snap.at("events").at(1);
+    CHECK(am7.at("voicing") == json({72, 76, 79, 81}));
+    CHECK(am7.at("voicingTones") == json({1, 2, 3, 0}));
+    CHECK(am7.at("toneMoves") == json({0, 0, 0, 0}));
+    CHECK(snap.at("events").at(2).at("voicingTones") == json({0, 1, 2, 3, 4}));
+    CHECK(snap.at("events").at(2).at("toneMoves") == json({0, 0, 0, 0, 0}));
+    CHECK(snap.at("events").at(3).at("voicingTones") == json({0, 1}));
+    CHECK(snap.at("events").at(3).at("toneMoves") == json({0, 0}));
+
+    // The tones are those of the notes voice leading chose, not of the stored inversion.
+    DocumentStore led = cG7Am();
+    const json g7 = snapshot(led).at("events").at(1);
+    REQUIRE(g7.at("voicing") == json({62, 65, 67, 71}));
+    CHECK(g7.at("voicingTones") == json({2, 3, 0, 1}));
+}
+
 TEST_CASE("snapshot: why is null on the first event and relates every later one to the chord before it") {
     const DocumentStore store = cG7Am();
     const json snap = snapshot(store);
@@ -2753,6 +2788,129 @@ TEST_CASE("state: inversions, octaves and section colours are clamped on load, l
     CHECK(loaded.doc().sections[1].colourIndex == 0);
 }
 
+TEST_CASE("state: moved notes are written only on a chord that has some, and round-trip") {
+    DocumentStore store = threeChords();
+    store.appendChord(chord(7, "9"));
+    store.appendChord(chord(2, "5"));
+    const json without = json::parse(stateJson(store));
+    for (const json& e : without.at("events")) {
+        CHECK_FALSE(e.contains("toneMoves"));
+    }
+    store.moveChordNote(1, 0, 1);
+    store.moveChordNote(4, 4, -1);
+    store.moveChordNote(4, 1, 1);
+    store.moveChordNote(5, 1, 1);
+    // Moved and put back: hand-set, but nothing to write.
+    store.moveChordNote(2, 1, 1);
+    store.moveChordNote(2, 1, -1);
+
+    const std::string text = stateJson(store);
+    json state = json::parse(text);
+    CHECK(state.at("events").at(0) == json({{"id", 1},
+                                            {"root", 0},
+                                            {"type", "maj"},
+                                            {"lengthBeats", 4.0},
+                                            {"velocity", 100},
+                                            {"inversion", 0},
+                                            {"octave", 0},
+                                            {"manualVoicing", true},
+                                            {"toneMoves", {1, 0, 0}}}));
+    CHECK(state.at("events").at(1).at("manualVoicing") == true);
+    CHECK_FALSE(state.at("events").at(1).contains("toneMoves"));
+    CHECK(state.at("events").at(2) == without.at("events").at(2));
+    CHECK(state.at("events").at(3).at("toneMoves") == json({0, 1, 0, 0, -1}));
+    CHECK(state.at("events").at(4).at("toneMoves") == json({0, 1}));
+
+    DocumentStore loaded;
+    std::string error;
+    REQUIRE_MESSAGE(loadStateJson(loaded, text, error), error);
+    CHECK(loaded.doc() == store.doc());
+    CHECK(voicings(loaded.doc()) == voicings(store.doc()));
+    CHECK(voicings(loaded.doc()).at(0) == std::vector<int>{64, 67, 72});
+    CHECK(stateJson(loaded) == text);
+}
+
+TEST_CASE("state: moves are clamped on load, cut to the chord's tones, and make the chord manual") {
+    const auto load = [](const json& moves, bool manual) {
+        DocumentStore source;
+        source.appendChord(kC);
+        json state = json::parse(stateJson(source));
+        state["events"][0]["toneMoves"] = moves;
+        state["events"][0]["manualVoicing"] = manual;
+        DocumentStore loaded;
+        std::string error;
+        REQUIRE_MESSAGE(loadStateJson(loaded, state.dump(), error), error);
+        return loaded.doc().events.at(0);
+    };
+    struct Case {
+        json moves;
+        bool manual;
+        ToneMoves expected;
+        bool expectedManual;
+    };
+    const Case cases[] = {
+        {{2, -3}, true, {1, -1, 0}, true},  // the missing one is 0
+        {{255, -256, 0}, true, {1, -1, 0}, true},  // clamped before it is narrowed: neither wraps
+        {{INT_MAX, INT_MIN, 1}, true, {1, -1, 1}, true},
+        {{0, 1, -1, 1, 1, 1}, true, {0, 1, -1}, true},
+        {{0, 0, 0, 1}, false, {}, false},  // only a tone a triad does not have
+        {{1, 0, 0}, false, {1, 0, 0}, true},
+        {{0, 0, 0}, false, {}, false},
+        {{0, 0, 0}, true, {}, true},
+        {json::array(), false, {}, false},
+    };
+    for (const Case& c : cases) {
+        CAPTURE(c.moves.dump());
+        CAPTURE(c.manual);
+        const ChordEvent event = load(c.moves, c.manual);
+        CHECK(event.toneMoves == c.expected);
+        CHECK(event.manualVoicing == c.expectedManual);
+    }
+    // Without the flag at all, as with it off.
+    DocumentStore source;
+    source.appendChord(kC);
+    json state = json::parse(stateJson(source));
+    state["events"][0]["toneMoves"] = {0, 1};
+    state["events"][0].erase("manualVoicing");
+    DocumentStore loaded;
+    std::string error;
+    REQUIRE_MESSAGE(loadStateJson(loaded, state.dump(), error), error);
+    CHECK(loaded.doc().events.at(0) == ChordEvent{1, kC, 4.0, 100, 0, 0, true, ToneMoves{0, 1, 0}});
+}
+
+TEST_CASE("state: a mistyped toneMoves rejects the whole state, naming the field") {
+    const json good = json::parse(stateJson(threeChords()));
+    DocumentStore store;
+    store.appendChord(kF);
+    const Document before = store.doc();
+    struct Bad {
+        json moves;
+        const char* message;
+    };
+    const Bad cases[] = {
+        {"x", "events[1].toneMoves must be an array"},
+        {nullptr, "events[1].toneMoves must be an array"},
+        {1, "events[1].toneMoves must be an array"},
+        {json::object(), "events[1].toneMoves must be an array"},
+        {json::array({1.5}), "events[1].toneMoves[0] must be an integer"},
+        {json::array({0, "1"}), "events[1].toneMoves[1] must be an integer"},
+        {json::array({0, 0, true}), "events[1].toneMoves[2] must be an integer"},
+        {json::array({2147483648ll}), "events[1].toneMoves[0] must be an integer"},  // as an inversion past int is
+        {json::array({0, 0, 0, nullptr}), "events[1].toneMoves[3] must be an integer"},  // past the tones, still read
+    };
+    for (const Bad& bad : cases) {
+        CAPTURE(bad.moves.dump());
+        json state = good;
+        state["events"][1]["toneMoves"] = bad.moves;
+        std::string error;
+        CHECK_FALSE(loadStateJson(store, state.dump(), error));
+        CHECK(error == bad.message);
+        CHECK(store.doc() == before);
+    }
+    REQUIRE(store.undo());  // history intact
+    CHECK(store.doc().events.empty());
+}
+
 TEST_CASE("state: bad Phase 2 fields reject the whole state, sections checked before anything is replaced") {
     DocumentStore store;
     store.appendChord(kC);
@@ -3220,7 +3378,8 @@ DocumentStore worstCaseStore() {
         name.push_back('\x01');
     }
     for (int i = 0; i < kMaxChords; ++i) {
-        doc.events.push_back(ChordEvent{INT_MAX - kMaxChords + i, chord(11, "maj7#11"), kWidestLengthBeats, 127, 0, -1, false});
+        doc.events.push_back(ChordEvent{INT_MAX - kMaxChords + i, chord(11, "maj7#11"), kWidestLengthBeats, 127, 0, -1,
+                                        true, ToneMoves{-1, -1, -1, -1, -1}});
         // Every section a variation (section variations plan D4) with the longest record: a ten-letter kind, take 5
         // and a ten-digit source, the next section's id (the last's names the first).
         const int source = INT_MAX - kMaxChords + (i + 1) % kMaxChords;
@@ -3295,8 +3454,9 @@ DocumentStore worstCaseStore() {
 /// member, minus one for the old flag now writing true, bring the total to 577897. Two `"keepANote":1,` entries
 /// (14 bytes each) add 28 bytes per track, 112 in all, to give 578009. Section variations (plan D4) put a record
 /// on every section: `,"variation":{"kind":"secondHalf","source":2147483391,"take":5}` is 63 bytes, 16128 over
-/// 256 sections, giving 594137.
-constexpr std::size_t kWorstCaseStateBytes = 594137;
+/// 256 sections, giving 594137. Moved notes (move a note design M8) put `,"toneMoves":[-1,-1,-1,-1,-1]`, 29 bytes, on
+/// every chord, whose `manualVoicing` is then true, a byte shorter: 28 x 256 = 7168, giving 601305.
+constexpr std::size_t kWorstCaseStateBytes = 601305;
 
 }  // namespace
 
@@ -3578,6 +3738,46 @@ TEST_CASE("loadPresetAtSection before / after: a new section named after the pre
         CHECK(store.selectedEventId() == 7);
         applyOk(store, {{"cmd", "undo"}});
         CHECK(store.doc() == before);
+    }
+}
+
+TEST_CASE("loadPresetAtSection: the new chords have no moved notes, the chords beside them keep theirs") {
+    for (const char* place : {"replace", "before", "after"}) {
+        CAPTURE(place);
+        DocumentStore store = threeChords();
+        REQUIRE(store.addSection(0, "Intro") == 1);
+        REQUIRE(store.addSection(1, "Verse") == 2);
+        REQUIRE(store.addSection(2, "Outro") == 3);
+        store.moveChordNote(1, 1, 1);   // C, its E up
+        store.moveChordNote(2, 0, -1);  // F, its root down
+        store.moveChordNote(3, 3, -1);  // G7, its seventh down
+        const Document before = store.doc();
+        const std::vector<std::vector<int>> notes = voicings(before);
+        applyOk(store, atSection("axis", 2, place));
+        const Document& after = store.doc();
+        const std::vector<std::vector<int>> played = voicings(after);
+        for (int id = 4; id <= 7; ++id) {  // the preset's chords
+            CAPTURE(id);
+            const int at = store.findIndex(id);
+            REQUIRE(at >= 0);
+            const ChordEvent& event = after.events[static_cast<std::size_t>(at)];
+            CHECK(event.toneMoves == ToneMoves{});
+            CHECK_FALSE(event.manualVoicing);
+        }
+        const bool replaced = std::string(place) == "replace";
+        CHECK((store.findIndex(2) < 0) == replaced);
+        for (int id : {1, 2, 3}) {
+            if (id == 2 && replaced) {
+                continue;
+            }
+            CAPTURE(id);
+            const int at = store.findIndex(id);
+            REQUIRE(at >= 0);
+            const auto i = static_cast<std::size_t>(id - 1);
+            CHECK(anyToneMove(before.events[i].toneMoves));
+            CHECK(after.events[static_cast<std::size_t>(at)] == before.events[i]);
+            CHECK(played[static_cast<std::size_t>(at)] == notes[i]);
+        }
     }
 }
 
@@ -4783,6 +4983,30 @@ TEST_CASE("insertChords: voicing fields; a given inversion or octave marks the c
     CHECK(e[4] == ChordEvent{5, kC, 4.0, 100, 0, 0, false});
 }
 
+TEST_CASE("insertChords: moved notes come with their chord, which is then manual whatever it says") {
+    DocumentStore store;
+    applyOk(store, {{"cmd", "setVoiceLeading"}, {"mode", "smooth"}});
+    applyOk(store, insertCmd(0, json::array({entry(0, "maj", {{"toneMoves", {1, 0, 0}}}),
+                                             entry(9, "m7", {{"inversion", 1}, {"toneMoves", {0, 0, 0, -1}}}),
+                                             entry(0, "maj", {{"toneMoves", {-1}}, {"manualVoicing", false}}),
+                                             entry(0, "maj", {{"toneMoves", {0, 0, 0}}}),
+                                             entry(0, "maj", {{"toneMoves", json::array()}, {"manualVoicing", true}}),
+                                             entry(7, "9", {{"toneMoves", {0, 0, 0, 0, 1}}})})));
+    const auto& e = store.doc().events;
+    REQUIRE(e.size() == 6);
+    CHECK(e[0] == ChordEvent{1, kC, 4.0, 100, 0, 0, true, ToneMoves{1, 0, 0}});
+    CHECK(e[1] == ChordEvent{2, chord(9, "m7"), 4.0, 100, 1, 0, true, ToneMoves{0, 0, 0, -1}});
+    CHECK(e[2] == ChordEvent{3, kC, 4.0, 100, 0, 0, true, ToneMoves{-1, 0, 0}});
+    CHECK(e[3] == ChordEvent{4, kC, 4.0, 100, 0, 0, false});
+    CHECK(e[4] == ChordEvent{5, kC, 4.0, 100, 0, 0, true});
+    CHECK(e[5] == ChordEvent{6, chord(7, "9"), 4.0, 100, 0, 0, true, ToneMoves{0, 0, 0, 0, 1}});
+    const std::vector<std::vector<int>> heard = voicings(store.doc());
+    CHECK(heard[0] == std::vector<int>{64, 67, 72});
+    CHECK(heard[1] == std::vector<int>{67, 72, 76, 81});
+    CHECK(heard[2] == std::vector<int>{48, 64, 67});
+    CHECK(heard[5] == std::vector<int>{67, 71, 74, 77, 93});
+}
+
 TEST_CASE("insertChords: one bad entry rejects the whole message, names chords[i].field, and keeps the history") {
     DocumentStore store = threeChords();
     const json good = entry(5, "maj");
@@ -4811,6 +5035,13 @@ TEST_CASE("insertChords: one bad entry rejects the whole message, names chords[i
         {entry(0, "maj", {{"octave", 0.5}}), "chords[2].octave"},
         {entry(0, "maj", {{"manualVoicing", 1}}), "chords[2].manualVoicing"},
         {entry(0, "maj", {{"manualVoicing", "yes"}}), "chords[2].manualVoicing"},
+        {entry(0, "maj", {{"toneMoves", "x"}}), "chords[2].toneMoves must be an array"},
+        {entry(0, "maj", {{"toneMoves", nullptr}}), "chords[2].toneMoves must be an array"},
+        {entry(0, "maj", {{"toneMoves", json::array({2})}}), "chords[2].toneMoves[0] must be an integer in -1..1"},
+        {entry(0, "maj", {{"toneMoves", {0, -2}}}), "chords[2].toneMoves[1] must be an integer in -1..1"},
+        {entry(0, "maj", {{"toneMoves", {0, 0, 255}}}), "chords[2].toneMoves[2] must be an integer in -1..1"},
+        {entry(0, "maj", {{"toneMoves", json::array({0.5})}}), "chords[2].toneMoves[0] must be an integer in -1..1"},
+        {entry(0, "maj", {{"toneMoves", {0, 0, 0, 0}}}), "chords[2].toneMoves must hold at most 3 moves"},  // a triad
         {json(5), "chords[2]"},
         {json::array(), "chords[2]"},
     };
@@ -6486,8 +6717,9 @@ TEST_CASE("insertChords: the note cap counts across entries, so the error names 
 }
 
 TEST_CASE("insertChords: the largest clipboard message the bounds allow is under kMaxJsonBytes and accepted") {
-    // 256 chords of four beats, 16 notes each (4096 in all, four tracks' worth), every note with a lane of a 64-byte
-    // name of slashes and a trackId, compact JSON with the slashes escaped as Swift's JSONEncoder writes them.
+    // 256 five-tone chords of four beats with every voicing field and all five moves, 16 notes each (4096 in all, four
+    // tracks' worth), every note with a lane of a 64-byte name of slashes and a trackId, compact JSON with the slashes
+    // escaped as Swift's JSONEncoder writes them.
     constexpr int chordCount = kMaxChords;
     constexpr int notesPerChord = kMaxTracks * kMaxNotesPerTrack / chordCount;
     static_assert(chordCount * notesPerChord == kMaxTracks * kMaxNotesPerTrack, "the batch is exactly the note cap");
@@ -6505,7 +6737,9 @@ TEST_CASE("insertChords: the largest clipboard message the bounds allow is under
     }
     std::string text = R"({"schema":1,"cmd":"insertChords","index":0,"chords":[)";
     for (int c = 0; c < chordCount; ++c) {
-        text += (c > 0 ? "," : "") + std::string(R"({"root":0,"type":"maj","lengthBeats":4,"notes":[)");
+        text += (c > 0 ? "," : "") +
+                std::string(R"({"root":11,"type":"maj7#11","lengthBeats":4,"velocity":100,"inversion":4,"octave":-1,)"
+                            R"("manualVoicing":true,"toneMoves":[-1,-1,-1,-1,-1],"notes":[)");
         for (int n = 0; n < notesPerChord; ++n) {
             const int track = n % kMaxTracks;
             const int slot = n / kMaxTracks;  // 0..3: one note per beat per track, four tracks sounding together
@@ -6522,13 +6756,37 @@ TEST_CASE("insertChords: the largest clipboard message the bounds allow is under
     bool changed = false;
     REQUIRE_MESSAGE(applyCommandJson(store, text, error, &changed), error);
     CHECK(changed);
-    CHECK(store.doc().events.size() == static_cast<std::size_t>(chordCount));
+    REQUIRE(store.doc().events.size() == static_cast<std::size_t>(chordCount));
+    for (const ChordEvent& e : store.doc().events) {
+        REQUIRE(e.toneMoves == ToneMoves{-1, -1, -1, -1, -1});
+    }
     std::size_t total = 0;
     for (const Track& track : store.doc().tracks) {
         CHECK(track.notes.size() == static_cast<std::size_t>(kMaxNotesPerTrack));
         total += track.notes.size();
     }
     CHECK(total == static_cast<std::size_t>(kMaxTracks * kMaxNotesPerTrack));
+}
+
+TEST_CASE("insertChords: a full batch of five-tone chords with every tone moved is accepted") {
+    // As Swift copies chords without track notes: every voicing field and all five moves on each of the 256.
+    std::string text = R"({"schema":1,"cmd":"insertChords","index":0,"chords":[)";
+    for (int c = 0; c < kMaxChords; ++c) {
+        text += (c > 0 ? "," : "") +
+                std::string(R"({"root":11,"type":"maj7#11","lengthBeats":4,"velocity":100,"inversion":4,"octave":-1,)"
+                            R"("manualVoicing":true,"toneMoves":[-1,-1,-1,-1,-1]})");
+    }
+    text += "]}";
+    REQUIRE(text.size() < kMaxJsonBytes);
+    DocumentStore store;
+    std::string error;
+    bool changed = false;
+    REQUIRE_MESSAGE(applyCommandJson(store, text, error, &changed), error);
+    CHECK(changed);
+    REQUIRE(store.doc().events.size() == static_cast<std::size_t>(kMaxChords));
+    for (const ChordEvent& e : store.doc().events) {
+        REQUIRE(e.toneMoves == ToneMoves{-1, -1, -1, -1, -1});
+    }
 }
 
 // --- Tracks in the snapshot and the state (tracks design D6, D7) ---
@@ -7626,8 +7884,9 @@ InstanceState worstCaseInstance() {
 /// `kWorstCaseStateBytes` so that a change to the block's shape shows up here against `kMaxJsonBytes`. 681219 before
 /// the generated record, takes, recent list and Contrary setting, plus the same 14385 bytes as
 /// `kWorstCaseStateBytes` (578009 - 563624 = 14385), including 4 x 459 = 1836 for `recent` and 112 for Keep a note
-/// takes. This gives 695604 bytes, and the 16128 bytes of section variation records give 711732 in all.
-constexpr std::size_t kWorstCaseStateWithInstanceBytes = 711732;
+/// takes. This gives 695604 bytes, the 16128 bytes of section variation records give 711732, and the 7168 of the moved
+/// notes give 718900 in all.
+constexpr std::size_t kWorstCaseStateWithInstanceBytes = 718900;
 
 }  // namespace
 
@@ -7840,6 +8099,55 @@ TEST_CASE("replaceChord: validation and no-ops") {
     CHECK_FALSE(changes(store, {{"cmd", "replaceChord"}, {"id", -1}, {"root", 2}, {"type", "min"}}));
     CHECK(store.doc() == before);
     CHECK(historyDepth(store) == depth);
+}
+
+TEST_CASE("moveChordNote: moves one tone an octave, one undo step, documentChanged") {
+    DocumentStore store = threeChords();
+    const std::pair<int, int> depth = historyDepth(store);
+    const json moveUp = {{"cmd", "moveChordNote"}, {"id", 1}, {"tone", 0}, {"direction", 1}};
+    CHECK(changes(store, moveUp));
+    CHECK(store.doc().events[0] == ChordEvent{1, kC, 4.0, 100, 0, 0, true, ToneMoves{1, 0, 0}});
+    CHECK(historyDepth(store) == std::make_pair(depth.first + 1, 0));
+    CHECK(voicings(store.doc()).at(0) == std::vector<int>{64, 67, 72});
+
+    // At the limit, and for a tone or an id that is not there: accepted, nothing changes, no history.
+    applyLiveOnly(store, moveUp);
+    applyLiveOnly(store, {{"cmd", "moveChordNote"}, {"id", 1}, {"tone", 3}, {"direction", 1}});  // a triad has tones 0..2
+    applyLiveOnly(store, {{"cmd", "moveChordNote"}, {"id", 1}, {"tone", 4}, {"direction", -1}});
+    applyLiveOnly(store, {{"cmd", "moveChordNote"}, {"id", 99}, {"tone", 0}, {"direction", 1}});
+
+    CHECK(changes(store, {{"cmd", "moveChordNote"}, {"id", 3}, {"tone", 3}, {"direction", -1}}));  // G7 has the fourth
+    CHECK(store.doc().events[2].toneMoves == ToneMoves{0, 0, 0, -1});
+    CHECK(changes(store, {{"cmd", "moveChordNote"}, {"id", 1}, {"tone", 0}, {"direction", -1}}));  // home again
+    CHECK(store.doc().events[0] == ChordEvent{1, kC, 4.0, 100, 0, 0, true});
+    CHECK(changes(store, {{"cmd", "undo"}}));
+    CHECK(store.doc().events[0].toneMoves == ToneMoves{1, 0, 0});
+}
+
+TEST_CASE("moveChordNote: a missing, mistyped or out-of-range field is refused by name") {
+    DocumentStore store = threeChords();
+    const json good = {{"cmd", "moveChordNote"}, {"id", 1}, {"tone", 0}, {"direction", 1}};
+    const auto with = [&good](const char* name, json value) {
+        json cmd = good;
+        cmd[name] = std::move(value);
+        return cmd;
+    };
+    const auto without = [&good](const char* name) {
+        json cmd = good;
+        cmd.erase(name);
+        return cmd;
+    };
+    checkError(store, without("id"), "missing \"id\"");
+    checkError(store, with("id", "1"), "\"id\" must be an integer");
+    checkError(store, without("tone"), "missing \"tone\"");
+    for (const json& tone : {json(5), json(-1), json("0"), json(0.5), json(nullptr), json(4294967296ll)}) {
+        checkError(store, with("tone", tone), "\"tone\" must be an integer in 0..4");
+    }
+    checkError(store, without("direction"), "missing \"direction\"");
+    for (const json& direction : {json(0), json(2), json(-2), json("1"), json(1.0), json(true), json(4294967297ll)}) {
+        checkError(store, with("direction", direction), "\"direction\" must be -1 or 1");
+    }
+    CHECK(changes(store, good));  // the message the others were made from
 }
 
 TEST_CASE("setFitTarget: opens, steps and clears") {

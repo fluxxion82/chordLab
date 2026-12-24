@@ -4,6 +4,7 @@
 #include "chordlab/document.h"
 #include "chordlab/limits.h"
 #include "chordlab/tracks.h"
+#include "chordlab/voicing.h"
 
 #include <algorithm>
 #include <cassert>
@@ -120,13 +121,10 @@ std::vector<int> arpeggioNotes(const Chord& chord, const std::vector<int>& voici
     std::vector<int> octave(voicing);
     const bool rootFirst = pattern == ArpPattern::RootFirst && chord.type != nullptr;
     if (rootFirst) {
-        const std::vector<int>& intervals = chord.type->intervals;
+        // A pitch that is no chord tone sorts after the tones.
         const auto tone = [&](int pitch) {
-            const int pc = ((pitch - chord.root) % 12 + 12) % 12;
-            for (std::size_t i = 0; i < intervals.size(); ++i) {
-                if (intervals[i] % 12 == pc) return static_cast<int>(i);
-            }
-            return static_cast<int>(intervals.size());
+            const int index = chordToneOf(chord, pitch);
+            return index < 0 ? static_cast<int>(chord.type->intervals.size()) : index;
         };
         std::stable_sort(octave.begin(), octave.end(), [&](int a, int b) { return tone(a) < tone(b); });
     }
@@ -381,7 +379,7 @@ void performChord(const Document& doc, std::size_t index, const std::vector<int>
             const int clampedOff = std::min(off, e);
             if (clampedOff - clampedOn < kMinNoteTicks) continue;
             const int pitch = notesList[static_cast<std::size_t>(noteIndex)];
-            if (pitch > 127) continue;  // an arpeggio's upper octave of a very high voicing (not with the dictionary)
+            if (pitch > 127) continue;  // an arpeggio's upper copy of a note above 115, which only a moved note reaches
             notes.push_back(Note{clampedOn, clampedOff, pitch, velocity, chord, hitIndex});
         }
     }

@@ -1,5 +1,6 @@
 #include "chordlab/document.h"
 
+#include "chordlab/compiler.h"
 #include "chordlab/fit.h"
 #include "chordlab/keep_note.h"
 #include "chordlab/transpose.h"
@@ -11,6 +12,7 @@
 #include <climits>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <iterator>
 #include <set>
 #include <string>
@@ -115,6 +117,42 @@ int clampInversion(const Chord& chord, int inversion) {
 
 int clampOctave(int octave) {
     return std::clamp(octave, kMinVoicingOctave, kMaxVoicingOctave);
+}
+
+/// How many tones of `chord` can move: all of them for every dictionary type.
+int movableTones(const Chord& chord) {
+    return std::min(inversionCount(chord), kMaxChordTones);
+}
+
+/// Gives `event` the voicing `spec` asks for, clamped, as `ChordSpec` says. `event.chord` must be the spec's.
+void applyVoicing(ChordEvent& event, const ChordSpec& spec) {
+    if (spec.inversion.has_value()) {
+        event.inversion = clampInversion(spec.chord, *spec.inversion);
+    }
+    if (spec.octave.has_value()) {
+        event.octave = clampOctave(*spec.octave);
+    }
+    const auto tones = static_cast<std::size_t>(movableTones(spec.chord));
+    for (std::size_t i = 0; i < tones; ++i) {  // those past the chord's tones stay 0
+        event.toneMoves[i] = static_cast<std::int8_t>(std::clamp<int>(spec.toneMoves[i], kMinToneMove, kMaxToneMove));
+    }
+    event.manualVoicing = anyToneMove(event.toneMoves) ||
+                          spec.manualVoicing.value_or(spec.inversion.has_value() || spec.octave.has_value());
+}
+
+/// Stores in `event` the inversion and octave whose voicing is `notes`, which must be one voice leading chose: it
+/// picks among exactly these, and no two of them are the same notes.
+void storeChosenVoicing(ChordEvent& event, const std::vector<int>& notes) {
+    for (int octave = kMinVoicingOctave; octave <= kMaxVoicingOctave; ++octave) {
+        for (int inversion = 0; inversion < inversionCount(event.chord); ++inversion) {
+            if (voicing(event.chord, inversion, octave) == notes) {
+                event.inversion = inversion;
+                event.octave = octave;
+                return;
+            }
+        }
+    }
+    assert(false && "a chosen voicing is always some inversion and octave");
 }
 
 /// `value` reduced into 0..11 (also for negative values).
@@ -424,6 +462,8 @@ void DocumentStore::replace(Document doc, int nextId, int nextSectionId, int nex
         assert(e.velocity >= kMinVelocity && e.velocity <= kMaxVelocity);
         assert(e.inversion >= 0 && e.inversion < inversionCount(e.chord));
         assert(e.octave >= kMinVoicingOctave && e.octave <= kMaxVoicingOctave);
+        assert(validToneMoves(e.chord, e.toneMoves));
+        assert(e.manualVoicing || !anyToneMove(e.toneMoves));
         assert(e.id >= 1 && e.id < nextId);
     }
     assert(idsAreDistinct(doc));
@@ -914,13 +954,7 @@ bool DocumentStore::placeIntoSection(int sectionId, SectionPlace place, const st
         assertValidChord(c.chord);
         ChordEvent event{id, c.chord, clampLength(c.lengthBeats.value_or(doc_.newChordLength())),
                          clampVelocity(c.velocity)};
-        if (c.inversion.has_value()) {
-            event.inversion = clampInversion(c.chord, *c.inversion);
-        }
-        if (c.octave.has_value()) {
-            event.octave = clampOctave(*c.octave);
-        }
-        event.manualVoicing = c.manualVoicing.value_or(c.inversion.has_value() || c.octave.has_value());
+        applyVoicing(event, c);
         placed.push_back(event);
         ids.push_back(id++);
     }
@@ -1074,6 +1108,30 @@ void DocumentStore::setOctave(int id, int octave) {
     commit(std::move(next));
 }
 
+void DocumentStore::moveChordNote(int id, int tone, int direction) {
+    const int index = findIndex(id);
+    if (index < 0 || (direction != -1 && direction != 1)) {
+        return;
+    }
+    Document next = doc_;
+    ChordEvent& event = next.events[static_cast<std::size_t>(index)];
+    if (tone < 0 || tone >= movableTones(event.chord)) {
+        return;
+    }
+    std::int8_t& current = event.toneMoves[static_cast<std::size_t>(tone)];
+    const int move = current + direction;
+    if (move < kMinToneMove || move > kMaxToneMove) {
+        return;
+    }
+    // The chords `voicings` does not sound as stored: freeze what sounds, so that only the one note moves.
+    if (doc_.voiceLeading != VoiceLeading::Off && index > 0 && !event.manualVoicing) {
+        storeChosenVoicing(event, voicings(doc_)[static_cast<std::size_t>(index)]);
+    }
+    current = static_cast<std::int8_t>(move);
+    event.manualVoicing = true;
+    commit(std::move(next));
+}
+
 void DocumentStore::resetVoicing(int id) {
     const int index = findIndex(id);
     if (index < 0) {
@@ -1083,6 +1141,7 @@ void DocumentStore::resetVoicing(int id) {
     ChordEvent& event = next.events[static_cast<std::size_t>(index)];
     event.inversion = 0;
     event.octave = 0;
+    event.toneMoves = ToneMoves{};
     event.manualVoicing = false;
     commit(std::move(next));
 }
@@ -1101,6 +1160,7 @@ bool DocumentStore::replaceChord(int id, const Chord& chord) {
     event.chord = chord;
     event.inversion = 0;
     event.octave = 0;
+    event.toneMoves = ToneMoves{};
     event.manualVoicing = false;
     return commit(std::move(next));
 }
@@ -1243,13 +1303,7 @@ std::vector<int> DocumentStore::insertChords(int index, const std::vector<ChordS
     for (const ChordSpec& c : chords) {
         ChordEvent event{id, c.chord, clampLength(c.lengthBeats.value_or(doc_.newChordLength())),
                          clampVelocity(c.velocity)};
-        if (c.inversion.has_value()) {
-            event.inversion = clampInversion(c.chord, *c.inversion);
-        }
-        if (c.octave.has_value()) {
-            event.octave = clampOctave(*c.octave);
-        }
-        event.manualVoicing = c.manualVoicing.value_or(c.inversion.has_value() || c.octave.has_value());
+        applyVoicing(event, c);
         added.push_back(event);
         ids.push_back(id++);
     }

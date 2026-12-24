@@ -1,8 +1,10 @@
 import Foundation
 
 /// One chord on the clipboard: exactly an `insertChords` entry (strip editing design D1, D5), filled from a
-/// snapshot event. The voicing fields are nil for an event of an older plug-in build that sent none. `notes` (tracks
-/// design D21) are the track notes anchored to the chord, nil when it has none (and in an older payload).
+/// snapshot event. The voicing fields are nil for an event of an older plug-in build that sent none. `toneMoves` (move
+/// a note design M8) are the octave moves of the chord's tones, nil when no note is moved (and in an older payload), so
+/// an unmoved chord's entry is what it always was; an older build ignores them. `notes` (tracks design D21) are the
+/// track notes anchored to the chord, nil when it has none (and in an older payload).
 struct ClipChord: Codable, Equatable {
   let root: Int
   let type: String
@@ -11,6 +13,7 @@ struct ClipChord: Codable, Equatable {
   var inversion: Int? = nil
   var octave: Int? = nil
   var manualVoicing: Bool? = nil
+  var toneMoves: [Int]? = nil
   var notes: [ClipChordNote]? = nil
 
   /// The same chord with every note's lane matched by name and role only (`ClipLane.trackId` nil): a paste from
@@ -86,7 +89,9 @@ enum ClipboardChords {
     }
     return events.filter { wanted.contains($0.id) }.map {
       ClipChord(root: $0.root, type: $0.type, lengthBeats: $0.lengthBeats, velocity: $0.velocity,
-                inversion: $0.inversion, octave: $0.octave, manualVoicing: $0.manualVoicing, notes: notesByChord[$0.id])
+                inversion: $0.inversion, octave: $0.octave, manualVoicing: $0.manualVoicing,
+                toneMoves: $0.toneMoves.flatMap { moves in moves.contains { $0 != 0 } ? moves : nil },
+                notes: notesByChord[$0.id])
     }
   }
 
@@ -131,6 +136,7 @@ enum ClipboardChords {
       if let inversion = chord.inversion { entry["inversion"] = inversion }
       if let octave = chord.octave { entry["octave"] = octave }
       if let manual = chord.manualVoicing { entry["manualVoicing"] = manual }
+      if let moves = chord.toneMoves { entry["toneMoves"] = moves }
       if let notes = chord.notes, !notes.isEmpty { entry["notes"] = notes.map(noteEntry) }
       return entry
     }
@@ -171,11 +177,33 @@ enum ClipboardChords {
     return pasteboard.write(ClipboardItem(type: pasteboardType, data: data, text: symbolLine(of: events, ids: ids)))
   }
 
+  /// The longest message the engine reads, in bytes (`kMaxJsonBytes`, engine/include/chordlab/json_api.h); it refuses
+  /// a longer one whole.
+  static let maxCommandBytes = 1_048_576
+
+  /// The most chords the engine's document holds (`kMaxChords`, engine/include/chordlab/document.h).
+  static let maxChords = 256
+
+  /// Whether the engine would read the paste of `chords`: the bytes `ChordLabState.send(command:)` sends for their
+  /// `insertChords` (`EditorMessage.data`), stamps included (`"schema": 1` and the lineage), are within
+  /// `maxCommandBytes`. The two parts a later paste may write differently are taken at their longest: the index as the
+  /// largest these chords can be pasted at (after as many as leave them room in `maxChords`), and the lineage as `token`,
+  /// which a state load replaces by another UUID of the same length (`ClipboardToken`; a fresh UUID stands in for none).
+  private static func pastesBack(_ chords: [ClipChord], token: String?) -> Bool {
+    let command = CommandLineage.stamp(insertCommand(chords, at: max(0, maxChords - chords.count)),
+                                       token: ClipboardToken.resolve(token))
+    guard let data = EditorMessage.data(command) else { return false }
+    return data.count <= maxCommandBytes
+  }
+
   /// ⌘X: the copy, then the `removeChords` to send, only when the copy was published; nil (nothing is removed)
-  /// when it failed or had nothing to copy, so a cut can never lose chords.
+  /// when it failed or had nothing to copy, or, the pasteboard untouched, when the copy could not be pasted back
+  /// (`pastesBack`), so a cut can never lose chords.
   static func cut(_ ids: [Int], from events: [EventJSON], tracks: [TrackJSON]? = nil, token: String? = nil,
                   to pasteboard: ChordPasteboard) -> [String: Any]? {
-    copy(ids, from: events, tracks: tracks, token: token, to: pasteboard) ? removeCommand(ids) : nil
+    guard pastesBack(chords(of: events, ids: ids, tracks: tracks), token: token),
+          copy(ids, from: events, tracks: tracks, token: token, to: pasteboard) else { return nil }
+    return removeCommand(ids)
   }
 
   /// ⌘V and Paste after: ChordLab's chords on `pasteboard` as copied, or nil (text only, nothing, another payload).

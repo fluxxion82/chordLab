@@ -532,8 +532,10 @@ final class SnapshotTests: XCTestCase {
     "snapshot-generated.json",
     "snapshot-contrary.json",
     "snapshot-keep-a-note.json",
+    "snapshot-moved-notes.json",
     "state-progression.json",
     "state-contrary.json",
+    "state-moved-notes.json",
     "link-state-leader.json",
     "link-state-follower.json",
     "link-state-waiting.json",
@@ -687,6 +689,25 @@ final class SnapshotTests: XCTestCase {
     XCTAssertEqual(tracks[1].notes.pitch, [84, 84, 84, 76, 76, 76, 76])
     XCTAssertEqual(tracks[1].notes.anchor, [1, 3, 4, 5, 6, 7, 8])
     XCTAssertEqual(tracks[2].notes.count, 0)
+  }
+
+  // MARK: - Move a note (design M9)
+
+  /// The engine's own snapshot with moved notes: the tone of each sounding note and the move of each tone.
+  func testTheMovedNotesFixtureDecodes() throws {
+    let snapshot = try snapshotFixture("snapshot-moved-notes.json")
+    XCTAssertEqual(snapshot.events.map(\.symbol), ["C", "Am7", "G9", "D5", "C"])
+    XCTAssertEqual(snapshot.events.map(\.voicing), [[64, 67, 72], [67, 72, 76, 81], [67, 71, 74, 77, 81], [62, 81], [52, 60, 67]])
+    XCTAssertEqual(snapshot.events.map(\.voicingTones), [[1, 2, 0], [3, 1, 2, 0], [0, 1, 2, 3, 4], [0, 1], [1, 0, 2]])
+    XCTAssertEqual(snapshot.events.map(\.toneMoves), [[1, 0, 0], [0, 0, 0, -1], [0, 0, 0, 0, 0], [0, 1], [0, -1, 0]])
+    XCTAssertEqual(snapshot.events.map(\.manualVoicing), [true, true, false, true, true])
+  }
+
+  func testASnapshotWithoutTheMoveANoteMembersDecodesThemAsNil() throws {
+    for event in try Self.decode(Snapshot.self, Self.phase2).events + snapshotFixture("snapshot-legacy-phase1.json").events {
+      XCTAssertNil(event.voicingTones, event.symbol)
+      XCTAssertNil(event.toneMoves, event.symbol)
+    }
   }
 
   func testTheTopLevelHintDecodes() throws {

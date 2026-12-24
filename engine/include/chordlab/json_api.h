@@ -100,8 +100,8 @@ struct SnapshotExtras {
 ///  "events":[{"id":1,"root":0,"type":"maj","symbol":"C","roman":"I","family":"Major","function":"T",
 ///             "tension":3,"startBeat":0.0,"lengthBeats":4.0,"velocity":100,
 ///             "inversion":0,"octave":0,"manualVoicing":false,"voicing":[60,64,67],
-///             "voicingNames":["C4","E4","G4"],"outOfKey":[],"outOfKeyNames":[],"why":null,
-///             "playStart":0.0,"playEnd":4.0,
+///             "voicingNames":["C4","E4","G4"],"voicingTones":[0,1,2],"toneMoves":[0,0,0],
+///             "outOfKey":[],"outOfKeyNames":[],"why":null,"playStart":0.0,"playEnd":4.0,
 ///             "guide":{"roles":["root","outside","tension", ...],"scale":2741,
 ///                      "degrees":["R","b2","2", ...],"names":["C","Db","D", ...]}}, ...],
 ///  "hint":null,
@@ -169,6 +169,10 @@ struct SnapshotExtras {
 /// - `voicing`: the notes `compile` gives the chord, `voicings(doc)[i]` (compiler.h). The first chord,
 ///   manual chords and every chord in Off use the stored inversion and octave. Smooth and Contrary
 ///   choose the other voicings. The sequence bar therefore shows what sounds.
+/// - `voicingTones`, `toneMoves` (move a note design M9; additive): for each note of `voicing`, in its order, the chord
+///   tone it is (`chordToneOf`, voicing.h: the index among the type's intervals, 0 the root); and for each tone of the
+///   chord how many octaves its note is moved, -1, 0 or 1 (`ChordEvent::toneMoves`, as many entries as the chord has
+///   tones). `voicing` has the moves applied.
 /// - `why`: null on the first event; on every later one the `relate` (harmony.h) of its chord against the
 ///   chord before it, as data plus one sentence:
 ///   ```
@@ -465,8 +469,13 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 ///   `validateTracks` failure keeps its text). The note commands keep the validator's per-note messages.
 /// - `setProgressionLoop {on}`, `setFollowHost {on}`: the matching live-state setter.
 /// - `setInversion {id,inversion}`, `setOctave {id,octave}`: the matching store call clamps the value
-///   and marks the event manual. `resetVoicing {id}` restores root position, octave 0 and clears
-///   the manual flag (document.h).
+///   and marks the event manual. `resetVoicing {id}` restores root position, octave 0, puts moved notes back and
+///   clears the manual flag (document.h).
+/// - `moveChordNote {id,tone,direction}` (move a note design M3): `moveChordNote`, the note of chord tone `tone` one
+///   octave up (`direction` 1) or down (-1), in one undo step. The chord becomes hand-set (manual); when Smooth or
+///   Contrary chose its notes, the inversion and octave that are sounding are stored first. `tone` is an integer in
+///   0..4 and `direction` -1 or 1, else rejected naming the field. An unknown id, a tone the chord does not have and a
+///   note already an octave from home that way are valid no-ops.
 /// - `setVoiceLeading {mode}`: `setVoiceLeading`, with "off", "smooth" or "contrary". A missing or invalid
 ///   mode is rejected with `mode` named in the error. Undoable, with no history entry for the current mode.
 /// - `setAutoVoiceLead {on}`: the legacy command sets Smooth for true or Off for false, even from Contrary.
@@ -505,12 +514,13 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 ///   order).
 /// - `insertChords {index, chords}` (strip editing design D1): `insertChords(index, chords)`, ONE undo step;
 ///   `index` an integer (clamped to 0..size by the store); `chords` a non-empty array of at most `kMaxChords`
-///   objects `{root, type, lengthBeats?, velocity?, inversion?, octave?, manualVoicing?, notes?}`: `root` and `type` as
-///   for `appendChord`, `lengthBeats` a finite number (the new-chord length when absent), `velocity` an integer,
-///   `inversion` an integer in 0..tones - 1 of the chord, `octave` an integer in -1..1, `manualVoicing` a
-///   boolean (a given inversion or octave makes the chord manual unless it says otherwise), `notes` the chord's
-///   track notes (below, D21). Every entry is
-///   validated before anything changes, and an error names the field with its index ("chords[2].root must be an
+///   objects `{root, type, lengthBeats?, velocity?, inversion?, octave?, manualVoicing?, toneMoves?, notes?}`:
+///   `root` and `type` as for `appendChord`, `lengthBeats` a finite number (the new-chord length when absent),
+///   `velocity` an integer, `inversion` an integer in 0..tones - 1 of the chord, `octave` an integer in -1..1,
+///   `manualVoicing` a boolean (a given inversion or octave makes the chord manual unless it says otherwise),
+///   `toneMoves` an array of at most one integer in -1..1 per tone of the chord, the missing ones 0 (any that is not 0
+///   makes the chord manual whatever `manualVoicing` says), `notes` the chord's track notes (below, D21). Every entry
+///   is validated before anything changes, and an error names the field with its index ("chords[2].root must be an
 ///   integer in 0..11"). The inserted chords become the selection, the last the anchor. Refused (false, an
 ///   error naming the reason, no change, no id consumed) when the result would hold more than `kMaxChords`
 ///   chords or the id counter cannot hand out one id per chord, and by the track invariant (above).
@@ -725,7 +735,9 @@ bool applyCommandJson(DocumentStore& store, std::string_view json, std::string& 
 ///  "feel":{"rhythm":"block","strum":"off","strumSpeed":"medium","humanise":"off","arpPattern":"up",
 ///          "arpRate":"subdivision","arpRange":"one"}, "meter":{"num":4,"den":4},
 ///  "events":[{"id":1,"root":0,"type":"maj","lengthBeats":4.0,"velocity":100,
-///             "inversion":0,"octave":0,"manualVoicing":false}, ...],
+///             "inversion":0,"octave":0,"manualVoicing":false},
+///            {"id":2,"root":0,"type":"maj","lengthBeats":4.0,"velocity":100,
+///             "inversion":0,"octave":0,"manualVoicing":true,"toneMoves":[1,0,0]}, ...],
 ///  "sections":[{"id":1,"name":"Verse","colourIndex":0,"firstEventIndex":0},
 ///              {"id":2,"name":"Verse 2","colourIndex":1,"firstEventIndex":4,
 ///               "variation":{"kind":"ending","take":0,"source":1}}, ...],
@@ -753,6 +765,9 @@ bool applyCommandJson(DocumentStore& store, std::string_view json, std::string& 
 /// (`anchor` its chord's id, `offset` and `length` in ticks, no derived start), and the two counters
 /// (`DocumentStore::nextTrackId` / `nextNoteId`) so ids stay unused after a reload; the note selection, the revision and the fit target
 /// are live and not written. A build from before tracks ignores these keys and drops the tracks on its next save.
+/// An event's `toneMoves` (move a note design M8) is optional too, still schema 1: one move per tone of the chord,
+/// written only when a move is not 0, so a state without moved notes is what it was before them. An older build ignores
+/// it, plays the chord at its inversion and octave, and drops the moves on its next save.
 /// Two optional members per track came after those (generate takes design K6, K9), still schema 1: `generated`, the
 /// track's record of the last Generate that changed its notes (`Track::generated`), written whenever the track has
 /// one, current or not, as `{family, pattern, take, chords, notes}`: `family` "bass" or "lead", `pattern` that
@@ -764,12 +779,12 @@ bool applyCommandJson(DocumentStore& store, std::string_view json, std::string& 
 /// of `{family, pattern, take}` objects, newest first, and is omitted when empty. A track without a record, with
 /// every take zero and with an empty recent list writes none of the three, so its text is what it was before them.
 /// Older builds ignore and drop any of these optional members that they do not recognize.
-/// Size: the largest state the store can hold (`kMaxChords` chords, a section on each, every section and track name at
-/// its byte bound of control characters, which escape to six bytes each, `kMaxTracks` tracks of `kMaxNotesPerTrack`
-/// inactive notes with eight-digit offsets and seven-digit lengths, every id ten digits, and on every track the
-/// largest valid record over all `kMaxChords` chord ids, the highest take of each multi-take pattern, and the
-/// `kMaxRecentTakes` longest distinct recent entries) is pinned by test_json_api.cpp under `kMaxJsonBytes`, so a
-/// saved state always loads.
+/// Size: the largest state the store can hold (`kMaxChords` chords with every note moved, a section on each, every
+/// section and track name at its byte bound of control characters, which escape to six bytes each, `kMaxTracks` tracks
+/// of `kMaxNotesPerTrack` inactive notes with eight-digit offsets and seven-digit lengths, every id ten digits, and on
+/// every track the largest valid record over all `kMaxChords` chord ids, the highest take of each multi-take pattern,
+/// and the `kMaxRecentTakes` longest distinct recent entries) is pinned by test_json_api.cpp under `kMaxJsonBytes`, so
+/// a saved state always loads.
 ///
 /// The instance block (per-track instruments plan I11). With `instance == nullptr` the text is exactly the above,
 /// byte for byte. With an instance it is that text with one more top-level member appended after everything else
@@ -807,8 +822,10 @@ std::string stateJson(const DocumentStore& store, int editorWidth = kDefaultEdit
 /// size into the out-params that are non-null, and returns true with `error` cleared.
 /// Lengths, velocities, inversions, octaves and section colours are clamped to the store's ranges
 /// rather than rejected (a mistyped value is still rejected). Optional, with their defaults: `editor`
-/// (`kDefaultEditorWidth` x `kDefaultEditorHeight`), the events' `inversion` (0), `octave` (0) and
-/// `manualVoicing` (false), `feel` (block chords; its `arpPattern`, `arpRate` and `arpRange` optional too, and the legacy `arpUp` /
+/// (`kDefaultEditorWidth` x `kDefaultEditorHeight`), the events' `inversion` (0), `octave` (0),
+/// `manualVoicing` (false) and `toneMoves` (none; when given, an array of integers, each clamped to -1..1, those past
+/// the chord's tones dropped and missing ones 0; any left that is not 0 makes the event manual),
+/// `feel` (block chords; its `arpPattern`, `arpRate` and `arpRange` optional too, and the legacy `arpUp` /
 /// `arpUpDown` rhythm names accepted) and `meter` (4/4; when given, valid as in `setFeel` /
 /// `setMeter`, else the whole state is rejected), `voiceLeading` (a valid name wins over `autoVoiceLead`;
 /// a missing, unknown or non-string value is ignored), `autoVoiceLead` (true selects Smooth, false or

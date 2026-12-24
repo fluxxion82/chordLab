@@ -537,6 +537,41 @@ final class AlternativesTests: XCTestCase {
                                                lineage: "doc-1"), "no opening")
   }
 
+  /// A block with a moved note (move a note design M7): a row sends the plain `replaceChord`, which puts the notes home;
+  /// the rows sound their own notes; and the row of the chord the block already has is still the current one, which
+  /// sends nothing.
+  func testAMovedBlockChangesNothingInTheList() throws {
+    let url = try SnapshotTests.fixturesDirectory().appendingPathComponent("snapshot-home-progression.json")
+    var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    var events = try XCTUnwrap(object["events"] as? [[String: Any]])
+    for i in events.indices where events[i]["id"] as? Int == 4 {   // G with its root up
+      events[i]["root"] = 7
+      events[i]["type"] = "maj"
+      events[i]["symbol"] = "G"
+      events[i]["voicing"] = [71, 74, 79]
+      events[i]["voicingNames"] = ["B4", "D5", "G5"]
+      events[i]["voicingTones"] = [1, 2, 0]
+      events[i]["toneMoves"] = [1, 0, 0]
+      events[i]["manualVoicing"] = true
+    }
+    object["events"] = events
+    object["selectedEventIds"] = [4]
+    object["selectedEventId"] = 4
+    let moved = try JSONDecoder().decode(Snapshot.self, from: JSONSerialization.data(withJSONObject: object))
+    XCTAssertEqual(moved.events[3].toneMoves, [1, 0, 0])
+    let opening = try frozen()
+    let rows = try XCTUnwrap(opening.answer).rows
+    XCTAssertEqual(AlternativesModel.swapCommand(index: 4, serial: 3, opening: opening, pressedOn: g, snapshot: moved,
+                                                 lineage: "doc-1") as NSDictionary?,
+                   ["cmd": "replaceChord", "id": 4, "root": 4, "type": "min"] as NSDictionary)
+    XCTAssertEqual(AlternativesModel.pitches(rows[4]), [64, 67, 71], "Em's own notes")
+    XCTAssertEqual(AlternativesModel.pitches(rows[0]), [67, 71, 74], "G's own notes, not the moved 71 74 79")
+    XCTAssertEqual(AlternativesModel.currentRow(in: try XCTUnwrap(opening.answer),
+                                                chord: AlternativesModel.chord(of: 4, in: moved)), 0)
+    XCTAssertNil(AlternativesModel.swapCommand(index: 0, serial: 3, opening: opening, pressedOn: g, snapshot: moved,
+                                               lineage: "doc-1"), "the chord it already has sends nothing, moved or not")
+  }
+
   func testPreviewIdAndPitches() throws {
     XCTAssertEqual(AlternativesModel.previewId(serial: 3, index: 4), "alt-3-4")
     let row = AlternativeRowJSON(group: .bolder, root: 0, type: "maj", symbol: "C", roman: "I", sentence: "",

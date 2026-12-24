@@ -999,3 +999,35 @@ TEST_CASE("exportClip: a lane listed twice is written twice") {
     CHECK(f.ntrks == 3);
     CHECK(notesOf(f.tracks[1]) == notesOf(f.tracks[2]));
 }
+
+// --- Moved notes ---------------------------------------------------------------------------------------------
+
+TEST_CASE("exportMidi and exportClip: the chords lane carries a chord's moved notes, whole and per section") {
+    DocumentStore store = twoSections();
+    const int bass = addTrackWith(store, {ns(36, 0, 960), ns(41, 7680, 960)}, TrackRole::Bass);
+    store.moveChordNote(3, 1, 1);  // F, 65 69 72: its A an octave up
+    // The note-ons at `tick` on the chords lane of a file, ascending.
+    const auto onsAt = [](const FileTrack& lane, std::uint32_t tick) {
+        std::vector<int> pitches;
+        for (const N& n : notesOf(lane)) {
+            if (n.tick == tick && n.status == 0x90) pitches.push_back(n.pitch);
+        }
+        std::sort(pitches.begin(), pitches.end());
+        return pitches;
+    };
+    struct Case {
+        int section;
+        std::uint32_t tick;  // where F starts, at 480 a beat
+    };
+    for (const Case& c : {Case{-1, 3840}, Case{1, 0}}) {
+        CAPTURE(c.section);
+        const File chords = requireFile(exportMidi(store.doc(), c.section, kBpm));
+        REQUIRE(chords.tracks.size() == 1);
+        CHECK(onsAt(chords.tracks[0], c.tick) == std::vector<int>{65, 72, 81});
+        const ClipSpec lanes{{ClipLane::trackLane(bass), ClipLane::chordsLane()}, false, c.section};
+        const File clip = requireFile(exportClip(store.doc(), lanes, kBpm));
+        REQUIRE(clip.tracks.size() == 3);  // the conductor, the bass, the chords
+        CHECK(onsAt(clip.tracks[1], c.tick) == std::vector<int>{41});
+        CHECK(onsAt(clip.tracks[2], c.tick) == std::vector<int>{65, 72, 81});
+    }
+}
