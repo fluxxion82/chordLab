@@ -54,8 +54,6 @@ struct PianoRollView: View {
         let view = rolls.states[track.id]
         let timing = state.rollTiming ?? RollTiming(snapshot: snapshot)
         let geometry = view.geometry(ticksPerBeat: timing.ticksPerBeat)
-        let playhead = Playhead.beat(transport: state.transport, endBeat: snapshot.endBeat,
-                                     loop: snapshot.progressionLoop)
         // The fit list shows while this editor wants one and the snapshot carries it (fit design F10, F12).
         let fitShowing = state.fitWanted && snapshot.fit != nil
         RollToolbar(trackId: track.id, grid: view.grid, snap: view.snap, mode: view.mode,
@@ -75,8 +73,9 @@ struct PianoRollView: View {
             RollRibbonView(snapshot: snapshot, timing: timing, geometry: geometry, scrollX: view.scroll.x,
                            fitEventId: fitShowing ? snapshot.fit?.eventId : nil)
               .equatable()
-              .overlay(RollMarkersOverlay(geometry: geometry, scrollX: view.scroll.x,
-                                          ticksPerBeat: timing.ticksPerBeat, playheadBeat: playhead))
+              .overlay(RollPlayheadOverlay(playhead: state.playhead, endBeat: snapshot.endBeat,
+                                           loop: snapshot.progressionLoop, geometry: geometry,
+                                           scrollX: view.scroll.x, ticksPerBeat: timing.ticksPerBeat))
           }
           .frame(height: Self.ribbonHeight)
           .background(RollColors.ribbonGround)
@@ -84,7 +83,7 @@ struct PianoRollView: View {
             PianoKeyboardView(geometry: geometry, scrollY: view.scroll.y)
               .overlay(PianoKeyInputView(trackId: track.id, state: state).accessibilityHidden(true))
               .frame(width: Self.keyboardWidth)
-            grid(snapshot: snapshot, view: view, timing: timing, geometry: geometry, playhead: playhead, name: name)
+            grid(snapshot: snapshot, view: view, timing: timing, geometry: geometry, name: name)
           }
         }
         .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius))
@@ -104,7 +103,7 @@ struct PianoRollView: View {
   /// (`RollInputView`) over them, in one frame that is the viewport. The canvas gets the view state without the
   /// insert marker, so a hover that only moves the marker redraws the overlay alone.
   private func grid(snapshot: Snapshot, view: RollViewState, timing: RollTiming, geometry: RollGeometry,
-                    playhead: Double?, name: String) -> some View {
+                    name: String) -> some View {
     var drawn = view
     drawn.editState.insertMarker = nil
     return ZStack(alignment: .topLeading) {
@@ -112,8 +111,9 @@ struct PianoRollView: View {
                       bands: rolls.bands.bands(snapshot: snapshot, geometry: geometry, trackRole: track.role,
                                                display: state.guideDisplay))
         .equatable()
-      RollMarkersOverlay(geometry: geometry, scrollX: view.scroll.x, ticksPerBeat: timing.ticksPerBeat,
-                         playheadBeat: playhead, insertMarker: view.editState.insertMarker)
+      RollPlayheadOverlay(playhead: state.playhead, endBeat: snapshot.endBeat, loop: snapshot.progressionLoop,
+                          geometry: geometry, scrollX: view.scroll.x, ticksPerBeat: timing.ticksPerBeat,
+                          insertMarker: view.editState.insertMarker)
       // The input view covers the grid region only (the overlay beneath takes no events): mouse, wheel, pinch and
       // cursor for this track, into ChordLabState.handleRollPointer and the roll setters.
       RollInputView(trackId: track.id, state: state)
@@ -720,6 +720,26 @@ struct RollMarkersOverlay: View {
     .clipped()
     .allowsHitTesting(false)
     .accessibilityHidden(true)
+  }
+}
+
+/// `RollMarkersOverlay` at the playhead's beat now (`Playhead.beat`): the one view of the roll that observes the
+/// playhead's store, so a transport push moves the line and runs no other body (the roll's toolbar and menus stay
+/// as they are; see `ChordLabState.transport`).
+struct RollPlayheadOverlay: View {
+  @ObservedObject var playhead: PlayheadStore
+  let endBeat: Double
+  let loop: Bool
+  let geometry: RollGeometry
+  let scrollX: CGFloat
+  let ticksPerBeat: Int
+  /// The insert marker's tick (`RollEditState.insertMarker`), nil for none.
+  var insertMarker: Int? = nil
+
+  var body: some View {
+    RollMarkersOverlay(geometry: geometry, scrollX: scrollX, ticksPerBeat: ticksPerBeat,
+                       playheadBeat: Playhead.beat(transport: playhead.transport, endBeat: endBeat, loop: loop),
+                       insertMarker: insertMarker)
   }
 }
 

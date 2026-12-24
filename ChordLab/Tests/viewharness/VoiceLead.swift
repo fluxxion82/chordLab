@@ -190,7 +190,7 @@ extension Harness {
       let drawn = drawnTones(probe).map { "\($0) \(probe.texts["voicing.note.\($0)"] ?? "")" }
       check(drawn == rows.map { "\($0.0) \($0.1)" }, "\(name): the note rows read \(rows) (\(drawn))")
       let explanations = probe.frames.keys.filter { $0.hasPrefix("voicing.explanation.") }
-      let explanation = "voicing.explanation.Voice leading chose these notes; changing a setting below makes the chord manual."
+      let explanation = "voicing.explanation.Voice leading chose these notes; moving one or changing a setting below makes the chord manual."
       check(explanations == (status == "Automatic voicing" ? [explanation] : []), "\(name): the explanation matches the status")
       window.contentView = nil
       window.close()

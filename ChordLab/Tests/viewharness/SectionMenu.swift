@@ -638,9 +638,14 @@ extension Harness {
 /// A pasteboard in memory: the harness never touches the user's.
 final class MemoryPasteboard: ChordPasteboard {
   private(set) var items: [ClipboardItem] = []
-  func clear() { items = [] }
+  private(set) var changeCount = 0
+  func clear() {
+    items = []
+    changeCount += 1
+  }
   func write(_ item: ClipboardItem) -> Bool {
     items.append(item)
+    changeCount += 1
     return true
   }
   func data(forType type: String) -> Data? { items.last { $0.type == type }?.data }
