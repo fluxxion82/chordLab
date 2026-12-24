@@ -3003,6 +3003,19 @@ TEST_CASE("insertChords: refused whole past kMaxChords; exactly kMaxChords is al
     CHECK(store.insertChords(0, {spec(kC, 1.0)}).empty());
 }
 
+TEST_CASE("insertChords: a pasted chord takes the octave of the document it lands in") {
+    ChordSpec inverted = spec(kC, 1.0);
+    inverted.inversion = 1;
+    DocumentStore lower;
+    REQUIRE(lower.shiftProgressionOctave(-1));
+    REQUIRE(lower.shiftProgressionOctave(-1));
+    REQUIRE(lower.insertChords(0, {inverted}).size() == 1);
+    CHECK(voicings(lower.doc()) == std::vector<std::vector<int>>{{40, 43, 48}});
+    DocumentStore fresh;
+    REQUIRE(fresh.insertChords(0, {inverted}).size() == 1);
+    CHECK(voicings(fresh.doc()) == std::vector<std::vector<int>>{{64, 67, 72}});
+}
+
 TEST_CASE("insertChords: refused whole when the id counter cannot hand out one id per chord") {
     DocumentStore store(INT_MAX - 2);
     CHECK(store.insertChords(0, std::vector<ChordSpec>(3, spec(kC, 1.0))).empty());  // would need INT_MAX itself

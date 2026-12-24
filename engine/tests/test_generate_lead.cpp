@@ -424,6 +424,47 @@ TEST_CASE("C -> G: Follow feel, Block plays the voicing's top note an octave up"
     CHECK(lead(cThenG(), LeadPattern::FollowFeel) == Pins{{0, 3840, 79, 100}, {3840, 3840, 86, 100}});
 }
 
+TEST_CASE("Follow feel: the lead follows the progression octave") {
+    // Two steps down: the case above, 24 lower.
+    Document lower = cThenG();
+    lower.progressionOctave = -2;
+    CHECK(lead(lower, LeadPattern::FollowFeel) == Pins{{0, 3840, 55, 100}, {3840, 3840, 62, 100}});
+    // Two steps up, B13's thirteenth (116) has no octave above: the highest note that has one, 105. `rawPins`, since
+    // `lead` asserts the top note plus 12, here 128.
+    Document higher = docOf({ev(1, chordOf(11, "13"), 4.0)});
+    higher.progressionOctave = 2;
+    REQUIRE(voicings(higher).front() == Ints{95, 99, 102, 105, 116});
+    CHECK(rawPins(higher, LeadPattern::FollowFeel, {}, {}) == Pins{{0, 3840, 117, 100}});
+}
+
+TEST_CASE("generateLead: every other pattern writes the same notes whatever the progression octave") {
+    DocumentStore store;
+    store.appendChord(kC, 4.0, 100);
+    store.appendChord(chordOf(9, "min"), 4.0, 100);
+    store.appendChord(chordOf(2, "m7"), 4.0, 90);
+    store.appendChord(chordOf(7, "7"), 8.0, 100);
+    store.setInversion(1, 1);
+    DocumentStore lower = store;
+    REQUIRE(lower.shiftProgressionOctave(-1));
+    REQUIRE(lower.shiftProgressionOctave(-1));
+    REQUIRE(voicings(lower.doc()).front() == Ints{40, 43, 48});
+    const auto notesOf = [](DocumentStore s, LeadPattern pattern) {
+        const int id = s.addTrack(TrackRole::Lead);
+        REQUIRE(s.generateLead(id, pattern, {}));
+        return s.doc().tracks.at(static_cast<std::size_t>(s.findTrackIndex(id))).notes;
+    };
+    for (int i = 0; i < kLeadPatternCount; ++i) {
+        const auto pattern = static_cast<LeadPattern>(i);
+        if (pattern == LeadPattern::FollowFeel) {
+            continue;
+        }
+        CAPTURE(leadPatternName(pattern));
+        const std::vector<TrackNote> expected = notesOf(store, pattern);
+        CHECK_FALSE(expected.empty());
+        CHECK(notesOf(lower, pattern) == expected);
+    }
+}
+
 TEST_CASE("C -> G: Motif, variation 9 (rhythm 1, contour 1); 73 equals 9") {
     // G from its base B4 (71): 71 67 62 67 (D22's rule, from G4: 67 62 67 62).
     const Pins nine{{0, 864, 72, 100},    {1440, 432, 67, 80}, {1920, 864, 64, 90}, {2880, 864, 67, 90},

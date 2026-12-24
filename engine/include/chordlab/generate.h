@@ -413,9 +413,10 @@ constexpr int kLeadSeed = 72;
 
 /// How far above the voicing's top note Follow feel plays (one octave): a note in unison with the chord's top note,
 /// starting with it, would be merged into it by playback (`compilePlayback`) and never heard. Voicings top out at 114
-/// without moved notes and at 126 with them; where the top note an octave up would pass 127, the line plays the
-/// highest of the chord's notes that fits an octave up, or, when none does, the top note an octave down (move a note
-/// design M15). A voicing's notes are of distinct pitch classes, so neither is a note of the chord.
+/// without moved notes or a progression octave above 0, and can reach 127 with them; where the top note an octave up
+/// would pass 127, the line plays the highest of the chord's notes that fits an octave up, or, when none does, the top
+/// note an octave down (move a note design M15). A voicing's notes are of distinct pitch classes, so neither is a note
+/// of the chord.
 constexpr int kFollowFeelOctave = 12;
 
 /// The member of `candidates` nearest `pitch` (D22's `nearest`): the smallest `abs(candidate - pitch)`, an equal

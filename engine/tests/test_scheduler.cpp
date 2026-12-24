@@ -955,6 +955,21 @@ TEST_CASE("scheduler: adopting a new generation mid-playback releases all then c
     CHECK(host.run(2.0 + 512.0 / kSamplesPerBeat, 512, true) == kNone);
 }
 
+TEST_CASE("scheduler: a progression octave change mid-chord releases the old notes and strikes the new ones") {
+    Document doc = documentOf({chord(0, "maj")}, 4.0, 100);
+    doc.progressionOctave = -1;
+    const Compiled lower = compile(doc);  // outlives the snapshot, which borrows its events
+
+    Host host;
+    host.adopt(snapshotOf(cFour(), true, 1));
+    host.run(0.0, 2 * kSamplesPerBeat, true);  // [0, 2): C sounding
+
+    host.adopt(snapshotOf(lower, true, 2));
+    const std::vector<Ev> events = host.run(2.0, 512, true);
+    CAPTURE(describe(events));
+    CHECK(events == std::vector<Ev>{off(0, 60), off(0, 64), off(0, 67), on(0, 48), on(0, 52), on(0, 55)});
+}
+
 TEST_CASE("scheduler: an empty snapshot only releases") {
     Host host;
     host.adopt(snapshotOf(cFour(), true, 1));
