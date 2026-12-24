@@ -38,6 +38,9 @@ struct EngineVoicing {
                                       tones: [1, 0, 2])
   static let auto = EngineVoicing(manual: false, moves: [0, 0, 0], voicing: [60, 64, 67], names: ["C4", "E4", "G4"],
                                   tones: [0, 1, 2])
+  /// D major in the same place, as built.
+  static let dMajor = EngineVoicing(manual: false, moves: [0, 0, 0], voicing: [62, 66, 69], names: ["D4", "F#4", "A4"],
+                                    tones: [0, 1, 2])
   /// G (event 2 of snapshot-contrary, which Contrary set to 71 74 79) with its third moved down: hand-set from the
   /// inversion that sounded.
   static let contraryThirdDown = EngineVoicing(inversion: 1, moves: [0, -1, 0], voicing: [59, 74, 79],
@@ -95,17 +98,21 @@ struct EngineVoicing {
     push()
   }
 
+  /// The document changes at the next revision: event `eventId` becomes what `edit` leaves of it.
+  func change(_ edit: (inout [String: Any]) -> Void) {
+    var events = object["events"] as! [[String: Any]]
+    edit(&events[events.firstIndex { $0["id"] as? Int == eventId }!])
+    object["events"] = events
+    object["revision"] = (object["revision"] as! Int) + 1
+    push()
+  }
+
   private func answer() {
     switch reply {
     case .nothing: break
     case .unchanged: push()
     case .refused: state.applyError(json: Data(#"{"schema":1,"error":"refused"}"#.utf8))
-    case .applied(let voicing):
-      var events = object["events"] as! [[String: Any]]
-      voicing.write(into: &events[events.firstIndex { $0["id"] as? Int == eventId }!])
-      object["events"] = events
-      object["revision"] = (object["revision"] as! Int) + 1
-      push()
+    case .applied(let voicing): change { voicing.write(into: &$0) }
     }
   }
 }
@@ -292,9 +299,118 @@ extension Harness {
   }
 
   func checkVoicingRowsActions() {
+    checkVoicingOpening()
     checkVoicingMoveAcross()
+    checkVoicingFastMoves()
+    checkVoicingFollowMidHold()
+    checkVoicingChordChangedUnderRow()
     checkVoicingOtherDocument()
     for c in Self.voicingCases { checkVoicingHeard(c) }
+  }
+
+  /// The badge's and the block menu's opening (`VoicingActions.open`) on chord 5: over the document its control was drawn
+  /// for it selects the chord, unless it is selected, and opens; over another it sends and opens nothing, and nothing
+  /// opens either when the selection's own answer brings the other document.
+  private func checkVoicingOpening() {
+    let select = Self.stamped(["cmd": "selectEvent", "id": 5])
+    for (what, selection, expected) in [("outside the selection", [1], [select]), ("in the selection", [4, 5], [])] {
+      let rig = VoicingRig(self, "snapshot-moved-notes.json", eventId: 5) { object in
+        object["selectedEventIds"] = selection
+        object["selectedEventId"] = selection[0]
+      }
+      var opening: VoicingOpening?
+      let sent = messages(rig.shell) { opening = VoicingActions.open(eventId: 5, drawn: "doc-1", state: rig.state) }
+      check(opening == VoicingOpening(eventId: 5, lineage: "doc-1")
+              && sent.map { Self.canonical($0.json) } == expected.map(Self.canonical),
+            "chord 5 \(what), drawn for doc-1: opens on doc-1 after \(expected.count) selection (\(Self.describe(sent)))")
+      rig.load("doc-2")
+      let stale = messages(rig.shell) { opening = VoicingActions.open(eventId: 5, drawn: "doc-1", state: rig.state) }
+      check(opening == nil && stale.isEmpty,
+            "chord 5 \(what), drawn for doc-1 over doc-2: opens and sends nothing (\(Self.describe(stale)))")
+      opening = VoicingActions.open(eventId: 5, drawn: "doc-2", state: rig.state)
+      check(opening == VoicingOpening(eventId: 5, lineage: "doc-2"), "chord 5 \(what), drawn for doc-2: opens on doc-2")
+    }
+    let rig = VoicingRig(self, "snapshot-moved-notes.json", eventId: 5) { object in
+      object["selectedEventIds"] = [1]
+      object["selectedEventId"] = 1
+    }
+    rig.shell.onCommand = { _ in rig.load("doc-2") }
+    var opening: VoicingOpening?
+    let sent = messages(rig.shell) { opening = VoicingActions.open(eventId: 5, drawn: "doc-1", state: rig.state) }
+    check(opening == nil && Self.isOnly(sent, select) && rig.state.clipboardToken == "doc-2",
+          "a selection answered with doc-2 opens nothing (\(Self.describe(sent)))")
+  }
+
+  /// A preview message as "start 1" or "stop 1", in the order the shell got them.
+  private func previewOrder(_ shell: ShellStub) -> [String] {
+    shell.sent.filter { $0.tag == kMsgTagPreview }.map { message in
+      let what = (message.json?["on"] as? Bool).map { $0 ? "start" : "stop" } ?? "extend"
+      return "\(what) \(message.json?["id"] as? Int ?? -1)"
+    }
+  }
+
+  /// Two moves of the third in quick succession, each applied: the second hold ends the first, and the first's release,
+  /// due while the second sounds, leaves it alone. The main thread sleeps between the moves, so that release cannot run
+  /// before the second move however busy the Mac is, and the look between the two releases is ordered by its deadline.
+  private func checkVoicingFastMoves() {
+    let rig = VoicingRig(self, "snapshot-moved-notes.json", eventId: 5)
+    guard let row = rig.row(1) else { return check(false, "the third has a row") }
+    rig.reply = .applied(.thirdHome)
+    VoicingActions.move(row, up: true, eventId: 5, drawn: "doc-1", state: rig.state)
+    Thread.sleep(forTimeInterval: 0.3)
+    rig.reply = .applied(.thirdUp)
+    let second = DispatchTime.now()
+    VoicingActions.move(row, up: true, eventId: 5, drawn: "doc-1", state: rig.state)
+    let ids = previewIds(rig.shell).starts
+    guard ids.count == 2, ids[0] != ids[1] else { return check(false, "two moves start two holds (\(ids))") }
+    let moved = ["start \(ids[0])", "stop \(ids[0])", "start \(ids[1])"]
+    check(previewOrder(rig.shell) == moved,
+          "two quick moves: the first hold stops before the second starts (\(previewOrder(rig.shell)))")
+    // 0.2 s or more after the first hold's deadline, 0.1 s or more before the second's.
+    var between: [String]?
+    DispatchQueue.main.asyncAfter(deadline: second + VoicingRows.hearSeconds - 0.1) {
+      MainActor.assumeIsolated { between = self.previewOrder(rig.shell) }
+    }
+    passMainQueue(VoicingRows.hearSeconds + 0.2)
+    check(between == moved, "past the first hold's deadline the second still sounds (\(between ?? []))")
+    check(previewOrder(rig.shell) == moved + ["stop \(ids[1])"],
+          "the second hold stops once, at its own deadline (\(previewOrder(rig.shell)))")
+  }
+
+  /// This instance starts following another ChordLab while a moved chord sounds: the hold ends there, once.
+  private func checkVoicingFollowMidHold() {
+    let rig = VoicingRig(self, "snapshot-moved-notes.json", eventId: 5)
+    guard let row = rig.row(1) else { return check(false, "the third has a row") }
+    rig.reply = .applied(.thirdHome)
+    VoicingActions.move(row, up: true, eventId: 5, drawn: "doc-1", state: rig.state)
+    let started = previewOrder(rig.shell)
+    rig.state.applyLinkState(json: Scenario.follower(self, status: "playing"))
+    let id = previewIds(rig.shell).starts.first ?? -1
+    let followed = previewOrder(rig.shell)
+    check(started == ["start \(id)"] && followed == ["start \(id)", "stop \(id)"],
+          "following in the middle of a hold stops it (\(started), then \(followed))")
+    passMainQueue(VoicingRows.hearSeconds + 0.2)
+    check(previewOrder(rig.shell) == followed, "its own deadline then sends no second stop (\(previewOrder(rig.shell)))")
+  }
+
+  /// The same event becomes D major in the same document (an undo) after C's rows were drawn: none of them moves a note
+  /// of D, and D's own do.
+  private func checkVoicingChordChangedUnderRow() {
+    let rig = VoicingRig(self, "snapshot-moved-notes.json", eventId: 5)
+    let drawn = rig.event.map(VoicingRows.rows) ?? []
+    rig.change { event in
+      event["root"] = 2
+      event["symbol"] = "D"
+      EngineVoicing.dMajor.write(into: &event)
+    }
+    let stale = messages(rig.shell) {
+      for row in drawn { VoicingActions.move(row, up: true, eventId: 5, drawn: "doc-1", state: rig.state) }
+    }
+    check(drawn.count == 3 && stale.isEmpty, "C's rows over D send nothing (\(Self.describe(stale)))")
+    guard let row = rig.row(1) else { return check(false, "D's third has a row") }
+    let current = messages(rig.shell) { VoicingActions.move(row, up: true, eventId: 5, drawn: "doc-1", state: rig.state) }
+    check(Self.isOnly(current, Self.stamped(["cmd": "moveChordNote", "id": 5, "tone": 1, "direction": 1])),
+          "D's own third moves (\(Self.describe(current)))")
   }
 
   /// Three moves up at one place: the third goes home, then up past the fifth, then no further. The row to move is read
@@ -306,9 +422,10 @@ extension Harness {
     let probe = popover.probe
     let g = DrawnNoteRow(2, "G4"), c = DrawnNoteRow(0, "C4")
     checkNoteRows(popover, [g, DrawnNoteRow(1, "E3 down", down: "off"), c], "third down")
-    guard let button = probe.frames["voicing.note.1.up"], let drawn = popover.view.openedOn else {
+    guard let button = probe.frames["voicing.note.1.up"] else {
       return check(false, "the third's up button was laid out")
     }
+    let drawn = popover.view.openedOn
     let place = CGPoint(x: button.midX, y: button.midY)
     func tonesAtPlace() -> [Int] {
       drawnTones(probe).filter { probe.frames["voicing.note.\($0).up"]?.contains(place) == true }
@@ -340,8 +457,8 @@ extension Harness {
     rig.reply = .unchanged
     guard let last = rig.row(1), let firstRow else { return check(false, "the third still has a row") }
     for (what, row) in [("as drawn now", last), ("as drawn at first", firstRow)] {
-      let sent = commands(rig.shell) { VoicingActions.move(row, up: true, eventId: 5, drawn: drawn, state: rig.state) }
-      check(sent.isEmpty, "a third move up, the row \(what), sends nothing (\(commandNames(sent)))")
+      let sent = messages(rig.shell) { VoicingActions.move(row, up: true, eventId: 5, drawn: drawn, state: rig.state) }
+      check(sent.isEmpty, "a third move up, the row \(what), sends nothing (\(Self.describe(sent)))")
     }
     writeVoicing(popover, "third-up")
     passMainQueue(VoicingRows.hearSeconds + 0.1)
@@ -358,7 +475,7 @@ extension Harness {
     check(rig.state.clipboardToken == "doc-2" && popover.view.openedOn == "doc-1" && drawnTones(popover.probe).count == 3,
           "the popover opened on doc-1 still draws chord 5's three rows over doc-2")
     for c in Self.voicingCases {
-      let stale = messages(rig.shell) { c.run(rig, popover.view.openedOn ?? "") }
+      let stale = messages(rig.shell) { c.run(rig, popover.view.openedOn) }
       check(stale.isEmpty, "\(c.name) drawn for doc-1 sends nothing over doc-2 (\(Self.describe(stale)))")
       let current = messages(rig.shell) { c.run(rig, "doc-2") }
       check(Self.isOnly(current, Self.stamped(c.command, lineage: "doc-2")),
@@ -428,9 +545,9 @@ extension Harness {
           "a chord voice leading chose says so, with the explanation (\(explanations()))")
     checkNoteRows(popover, [DrawnNoteRow(0, "G5"), DrawnNoteRow(2, "D5"), DrawnNoteRow(1, "B4")], "automatic")
     let tall = popover.container?.height ?? 0
-    guard let row = rig.row(1), let drawn = popover.view.openedOn else { return check(false, "G's third has a row") }
+    guard let row = rig.row(1) else { return check(false, "G's third has a row") }
     rig.reply = .applied(.contraryThirdDown)
-    let sent = commands(rig.shell) { VoicingActions.move(row, up: false, eventId: 2, drawn: drawn, state: rig.state) }
+    let sent = commands(rig.shell) { VoicingActions.move(row, up: false, eventId: 2, drawn: popover.view.openedOn, state: rig.state) }
     check(sent.count == 1 && Self.canonical(sent.first)
             == Self.canonical(Self.stamped(["cmd": "moveChordNote", "id": 2, "tone": 1, "direction": -1])),
           "the move sends one moveChordNote of tone 1, down (\(sent.map(Self.canonical)))")
@@ -475,8 +592,10 @@ extension Harness {
           check(false, "\(name): row \(row.tone), its name and its buttons were measured")
           continue
         }
-        // The row's spacing is 6 and its spacer at least 12: with less room than this the name wraps or is cut.
-        let needed = whole.width + (row.text.contains(" ") ? 6 + arrow.width : 0) + 6 + 12 + 6
+        // With less room than this the name wraps or is cut.
+        let spacing = VoicingPopoverView.noteSpacing
+        let needed = whole.width + (row.text.contains(" ") ? spacing + arrow.width : 0)
+          + spacing + VoicingPopoverView.noteMinGap + spacing
         let room = down.minX - frame.minX
         check(needed <= room && whole.height <= frame.height + 0.5,
               "\(name): \"\(row.text)\" is not cut (needs \(needed) x \(whole.height), has \(room) x \(frame.height))")
@@ -490,9 +609,9 @@ extension Harness {
     let size = CGSize(width: 600, height: 900)
     let root = VStack(alignment: .leading) {
       ForEach(names.indices, id: \.self) { i in
-        Text(names[i]).font(.body.monospacedDigit()).fixedSize().probeFrame("name.\(i)")
+        Text(names[i]).font(VoicingPopoverView.noteFont).fixedSize().probeFrame("name.\(i)")
       }
-      Image(systemName: "arrow.down").font(.caption2).fixedSize().probeFrame("arrow")
+      Image(systemName: "arrow.down").font(VoicingPopoverView.noteArrowFont).fixedSize().probeFrame("arrow")
     }
     .dynamicTypeSize(dynamicType)
     .environment(\.frameProbe, probe)

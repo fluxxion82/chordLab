@@ -174,7 +174,7 @@ extension Harness {
       let probe = FrameProbe()
       let size = CGSize(width: 640, height: 280)
       let root = HStack(alignment: .top, spacing: 20) {
-        VoicingPopoverView(eventId: event.id)
+        VoicingPopoverView(eventId: event.id, openedOn: state.clipboardToken)
         BlockDetailView(event: event, snapshot: state.snapshot)
       }
       .environmentObject(state)

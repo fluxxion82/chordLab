@@ -15,25 +15,28 @@ struct VoicingPopoverView: View {
   @EnvironmentObject var state: ChordLabState
   let eventId: Int
   /// The document lineage the popover was opened on (`VoicingActions`' `drawn`), so its controls stay those of that
-  /// document while it closes over another; nil reads the lineage current at each draw.
-  var openedOn: String? = nil
+  /// document while it closes over another.
+  let openedOn: String
 
-  private var drawn: String { openedOn ?? state.clipboardToken }
+  /// A note row's fonts and spacing: between its parts, and the least gap between the name (and arrow) and the buttons.
+  static let noteFont = Font.body.monospacedDigit()
+  static let noteArrowFont = Font.caption2
+  static let noteSpacing: CGFloat = 6
+  static let noteMinGap: CGFloat = 12
 
   private var event: EventJSON? { state.snapshot?.events.first { $0.id == eventId } }
 
-  private func inversion(drawn: String) -> Binding<Int> {
+  private var inversion: Binding<Int> {
     Binding(get: { event?.inversion ?? 0 },
-            set: { VoicingActions.setInversion($0, eventId: eventId, drawn: drawn, state: state) })
+            set: { VoicingActions.setInversion($0, eventId: eventId, drawn: openedOn, state: state) })
   }
 
-  private func octave(drawn: String) -> Binding<Int> {
+  private var octave: Binding<Int> {
     Binding(get: { event?.octave ?? 0 },
-            set: { VoicingActions.setOctave($0, eventId: eventId, drawn: drawn, state: state) })
+            set: { VoicingActions.setOctave($0, eventId: eventId, drawn: openedOn, state: state) })
   }
 
   var body: some View {
-    let drawn = self.drawn   // read now, as the controls are drawn, not when one is clicked
     VStack(alignment: .leading, spacing: 10) {
       if let event = event {
         let manual = event.manualVoicing ?? false
@@ -52,7 +55,7 @@ struct VoicingPopoverView: View {
           Text(HarmonyText.voicingText(event.voicing, names: event.voicingNames)).font(.body.monospacedDigit())
         } else {
           VStack(alignment: .leading, spacing: 2) {
-            ForEach(rows) { noteRow($0, drawn: drawn) }
+            ForEach(rows) { noteRow($0) }
           }
         }
         if !storedSounds {
@@ -66,20 +69,20 @@ struct VoicingPopoverView: View {
         let inversionLabel = storedSounds ? HarmonyText.inversionLabel(event.inversion ?? 0, bass: event.voicing.first,
                                                                         bassName: event.voicingNames?.first)
                                           : "Manual inversion \(event.inversion ?? 0)"
-        Stepper(value: inversion(drawn: drawn), in: 0...maxInversion) {
+        Stepper(value: inversion, in: 0...maxInversion) {
           Text(inversionLabel)
             .font(.body.monospacedDigit())
             .probeFrame("voicing.inversion.\(inversionLabel)")
         }
         .accessibilityLabel(storedSounds ? "Inversion" : "Manual inversion")
         let octaveLabel = (storedSounds ? "" : "Manual ") + HarmonyText.octaveLabel(event.octave ?? 0)
-        Stepper(value: octave(drawn: drawn), in: -1...1) {
+        Stepper(value: octave, in: -1...1) {
           Text(octaveLabel)
             .font(.body.monospacedDigit())
             .probeFrame("voicing.octave.\(octaveLabel)")
         }
         .accessibilityLabel(storedSounds ? "Octave" : "Manual octave")
-        Button("Auto") { VoicingActions.auto(eventId: eventId, drawn: drawn, state: state) }
+        Button("Auto") { VoicingActions.auto(eventId: eventId, drawn: openedOn, state: state) }
           .disabled(!VoicingReset.isAvailable(manual: manual, inversion: event.inversion, octave: event.octave))
           .help("Reset the inversion and octave, put moved notes back and clear the manual voicing")
           .accessibilityLabel("Reset to automatic voicing")
@@ -93,25 +96,25 @@ struct VoicingPopoverView: View {
 
   /// One note (M10, M11): its name, a small arrow when it is moved, and the two buttons, down then up, each disabled
   /// at its limit.
-  private func noteRow(_ row: VoicingRow, drawn: String) -> some View {
-    HStack(spacing: 6) {
-      Text(row.name).font(.body.monospacedDigit())
+  private func noteRow(_ row: VoicingRow) -> some View {
+    HStack(spacing: Self.noteSpacing) {
+      Text(row.name).font(Self.noteFont)
       if row.move != 0 {
         Image(systemName: row.move > 0 ? "arrow.up" : "arrow.down")
-          .font(.caption2).foregroundStyle(.secondary)
+          .font(Self.noteArrowFont).foregroundStyle(.secondary)
           .accessibilityHidden(true)   // the buttons' value says it
       }
-      Spacer(minLength: 12)
-      moveButton(row, up: false, drawn: drawn)
-      moveButton(row, up: true, drawn: drawn)
+      Spacer(minLength: Self.noteMinGap)
+      moveButton(row, up: false)
+      moveButton(row, up: true)
     }
     .probeFrame("voicing.note.\(row.tone)", text: row.name + (row.move > 0 ? " up" : row.move < 0 ? " down" : ""))
   }
 
-  private func moveButton(_ row: VoicingRow, up: Bool, drawn: String) -> some View {
+  private func moveButton(_ row: VoicingRow, up: Bool) -> some View {
     let enabled = up ? row.canMoveUp : row.canMoveDown
     let label = up ? row.upLabel : row.downLabel
-    return Button { VoicingActions.move(row, up: up, eventId: eventId, drawn: drawn, state: state) } label: {
+    return Button { VoicingActions.move(row, up: up, eventId: eventId, drawn: openedOn, state: state) } label: {
       Image(systemName: up ? "arrow.up" : "arrow.down")
         .frame(minWidth: 22, minHeight: 18)
         .contentShape(Rectangle())

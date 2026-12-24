@@ -181,13 +181,17 @@ enum ClipboardChords {
   /// a longer one whole.
   static let maxCommandBytes = 1_048_576
 
+  /// The most chords the engine's document holds (`kMaxChords`, engine/include/chordlab/document.h).
+  static let maxChords = 256
+
   /// Whether the engine would read the paste of `chords`: the bytes `ChordLabState.send(command:)` sends for their
   /// `insertChords` (`EditorMessage.data`), stamps included (`"schema": 1` and the lineage), are within
-  /// `maxCommandBytes`. The two parts a later paste may write differently are taken at their longest: the index at the
-  /// engine's 256 chords (three digits), and the lineage as `token`, which a state load replaces by another UUID of
-  /// the same length (`ClipboardToken`; a fresh UUID stands in for none).
+  /// `maxCommandBytes`. The two parts a later paste may write differently are taken at their longest: the index as the
+  /// largest these chords can be pasted at (after as many as leave them room in `maxChords`), and the lineage as `token`,
+  /// which a state load replaces by another UUID of the same length (`ClipboardToken`; a fresh UUID stands in for none).
   private static func pastesBack(_ chords: [ClipChord], token: String?) -> Bool {
-    let command = CommandLineage.stamp(insertCommand(chords, at: 256), token: ClipboardToken.resolve(token))
+    let command = CommandLineage.stamp(insertCommand(chords, at: max(0, maxChords - chords.count)),
+                                       token: ClipboardToken.resolve(token))
     guard let data = EditorMessage.data(command) else { return false }
     return data.count <= maxCommandBytes
   }

@@ -87,6 +87,38 @@ final class VoicingRowsTests: XCTestCase {
     for event in older.events { XCTAssertEqual(VoicingRows.rows(of: event), [], event.symbol) }
   }
 
+  func testNumbersOutOfRangeGiveNoRows() {
+    func count(_ voicing: [Int], _ moves: [Int]) -> Int {
+      VoicingRows.rows(of: event(voicing: voicing, names: ["C4", "E4", "G4"], tones: [0, 1, 2], moves: moves)).count
+    }
+    XCTAssertEqual(count([0, 64, 127], [-1, 0, 1]), 3, "the ends of both ranges")
+    for move in [2, -2, Int.max, Int.min] { XCTAssertEqual(count([60, 64, 67], [0, move, 0]), 0, "a move of \(move)") }
+    for pitch in [-1, 128, Int.max, Int.min] { XCTAssertEqual(count([60, pitch, 67], [0, -1, 1]), 0, "a pitch of \(pitch)") }
+  }
+
+  // MARK: - The row a button acts on
+
+  /// Two quick moves up of one note, both from the row drawn at first: the note is found home, then an octave up.
+  func testARowFindsItsNoteAgainAfterMoves() throws {
+    let down = event(voicing: [52, 60, 67], names: ["E3", "C4", "G4"], tones: [1, 0, 2], moves: [0, -1, 0])
+    let home = event(voicing: [60, 64, 67], names: ["C4", "E4", "G4"], tones: [0, 1, 2], moves: [0, 0, 0])
+    let up = event(voicing: [60, 67, 76], names: ["C4", "G4", "E5"], tones: [0, 2, 1], moves: [0, 1, 0])
+    let drawn = try XCTUnwrap(VoicingRows.rows(of: down).first { $0.tone == 1 })
+    XCTAssertEqual([down, home, up].map { VoicingRows.current(drawn, in: $0)?.name }, ["E3", "E4", "E5"])
+    XCTAssertEqual([down, home, up].map { VoicingRows.current(drawn, in: $0)?.canMoveUp }, [true, true, false])
+  }
+
+  /// The event turned from C into D under the row (an undo): its tone 1 is an F sharp, not the E drawn.
+  func testARowFindsNothingOnceTheChordChanged() throws {
+    let c = event(voicing: [60, 64, 67], names: ["C4", "E4", "G4"], tones: [0, 1, 2], moves: [0, 0, 0])
+    let d = event(voicing: [62, 66, 69], names: ["D4", "F#4", "A4"], tones: [0, 1, 2], moves: [0, 0, 0])
+    let power = event(voicing: [60, 67], names: ["C4", "G4"], tones: [0, 1], moves: [0, 0])
+    let rows = VoicingRows.rows(of: c)
+    XCTAssertEqual(rows.compactMap { VoicingRows.current($0, in: d) }, [])
+    XCTAssertEqual(rows.compactMap { VoicingRows.current($0, in: power)?.name }, ["C4"], "only the root is the same note")
+    XCTAssertEqual(rows.compactMap { VoicingRows.current($0, in: c) }, rows)
+  }
+
   // MARK: - Texts
 
   func testTheLabelsSpeakTheNoteAsSpelled() throws {

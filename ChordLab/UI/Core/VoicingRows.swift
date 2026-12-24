@@ -41,16 +41,25 @@ enum VoicingRows {
   /// One row per sounding note of `event`, ordered by where the note sits with no moves (its pitch less 12 per octave
   /// moved), the highest first: a row keeps its place when its note moves past another. Empty when the snapshot lacks
   /// `voicingTones`, `toneMoves` or `voicingNames` (an older plug-in build), or when they do not line up with `voicing`:
-  /// one name and one tone per note, every chord tone sounding exactly once.
+  /// one name and one tone per note, every chord tone sounding exactly once. Empty too when a move is outside -1...1 or a
+  /// pitch outside 0...127, which no engine sends.
   static func rows(of event: EventJSON) -> [VoicingRow] {
     guard let tones = event.voicingTones, let moves = event.toneMoves, let names = event.voicingNames,
           tones.count == event.voicing.count, names.count == event.voicing.count,
-          tones.sorted() == Array(moves.indices) else { return [] }
+          tones.sorted() == Array(moves.indices), moves.allSatisfy((-1...1).contains),
+          event.voicing.allSatisfy((0...127).contains) else { return [] }
     return event.voicing.indices.map { i in
       VoicingRow(tone: tones[i], pitch: event.voicing[i], name: ChordSymbol.glyphs(names[i]),
                  spokenName: ChordSymbol.spokenNote(names[i]), move: moves[tones[i]])
     }
     .sorted { $0.pitch - 12 * $0.move > $1.pitch - 12 * $1.move }
+  }
+
+  /// The row of `row`'s note in `event` as the snapshot shows it now: the same chord tone, sounding the same note name
+  /// (pitches a whole number of octaves apart, so a note moved since `row` was drawn is still found); nil when there is
+  /// none, as when the event's chord has changed under the row.
+  static func current(_ row: VoicingRow, in event: EventJSON) -> VoicingRow? {
+    rows(of: event).first { $0.tone == row.tone && ($0.pitch - row.pitch) % 12 == 0 }
   }
 
   /// `moveChordNote`: the note of `row` in event `eventId` one octave up or down (one undo step; json_api.h).
