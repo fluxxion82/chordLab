@@ -142,6 +142,13 @@ enum Playhead {
     if loop { return transport.ppq.truncatingRemainder(dividingBy: endBeat) }
     return transport.ppq < endBeat ? transport.ppq : nil
   }
+
+  /// Whether the playhead at `beat` is inside the chord that starts at `startBeat` and lasts `lengthBeats` (the
+  /// strip draws that block brighter): from its first beat up to, not including, its end; never with no playhead.
+  static func isSounding(beat: Double?, startBeat: Double, lengthBeats: Double) -> Bool {
+    guard let beat else { return false }
+    return beat >= startBeat && beat < startBeat + lengthBeats
+  }
 }
 
 /// How a note is drawn (tracks design D14: "notes as rounded rectangles in the track colour with opacity by

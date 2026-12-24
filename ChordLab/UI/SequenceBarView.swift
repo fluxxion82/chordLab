@@ -58,12 +58,16 @@ import SwiftUI
 /// plug-in build) nothing is drawn there.
 /// Undo/redo are the key bar's buttons, and ⌘Z / ⇧⌘Z through the key routes.
 ///
-/// The playhead (`state.transport`, ~15 Hz from the plug-in) is a 2-pt line at the position's beat, folded
+/// The playhead (`state.playhead`, ~15 Hz from the plug-in) is a 2-pt line at the position's beat, folded
 /// into the progression when it loops; the block sounding there is drawn brighter. Hidden while the
 /// progression is not playing (transport stopped or Follow Live off), before beat 0, with no progression,
-/// or past the end when the loop is off.
+/// or past the end when the loop is off. Both are small views of their own (`StripPlayhead`, `StripSoundingFill`)
+/// that observe the playhead's store: this view's body must not run on a push, or a block's open menu is built
+/// anew fifteen times a second and its submenus never open.
 struct SequenceBarView: View {
   @EnvironmentObject var state: ChordLabState
+  /// The harness's probe (nil in the plug-in): `block` reports each run to it.
+  @Environment(\.frameProbe) private var probe
   @AppStorage(LabelMode.storageKey) private var labelMode = LabelMode.defaultMode
 
   static let pxPerBeat: CGFloat = 24
@@ -136,11 +140,10 @@ struct SequenceBarView: View {
   private var selection: [Int] { state.snapshot?.selection ?? [] }
   private var selectedEventId: Int? { state.snapshot?.selectedEventId }
 
-  /// The beat the playhead sits at, or nil when it is hidden (`Playhead.beat`, the rule the piano roll shares).
-  private var playheadBeat: Double? {
-    guard let snapshot = state.snapshot else { return nil }
-    return Playhead.beat(transport: state.transport, endBeat: snapshot.endBeat, loop: snapshot.progressionLoop)
-  }
+  /// The progression's end and loop, what `Playhead.beat` folds the transport's position with (no snapshot: no
+  /// progression, so no playhead).
+  private var endBeat: Double { state.snapshot?.endBeat ?? 0 }
+  private var loops: Bool { state.snapshot?.progressionLoop ?? false }
 
   var body: some View {
     GeometryReader { geometry in
@@ -200,15 +203,9 @@ struct SequenceBarView: View {
               }
               ruler(width: contentWidth, endX: layout.endX)
             }
-            if let beat = playheadBeat {
-              Rectangle()
-                .fill(Color.white)
-                .frame(width: 2, height: SectionsHeaderView.height + Self.curveHeight + Self.blockHeight + Self.rulerHeight
-                                         + 3 * Self.rowSpacing)
-                .offset(x: SequenceGeometry.x(ofBeat: beat, pxPerBeat: Self.pxPerBeat) - 1)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
+            StripPlayhead(playhead: state.playhead, endBeat: endBeat, loop: loops,
+                          height: SectionsHeaderView.height + Self.curveHeight + Self.blockHeight + Self.rulerHeight
+                                  + 3 * Self.rowSpacing)
           }
           .padding(.vertical, 6)
           .padding(.horizontal, Self.sidePadding)
@@ -308,22 +305,21 @@ struct SequenceBarView: View {
   /// One block, exactly `frame.width` wide: the hairline between neighbours is inset inside that frame,
   /// never added to it, so the HStack lands every block where the layout says.
   private func block(_ event: EventJSON, frame: SequenceGeometry.BlockFrame) -> some View {
+    probe?.ran("strip.block")
     let color = PaletteCellView.color(family: event.family ?? "Other")
     let filled = (event.outOfKey ?? []).isEmpty
     let selected = selection.contains(event.id)
     let isAnchor = selectedEventId == event.id
     let moving = move?.id == event.id
     let offset = moving ? (move?.offset ?? 0) : 0
-    let sounding = playheadBeat.map { $0 >= event.startBeat && $0 < event.startBeat + event.lengthBeats } ?? false
     return ZStack {
       if filled {
         RoundedRectangle(cornerRadius: Self.cornerRadius).fill(color)
       } else {
         RoundedRectangle(cornerRadius: Self.cornerRadius).strokeBorder(color, lineWidth: 2)
       }
-      if sounding {
-        RoundedRectangle(cornerRadius: Self.cornerRadius).fill(Color.white.opacity(filled ? 0.25 : 0.15))
-      }
+      StripSoundingFill(playhead: state.playhead, endBeat: endBeat, loop: loops, eventId: event.id,
+                        startBeat: event.startBeat, lengthBeats: event.lengthBeats, opacity: filled ? 0.25 : 0.15)
       if selected {
         RoundedRectangle(cornerRadius: Self.cornerRadius)
           .strokeBorder(Color.white.opacity(isAnchor ? 1 : Self.groupRingOpacity), lineWidth: 2)
@@ -730,5 +726,46 @@ struct SequenceBarView_Previews: PreviewProvider {
   static var previews: some View {
     SequenceBarView().environmentObject(ChordLabState(numParams: kNumParams))
       .padding().background(PaletteView.background).frame(width: 900)
+  }
+}
+
+/// The strip's playhead: a 2-pt white line at the transport's beat (`Playhead.beat`), over the strip's rows. The one
+/// view of the line that observes the playhead's store, so a push moves it and runs no other body.
+private struct StripPlayhead: View {
+  @ObservedObject var playhead: PlayheadStore
+  let endBeat: Double
+  let loop: Bool
+  let height: CGFloat
+
+  var body: some View {
+    if let beat = Playhead.beat(transport: playhead.transport, endBeat: endBeat, loop: loop) {
+      Rectangle()
+        .fill(Color.white)
+        .frame(width: 2, height: height)
+        .probeFrame("strip.playhead")
+        .offset(x: SequenceGeometry.x(ofBeat: beat, pxPerBeat: SequenceBarView.pxPerBeat) - 1)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+  }
+}
+
+/// The brighter fill of the block the playhead is in (`Playhead.isSounding`), inside the block between its colour
+/// and its ring and labels. It observes the playhead's store itself, so the block around it is not drawn again.
+private struct StripSoundingFill: View {
+  @ObservedObject var playhead: PlayheadStore
+  let endBeat: Double
+  let loop: Bool
+  let eventId: Int
+  let startBeat: Double
+  let lengthBeats: Double
+  let opacity: Double
+
+  var body: some View {
+    if Playhead.isSounding(beat: Playhead.beat(transport: playhead.transport, endBeat: endBeat, loop: loop),
+                           startBeat: startBeat, lengthBeats: lengthBeats) {
+      RoundedRectangle(cornerRadius: SequenceBarView.cornerRadius).fill(Color.white.opacity(opacity))
+        .probeFrame("strip.sounding.\(eventId)")
+    }
   }
 }

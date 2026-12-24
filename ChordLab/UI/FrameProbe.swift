@@ -12,6 +12,12 @@ final class FrameProbe {
   /// view that leaves the layout drops it with its frame.
   private(set) var texts: [String: String] = [:]
 
+  /// How often the code marked `ran(name)` has run (a function a view's body calls: the harness counts on it that a
+  /// playhead push does not build the strip's blocks, and their menus, again).
+  private(set) var runs: [String: Int] = [:]
+
+  func ran(_ name: String) { runs[name, default: 0] += 1 }
+
   /// Which view reported each name last (one view's leaving never drops another's frame of the same name).
   private var owners: [String: UUID] = [:]
 
@@ -28,6 +34,7 @@ final class FrameProbe {
     frames = [:]
     texts = [:]
     owners = [:]
+    runs = [:]
   }
 
   /// The view `owner` named `name` left the layout (another `ViewThatFits` candidate was chosen): its frame no longer

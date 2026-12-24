@@ -72,14 +72,29 @@ public typealias MIDIVelocity = UInt8
     EditorHosting.install(ContentView().environmentObject(state), in: self)
   }
 
+  /// While the editor is on screen: asks the state twice a second whether the pasteboard changed
+  /// (`ChordLabState.notePasteboardChange`), so a chord's Paste after follows a copy made in another ChordLab or
+  /// another app. In the default run loop mode only: it does not fire while a menu is open.
+  private var pasteboardWatch: Timer?
+
   override func viewDidAppear() {
     super.viewDidAppear()
     keyRouter.install()
+    state.notePasteboardChange()
+    pasteboardWatch?.invalidate()
+    pasteboardWatch = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] timer in
+      // The run loop keeps a repeating timer until it is invalidated: one whose editor went without disappearing
+      // (a host that releases the controller with its view still in place) ends itself here.
+      guard let self else { return timer.invalidate() }
+      MainActor.assumeIsolated { self.state.notePasteboardChange() }
+    }
   }
 
   override func viewDidDisappear() {
     super.viewDidDisappear()
     keyRouter.remove()
+    pasteboardWatch?.invalidate()
+    pasteboardWatch = nil
     state.tearDownSuggestions()   // the editor closing: every Presets opening ends with its suggestions (presets that follow D19)
     state.tearDownAlternatives()  // and the block's alternatives list with its held row (try another chord D17)
   }

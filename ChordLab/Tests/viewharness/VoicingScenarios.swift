@@ -538,7 +538,7 @@ extension Harness {
     let rig = VoicingRig(self, "snapshot-contrary.json", eventId: 2)
     let popover = voicingPopover(rig.state, eventId: 2)
     defer { popover.window.close() }
-    let explanation = "voicing.explanation.Voice leading chose these notes; changing a setting below makes the chord manual."
+    let explanation = "voicing.explanation.Voice leading chose these notes; moving one or changing a setting below makes the chord manual."
     func explanations() -> [String] { popover.probe.frames.keys.filter { $0.hasPrefix("voicing.explanation.") } }
     writeVoicing(popover, "automatic")
     check(popover.probe.frames["voicing.status.Automatic voicing"] != nil && explanations() == [explanation],
