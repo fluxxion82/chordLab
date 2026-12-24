@@ -96,6 +96,24 @@ final class VoicingRowsTests: XCTestCase {
     for pitch in [-1, 128, Int.max, Int.min] { XCTAssertEqual(count([60, pitch, 67], [0, -1, 1]), 0, "a pitch of \(pitch)") }
   }
 
+  /// A note that would pass the MIDI range does not move (progression octave plan, Task 2), so its button greys. The last
+  /// case is the accepted corner: a note moved down that cannot come home until the progression is lower.
+  func testANoteCannotMovePastTheMidiRange() throws {
+    func row(pitch: Int, move: Int = 0) throws -> VoicingRow {
+      try XCTUnwrap(VoicingRows.rows(of: event(voicing: [pitch], names: ["C4"], tones: [0], moves: [move])).first)
+    }
+    XCTAssertEqual(try row(pitch: 116).canMoveUp, false)
+    XCTAssertEqual(try row(pitch: 116).canMoveDown, true)
+    XCTAssertEqual(try row(pitch: 115).canMoveUp, true)
+    XCTAssertEqual(try row(pitch: 11).canMoveDown, false)
+    XCTAssertEqual(try row(pitch: 11).canMoveUp, true)
+    XCTAssertEqual(try row(pitch: 12).canMoveDown, true)
+    let stuck = try row(pitch: 116, move: -1)
+    XCTAssertFalse(stuck.canMoveUp)
+    XCTAssertFalse(stuck.canMoveDown)
+    XCTAssertEqual(stuck.value, "moved down an octave")
+  }
+
   // MARK: - The row a button acts on
 
   /// Two quick moves up of one note, both from the row drawn at first: the note is found home, then an octave up.

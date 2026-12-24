@@ -1031,3 +1031,89 @@ TEST_CASE("exportMidi and exportClip: the chords lane carries a chord's moved no
         CHECK(onsAt(clip.tracks[2], c.tick) == std::vector<int>{65, 72, 81});
     }
 }
+
+// --- The progression octave ----------------------------------------------------------------------------------
+
+TEST_CASE("exportMidi and exportClip: the chords lane carries the progression octave, whole and per section, and the lanes stay") {
+    DocumentStore store = twoSections();
+    const int bass = addTrackWith(store, {ns(36, 0, 960), ns(41, 7680, 960)}, TrackRole::Bass);
+    const auto onsAt = [](const FileTrack& lane, std::uint32_t tick) {
+        std::vector<int> pitches;
+        for (const N& n : notesOf(lane)) {
+            if (n.tick == tick && n.status == 0x90) pitches.push_back(n.pitch);
+        }
+        std::sort(pitches.begin(), pitches.end());
+        return pitches;
+    };
+    const auto lanesOf = [bass](int section) {
+        return ClipSpec{{ClipLane::trackLane(bass), ClipLane::chordsLane()}, false, section};
+    };
+    const auto lower = [](DocumentStore s) {
+        REQUIRE(s.shiftProgressionOctave(-1));
+        REQUIRE(s.shiftProgressionOctave(-1));
+        return s;
+    };
+    struct Case {
+        int section;
+        std::uint32_t tick;  // where F starts, at 480 a beat
+    };
+    const Case cases[] = {{-1, 3840}, {1, 0}};
+
+    const DocumentStore down = lower(store);
+    for (const Case& c : cases) {
+        CAPTURE(c.section);
+        const File chords = requireFile(exportMidi(down.doc(), c.section, kBpm));
+        REQUIRE(chords.tracks.size() == 1);
+        CHECK(onsAt(chords.tracks[0], c.tick) == std::vector<int>{41, 45, 48});
+        const File clip = requireFile(exportClip(down.doc(), lanesOf(c.section), kBpm));
+        REQUIRE(clip.tracks.size() == 3);  // the conductor, the bass, the chords
+        CHECK(onsAt(clip.tracks[1], c.tick) == std::vector<int>{41});
+        CHECK(onsAt(clip.tracks[2], c.tick) == std::vector<int>{41, 45, 48});
+    }
+
+    // With a feel: every chords-lane note as at setting 0, 24 lower.
+    store.setFeel(Feel{Rhythm::Pulse, Strum::Down, StrumSpeed::Medium, Humanise::Light});
+    const DocumentStore feltDown = lower(store);
+    const auto lowered = [](std::vector<N> notes) {
+        for (N& n : notes) n.pitch -= 24;
+        return notes;
+    };
+    for (const Case& c : cases) {
+        CAPTURE(c.section);
+        const File was = requireFile(exportMidi(store.doc(), c.section, kBpm));
+        const File now = requireFile(exportMidi(feltDown.doc(), c.section, kBpm));
+        REQUIRE(was.tracks.size() == 1);
+        REQUIRE(now.tracks.size() == 1);
+        REQUIRE_FALSE(notesOf(was.tracks[0]).empty());
+        CHECK(notesOf(now.tracks[0]) == lowered(notesOf(was.tracks[0])));
+        const File wasClip = requireFile(exportClip(store.doc(), lanesOf(c.section), kBpm));
+        const File nowClip = requireFile(exportClip(feltDown.doc(), lanesOf(c.section), kBpm));
+        REQUIRE(wasClip.tracks.size() == 3);
+        REQUIRE(nowClip.tracks.size() == 3);
+        REQUIRE_FALSE(notesOf(wasClip.tracks[1]).empty());
+        CHECK(notesOf(nowClip.tracks[1]) == notesOf(wasClip.tracks[1]));
+        REQUIRE_FALSE(notesOf(wasClip.tracks[2]).empty());
+        CHECK(notesOf(nowClip.tracks[2]) == lowered(notesOf(wasClip.tracks[2])));
+    }
+
+    // A chord that takes none of the setting (B13 an octave up, thirteenth moved up, 2 up) exports as it sounds.
+    Document doc;
+    doc.events = {ChordEvent{1, chord(11, "13"), 4.0, 100}};
+    doc.events[0].octave = 1;
+    doc.events[0].manualVoicing = true;
+    doc.events[0].toneMoves[4] = 1;
+    doc.progressionOctave = 2;
+    DocumentStore top;
+    top.replace(doc, 2);
+    const std::vector<int> sounding{83, 87, 90, 93, 116};
+    const File file = requireFile(exportMidi(top.doc(), -1, kBpm));
+    REQUIRE(file.tracks.size() == 1);
+    CHECK(onsAt(file.tracks[0], 0) == sounding);
+    CHECK(notesOf(file.tracks[0]).size() == 2 * sounding.size());
+    std::vector<int> played;
+    for (const NoteEvent& e : compile(top.doc()).events) {
+        if (e.on) played.push_back(e.pitch);
+    }
+    std::sort(played.begin(), played.end());
+    CHECK(played == sounding);
+}

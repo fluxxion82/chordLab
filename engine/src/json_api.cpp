@@ -221,8 +221,9 @@ json guideJson(const Chord& chord, const Key& projectKey) {
 /// palette cell, the project key for a home triad, its own for an applied chord), plus `relation` and
 /// `relationText` (its common tones spelled in `spellingKey` too) from `relation` when it is non-null
 /// (absent otherwise: no reference, or mode off).
-json cellJson(const PaletteCell& c, const Key& projectKey, const Key& spellingKey, const Relatedness* relation) {
-    const std::vector<int> voicing = closeVoicing(c.chord);
+json cellJson(const PaletteCell& c, const Key& projectKey, const Key& spellingKey, int progressionOctave,
+              const Relatedness* relation) {
+    const std::vector<int> voicing = shiftedVoicing(closeVoicing(c.chord), progressionOctave);
     json cell = {{"degree", c.degree},
             {"tier", c.tier},
             {"root", c.chord.root},
@@ -262,10 +263,12 @@ std::vector<PaletteCell> homeTriadCells(const Document& doc) {
 
 /// The snapshot's `homeTriads`: `homeTriadCells` as `cellJson` writes them, each with an `id`
 /// ("home-<degree>") that no palette cell has. `relations` is null, or holds one entry per home cell.
-json homeTriadsJson(const std::vector<PaletteCell>& home, const Key& projectKey, const Relatedness* relations) {
+json homeTriadsJson(const std::vector<PaletteCell>& home, const Key& projectKey, int progressionOctave,
+                   const Relatedness* relations) {
     json out = json::array();
     for (std::size_t i = 0; i < home.size(); ++i) {
-        json entry = cellJson(home[i], projectKey, projectKey, relations != nullptr ? &relations[i] : nullptr);
+        json entry = cellJson(home[i], projectKey, projectKey, progressionOctave,
+                              relations != nullptr ? &relations[i] : nullptr);
         entry["id"] = "home-" + std::to_string(home[i].degree);
         out.push_back(std::move(entry));
     }
@@ -298,7 +301,8 @@ json appliedJson(const Document& doc, const std::vector<AppliedChord>& applied, 
                  const Relatedness* relations) {
     json out = json::array();
     for (std::size_t i = 0; i < cells.size(); ++i) {
-        json entry = cellJson(cells[i], doc.projectKey, applied[i].spellingKey, relations != nullptr ? &relations[i] : nullptr);
+        json entry = cellJson(cells[i], doc.projectKey, applied[i].spellingKey, doc.progressionOctave,
+                              relations != nullptr ? &relations[i] : nullptr);
         entry["id"] = "applied-" + std::to_string(cells[i].degree) + "-" + std::to_string(cells[i].tier);
         entry["label"] = applied[i].label;
         entry["target"] = chordSymbol(diatonicTriad(doc.browsedKey, applied[i].targetDegree), doc.browsedKey);
@@ -603,7 +607,7 @@ json fitJson(const Document& doc, const SnapshotExtras& extras) {
                         {"now", row.now},
                         {"fromNotes", row.fromNotes},
                         {"reasonTexts", row.reasonTexts},
-                        {"voicing", closeVoicing(row.chord)}});
+                        {"voicing", shiftedVoicing(closeVoicing(row.chord), doc.progressionOctave)}});
     }
     return {{"trackId", list->trackId},
             {"eventId", list->eventId},
@@ -1214,6 +1218,7 @@ struct Command {
         SetMeter,
         TransposeFromKey,
         TransposeProgression,
+        ShiftProgressionOctave,
         AddSection,
         RenameSection,
         SetSectionColour,
@@ -1425,6 +1430,24 @@ bool parseTransposeProgression(Fields& fields, Command& out) {
     return fields.getIntIn("semitones", -11, 11, out.semitones);
 }
 
+/// The signed step shared by `shiftProgressionOctave` and `moveChordNote`.
+bool getOctaveDirection(Fields& fields, int& out) {
+    const json* direction = fields.require("direction");
+    if (direction == nullptr) {
+        return false;
+    }
+    if (!toInt(*direction, out) || (out != -1 && out != 1)) {
+        return fields.fail("direction", "must be -1 or 1");
+    }
+    return true;
+}
+
+/// `shiftProgressionOctave {direction}`.
+bool parseShiftProgressionOctave(Fields& fields, Command& out) {
+    out.kind = Command::Kind::ShiftProgressionOctave;
+    return getOctaveDirection(fields, out.direction);
+}
+
 /// `resetVoicing` / `removeSection`: an id and nothing else.
 bool parseIdOnly(Fields& fields, Command::Kind kind, Command& out) {
     out.kind = kind;
@@ -1445,17 +1468,8 @@ bool parseSetOctave(Fields& fields, Command& out) {
 /// no-op), `direction` -1 or 1.
 bool parseMoveChordNote(Fields& fields, Command& out) {
     out.kind = Command::Kind::MoveChordNote;
-    if (!fields.getInt("id", out.id) || !fields.getIntIn("tone", 0, kMaxChordTones - 1, out.tone)) {
-        return false;
-    }
-    const json* direction = fields.require("direction");
-    if (direction == nullptr) {
-        return false;
-    }
-    if (!toInt(*direction, out.direction) || (out.direction != -1 && out.direction != 1)) {
-        return fields.fail("direction", "must be -1 or 1");
-    }
-    return true;
+    return fields.getInt("id", out.id) && fields.getIntIn("tone", 0, kMaxChordTones - 1, out.tone) &&
+           getOctaveDirection(fields, out.direction);
 }
 
 /// Reads a `name` field: a string of at most `maxBytes` UTF-8 bytes.
@@ -2207,6 +2221,9 @@ bool parseCommand(std::string_view text, Command& out, std::string& name, Comman
     if (cmd == "transposeProgression") {
         return parseTransposeProgression(fields, out);
     }
+    if (cmd == "shiftProgressionOctave") {
+        return parseShiftProgressionOctave(fields, out);
+    }
     if (cmd == "addSection") {
         return parseAddSection(fields, out, name);
     }
@@ -2353,6 +2370,8 @@ const char* commandWireName(Command::Kind kind) {
             return "removeChord";
         case Command::Kind::RemoveChords:
             return "removeChords";
+        case Command::Kind::ShiftProgressionOctave:
+            return "shiftProgressionOctave";
         case Command::Kind::LoadPreset:
             return "loadPreset";
         case Command::Kind::LoadPresetAtSection:
@@ -2688,6 +2707,8 @@ Refusal applyCommand(DocumentStore& store, const Command& command, std::string& 
         case Command::Kind::TransposeProgression:
             store.transposeProgression(command.semitones);
             return Refusal::None;
+        case Command::Kind::ShiftProgressionOctave:
+            return storeRefusal(store.shiftProgressionOctave(command.direction, &reason), reason);
         case Command::Kind::AddSection:
             if (!canStartSection(doc, command.index)) {
                 return Refusal::None;  // a valid no-op, like an unknown id
@@ -3404,6 +3425,13 @@ bool parseState(std::string_view text, Document& doc, int& nextId, int& nextSect
     }
     const VoiceLeading legacyMode = autoVoiceLead ? VoiceLeading::Smooth : VoiceLeading::Off;
     doc.voiceLeading = readVoiceLeading(fields.find("voiceLeading")).value_or(legacyMode);
+    // Optional (states saved before the progression octave have none), default 0.
+    if (fields.has("progressionOctave")) {
+        if (!fields.getInt("progressionOctave", doc.progressionOctave)) {
+            return false;
+        }
+        doc.progressionOctave = std::clamp(doc.progressionOctave, kMinProgressionOctave, kMaxProgressionOctave);
+    }
     // Optional (states saved before the key transpose switch have neither): false.
     if (fields.has("transposeWithKey") && !fields.getBool("transposeWithKey", doc.transposeWithKey)) {
         return false;
@@ -3676,7 +3704,7 @@ std::string chordAlternativesJson(const DocumentStore& store, const Alternatives
                             {"root", row.chord.root}, {"type", row.chord.type->id},
                             {"symbol", chordSymbol(row.chord, key)}, {"roman", romanNumeral(row.chord, key)},
                             {"sentence", row.sentence}, {"spoken", row.spoken}, {"outsideKey", row.outsideKey},
-                            {"voicing", closeVoicing(row.chord)}});
+                            {"voicing", shiftedVoicing(closeVoicing(row.chord), doc.progressionOctave)}});
         }
     }
     return json{{"schema", kJsonSchema}, {"request", request.request}, {"revision", store.revision()},
@@ -3845,7 +3873,7 @@ std::string snapshotJson(const Document& doc, const Palette& palette, int select
 
     json cells = json::array();
     for (std::size_t i = 0; i < palette.cells.size(); ++i) {
-        cells.push_back(cellJson(palette.cells[i], doc.projectKey, doc.browsedKey,
+        cells.push_back(cellJson(palette.cells[i], doc.projectKey, doc.browsedKey, doc.progressionOctave,
                                  cellRelations != nullptr ? &cellRelations[i] : nullptr));
     }
 
@@ -3859,6 +3887,9 @@ std::string snapshotJson(const Document& doc, const Palette& palette, int select
                            {"projectKeyName", keyName(doc.projectKey)},
                            {"browsedKeyName", keyName(doc.browsedKey)},
                            {"progressionLoop", doc.progressionLoop},
+                           {"progressionOctave", {{"value", doc.progressionOctave},
+                                                  {"min", kMinProgressionOctave},
+                                                  {"max", kMaxProgressionOctave}}},
                            {"followHost", doc.followHost},
                            {"autoVoiceLead", doc.voiceLeading != VoiceLeading::Off},
                            {"voiceLeading", voiceLeadingName(doc.voiceLeading)},
@@ -3876,7 +3907,7 @@ std::string snapshotJson(const Document& doc, const Palette& palette, int select
                            {"hint", doc.sections.empty() && !hints.empty()
                                         ? keepHintJson(hints.front(), doc.projectKey) : json(nullptr)},
                            {"suggestions", suggestionsJson(previous, doc)},
-                           {"homeTriads", homeTriadsJson(home, doc.projectKey, homeRelations)},
+                           {"homeTriads", homeTriadsJson(home, doc.projectKey, doc.progressionOctave, homeRelations)},
                            {"relationMode", relationModeName(doc.relationMode)},
                            {"relationReference", std::move(relationReference)},
                            {"presets", presetsJson(doc.projectKey)},
@@ -3972,30 +4003,33 @@ std::string stateJson(const DocumentStore& store, int editorWidth, int editorHei
         }
         events.push_back(std::move(event));
     }
-    const json state = {{"schema", kJsonSchema},
-                        {"projectKey", keyToJson(doc.projectKey)},
-                        {"browsedKey", keyToJson(doc.browsedKey)},
-                        {"progressionLoop", doc.progressionLoop},
-                        {"followHost", doc.followHost},
-                        {"autoVoiceLead", doc.voiceLeading != VoiceLeading::Off},
-                        {"voiceLeading", voiceLeadingName(doc.voiceLeading)},
-                        {"transposeWithKey", doc.transposeWithKey},
-                        {"keyHintSeen", doc.keyHintSeen},
-                        {"midiThru", doc.midiThru},
-                        {"newChordBeats", doc.newChordBeats ? json(*doc.newChordBeats) : json()},
-                        {"feel", feelToJson(doc.feel)},
-                        {"meter", meterToJson(doc.meter)},
-                        {"relationMode", relationModeName(doc.relationMode)},
-                        {"events", std::move(events)},
-                        {"sections", stateSectionsJson(doc)},
-                        {"tracks", stateTracksJson(doc)},
-                        {"chordsMuted", doc.chordsMuted},
-                        {"chordsSolo", doc.chordsSolo},
-                        {"nextId", store.nextId()},
-                        {"nextSectionId", store.nextSectionId()},
-                        {"nextTrackId", store.nextTrackId()},
-                        {"nextNoteId", store.nextNoteId()},
-                        {"editor", {{"width", editorWidth}, {"height", editorHeight}}}};
+    json state = {{"schema", kJsonSchema},
+                  {"projectKey", keyToJson(doc.projectKey)},
+                  {"browsedKey", keyToJson(doc.browsedKey)},
+                  {"progressionLoop", doc.progressionLoop},
+                  {"followHost", doc.followHost},
+                  {"autoVoiceLead", doc.voiceLeading != VoiceLeading::Off},
+                  {"voiceLeading", voiceLeadingName(doc.voiceLeading)},
+                  {"transposeWithKey", doc.transposeWithKey},
+                  {"keyHintSeen", doc.keyHintSeen},
+                  {"midiThru", doc.midiThru},
+                  {"newChordBeats", doc.newChordBeats ? json(*doc.newChordBeats) : json()},
+                  {"feel", feelToJson(doc.feel)},
+                  {"meter", meterToJson(doc.meter)},
+                  {"relationMode", relationModeName(doc.relationMode)},
+                  {"events", std::move(events)},
+                  {"sections", stateSectionsJson(doc)},
+                  {"tracks", stateTracksJson(doc)},
+                  {"chordsMuted", doc.chordsMuted},
+                  {"chordsSolo", doc.chordsSolo},
+                  {"nextId", store.nextId()},
+                  {"nextSectionId", store.nextSectionId()},
+                  {"nextTrackId", store.nextTrackId()},
+                  {"nextNoteId", store.nextNoteId()},
+                  {"editor", {{"width", editorWidth}, {"height", editorHeight}}}};
+    if (doc.progressionOctave != 0) {
+        state["progressionOctave"] = doc.progressionOctave;
+    }
     std::string text = state.dump();
     if (instance != nullptr) {
         // A saved state must always load: hints that break their rule are emptied, and a block that still breaks

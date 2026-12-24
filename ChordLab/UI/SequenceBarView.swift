@@ -453,8 +453,8 @@ struct SequenceBarView: View {
   }
 
   /// The block menu's "Try another chord…" (try another chord D14, D15): the target (the event, its chord, the key, the
-  /// lineage) is captured while the menu is built and the list opens through `ChordLabState.openAlternatives`, which
-  /// checks it again. Disabled, as "Try another chord (select one chord)", while more than one chord is selected, the
+  /// lineage, the progression octave) is captured while the menu is built and the list opens through
+  /// `ChordLabState.openAlternatives`, which checks it again. Disabled, as "Try another chord (select one chord)", while more than one chord is selected, the
   /// clicked block inside the selection or not; its action then does nothing.
   @ViewBuilder private func alternativesItem(_ event: EventJSON) -> some View {
     let item = state.alternativesMenuItem
@@ -500,7 +500,8 @@ struct SequenceBarView: View {
   }
 
   /// The voicing choices: the voicing popover, the inversions and octaves directly, Auto, and Transpose all
-  /// chords (the whole sequence by a semitone). The popover's opening, the inversions, octaves and Auto go through
+  /// chords (the whole sequence by a semitone, or by an octave: `octaveItem`, under a greyed line that says where the
+  /// chords are when that is not the normal octave). The popover's opening, the inversions, octaves and Auto go through
   /// `VoicingActions`, as the popover's controls do, with the document lineage read while the menu is built.
   @ViewBuilder private func voicingMenu(_ event: EventJSON) -> some View {
     let drawn = state.clipboardToken
@@ -530,7 +531,25 @@ struct SequenceBarView: View {
     Menu("Transpose all chords") {
       Button("Up a semitone") { state.targetChords(); state.send(command: ["cmd": "transposeProgression", "semitones": 1]) }
       Button("Down a semitone") { state.targetChords(); state.send(command: ["cmd": "transposeProgression", "semitones": -1]) }
+      Divider()
+      if let status = ProgressionOctaveMenu.status(in: state.snapshot) {
+        Button(status) {}.disabled(true)
+      }
+      octaveItem(ProgressionOctaveMenu.upTitle, direction: 1, drawn: drawn)
+      octaveItem(ProgressionOctaveMenu.downTitle, direction: -1, drawn: drawn)
     }
+  }
+
+  /// One step of the progression octave in `direction` (-1 or 1), greyed at that end of the range. Sends nothing when
+  /// the document's lineage is no longer `drawn`, the one the menu was built on (`ProgressionOctaveMenu.command`).
+  private func octaveItem(_ title: String, direction: Int, drawn: String) -> some View {
+    Button(title) {
+      guard let command = ProgressionOctaveMenu.command(direction: direction, drawn: drawn,
+                                                        current: state.clipboardToken) else { return }
+      state.targetChords()
+      state.send(command: command)
+    }
+    .disabled(!ProgressionOctaveMenu.isEnabled(direction: direction, in: state.snapshot))
   }
 
   /// Opens the voicing popover on `event` from a control drawn for the lineage `drawn`, or does nothing

@@ -596,6 +596,101 @@ TEST_CASE("compile: random documents with auto voice-leading keep the event inva
     }
 }
 
+// --- Progression octave ----------------------------------------------------------------
+
+namespace {
+
+/// C, Am, F, G7, four beats each at velocity 100, with F set by hand: first inversion, an octave down, its third
+/// moved an octave up.
+Document handSetF() {
+    Document doc = documentOf({kC, kAm, kF, chord(7, "7")}, 4.0, 100);
+    ChordEvent& f = doc.events[2];
+    f.inversion = 1;
+    f.octave = -1;
+    f.manualVoicing = true;
+    f.toneMoves[1] = 1;
+    return doc;
+}
+
+/// `chords` with `semitones` added to every note.
+Voicings movedBy(Voicings chords, int semitones) {
+    for (std::vector<int>& notes : chords) {
+        for (int& note : notes) {
+            note += semitones;
+        }
+    }
+    return chords;
+}
+
+/// Checks that `shifted` is `base` with every pitch `semitones` away and nothing else changed.
+void checkMovedBy(const Compiled& shifted, const Compiled& base, int semitones) {
+    REQUIRE(shifted.events.size() == base.events.size());
+    for (std::size_t i = 0; i < base.events.size(); ++i) {
+        CAPTURE(i);
+        CHECK(shifted.events[i].beat == base.events[i].beat);
+        CHECK(shifted.events[i].on == base.events[i].on);
+        CHECK(shifted.events[i].velocity == base.events[i].velocity);
+        CHECK(shifted.events[i].pitch == base.events[i].pitch + semitones);
+    }
+    CHECK(shifted.endBeat == base.endBeat);
+}
+
+}  // namespace
+
+TEST_CASE("voicings: the progression octave moves every chord by exactly that many octaves, in every Voices mode") {
+    for (VoiceLeading mode : {VoiceLeading::Off, VoiceLeading::Smooth, VoiceLeading::Contrary}) {
+        CAPTURE(std::string(voiceLeadingName(mode)));
+        Document doc = handSetF();
+        doc.voiceLeading = mode;
+        const Voicings base = voicings(doc);
+        CHECK(unshiftedVoicings(doc) == base);
+        for (int n = kMinProgressionOctave; n <= kMaxProgressionOctave; ++n) {
+            CAPTURE(n);
+            doc.progressionOctave = n;
+            CHECK(unshiftedVoicings(doc) == base);
+            CHECK(voicings(doc) == movedBy(base, 12 * n));
+        }
+    }
+    CHECK(voicings(handSetF()) == Voicings{{60, 64, 67}, {69, 72, 76}, {60, 65, 69}, {67, 71, 74, 77}});
+    Document smooth = handSetF();
+    smooth.voiceLeading = VoiceLeading::Smooth;
+    smooth.progressionOctave = -2;
+    CHECK(voicings(smooth) == Voicings{{36, 40, 43}, {36, 40, 45}, {36, 41, 45}, {38, 41, 43, 47}});
+}
+
+TEST_CASE("voicings: a chord that cannot take the whole setting takes the octaves that fit") {
+    Document doc;
+    doc.events = {ChordEvent{1, chord(0, "maj"), 4.0, 100}, ChordEvent{2, chord(11, "13"), 4.0, 100}};
+    doc.events[1].octave = 1;  // 83 87 90 93 104
+    doc.events[1].manualVoicing = true;
+    doc.progressionOctave = 2;  // C takes both octaves, B13 one
+    CHECK(voicings(doc) == Voicings{{84, 88, 91}, {95, 99, 102, 105, 116}});
+    const Compiled compiled = compile(doc);
+    CHECK(onsAt(compiled, 0.0) == std::vector<int>{84, 88, 91});
+    CHECK(onsAt(compiled, 4.0) == std::vector<int>{95, 99, 102, 105, 116});
+}
+
+TEST_CASE("compile: the block path, a feel and a section carry the progression octave") {
+    Document doc = handSetF();
+    doc.sections = {Section{1, "A", 0, 0}, Section{2, "B", 1, 2}};
+    Feel arpeggio;
+    arpeggio.rhythm = Rhythm::Arpeggio;
+    arpeggio.pattern = ArpPattern::Up;
+    arpeggio.rate = ArpRate::Subdivision;
+    arpeggio.range = ArpRange::Two;
+    for (const Feel& feel : {Feel{}, arpeggio}) {
+        CAPTURE(static_cast<int>(feel.rhythm));
+        doc.feel = feel;
+        doc.progressionOctave = 0;
+        const Compiled whole = compile(doc);
+        const Compiled section = compileSection(doc, 1);
+        REQUIRE_FALSE(section.events.empty());
+        doc.progressionOctave = -2;
+        checkMovedBy(compile(doc), whole, -24);
+        checkMovedBy(compileSection(doc, 1), section, -24);
+    }
+}
+
 // --- compileRange / compileSection -----------------------------------------------------
 
 TEST_CASE("compileRange: a middle section compiles exactly like a document holding only its chords") {

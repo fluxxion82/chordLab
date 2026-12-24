@@ -689,6 +689,120 @@ TEST_CASE("a moved note: written lines stay, the patterns that read the sounding
     CHECK(pitches(held) == heldBefore);
 }
 
+// --- The progression octave (progression octave design O9) ----------------------------------
+
+namespace {
+
+/// C in its first inversion, Am, Dm7 and two bars of G7: a store whose chords the patterns have something to read in.
+DocumentStore octaveProgression() {
+    DocumentStore store;
+    store.appendChord(kC, 4.0, 100);
+    store.appendChord(chordOf(9, "min"), 4.0, 100);
+    store.appendChord(chordOf(2, "m7"), 4.0, 90);
+    store.appendChord(chordOf(7, "7"), 8.0, 100);
+    store.setInversion(1, 1);
+    return store;
+}
+
+/// `store` two "Down an octave" steps lower, every chord sounding 24 semitones down.
+DocumentStore twoOctavesDown(const DocumentStore& store) {
+    DocumentStore lower = store;
+    REQUIRE(lower.shiftProgressionOctave(-1));
+    REQUIRE(lower.shiftProgressionOctave(-1));
+    std::vector<std::vector<int>> expected = voicings(store.doc());
+    REQUIRE_FALSE(expected.empty());
+    for (std::vector<int>& chord : expected) {
+        for (int& pitch : chord) {
+            pitch -= 24;
+        }
+    }
+    REQUIRE(voicings(lower.doc()) == expected);
+    return lower;
+}
+
+/// The notes a new bass track holds after `pattern` is generated into it.
+std::vector<TrackNote> bassTrackNotes(DocumentStore store, BassPattern pattern) {
+    const int id = store.addTrack(TrackRole::Bass);
+    REQUIRE(store.generateBass(id, pattern, {}));
+    return store.doc().tracks.at(static_cast<std::size_t>(store.findTrackIndex(id))).notes;
+}
+
+}  // namespace
+
+TEST_CASE("generateBass: every pattern but Follow feel writes the same notes whatever the progression octave") {
+    const DocumentStore store = octaveProgression();
+    const DocumentStore lower = twoOctavesDown(store);
+    for (int i = 0; i < kBassPatternCount; ++i) {
+        const auto pattern = static_cast<BassPattern>(i);
+        if (pattern == BassPattern::FollowFeel) {
+            continue;
+        }
+        CAPTURE(bassPatternName(pattern));
+        const std::vector<TrackNote> expected = bassTrackNotes(store, pattern);
+        CHECK_FALSE(expected.empty());
+        CHECK(bassTrackNotes(lower, pattern) == expected);
+    }
+}
+
+TEST_CASE("Follow feel bass: the same notes whatever the progression octave, unless an arpeggio copy crosses 127") {
+    for (const Feel& feel : {Feel{}, arp(ArpPattern::Up)}) {
+        CAPTURE(static_cast<int>(feel.rhythm));
+        DocumentStore store = octaveProgression();
+        store.setFeel(feel);
+        const std::vector<TrackNote> expected = bassTrackNotes(store, BassPattern::FollowFeel);
+        CHECK_FALSE(expected.empty());
+        CHECK(bassTrackNotes(twoOctavesDown(store), BassPattern::FollowFeel) == expected);
+    }
+
+    // Two steps down the upper copies of hits 6 to 10 come back under 127, and hit 6 is a bass hit again.
+    const Document top =
+        docOf({highB13(kAllUp, 5.0)}, {4, 4}, arp(ArpPattern::Up, ArpRate::Subdivision, ArpRange::Two));
+    DocumentStore store;
+    store.replace(top, 2);
+    const DocumentStore lower = twoOctavesDown(store);
+    REQUIRE(voicings(lower.doc()).front() == Ints{92, 93, 95, 99, 102});
+    CHECK(generated(top, BassPattern::FollowFeel) == Pins{{0, 432, 32, 100}});
+    CHECK(generated(lower.doc(), BassPattern::FollowFeel) == Pins{{0, 432, 32, 100}, {2400, 432, 32, 80}});
+    CHECK(generatedLead(top, LeadPattern::FollowFeel) == Pins{{1920, 432, 114, 90}});
+    CHECK(generatedLead(lower.doc(), LeadPattern::FollowFeel) == Pins{{1920, 432, 114, 90}, {4320, 432, 114, 80}});
+}
+
+TEST_CASE("Follow feel: at the edge of the event budget the progression octave decides between the feel and the fallback") {
+    // test_feel.cpp's edge: 52 four-beat B13 chords, the Chord arpeggio over two octaves. The feel needs 4160 events
+    // where every upper step keeps its thirteenth, 3744 where two octaves up it passes 127.
+    std::vector<ChordEvent> events;
+    for (int i = 0; i < 52; ++i) {
+        events.push_back(ev(i + 1, chordOf(11, "13"), 4.0));
+    }
+    Document doc = docOf(events, {4, 4}, arp(ArpPattern::Chord, ArpRate::Subdivision, ArpRange::Two));
+    const auto leadOf = [](const Document& d, LeadPattern pattern) {
+        std::vector<std::array<int, 4>> notes;
+        for (const GeneratedNote& n : generateLead(d, pattern, {1})) {
+            CHECK(n.anchorEventId == 1);
+            notes.push_back({n.offsetTick, n.lengthTicks, n.pitch, n.velocity});
+        }
+        return notes;
+    };
+    using Tuples = std::vector<std::array<int, 4>>;
+
+    REQUIRE(compile(doc).feelLimited);
+    CHECK(generated(doc, BassPattern::FollowFeel, {1}) == Pins{{0, 3840, 35, 100}});
+    CHECK(generated(doc, BassPattern::Roots, {1}) == Pins{{0, 3840, 35, 100}});
+    CHECK(leadOf(doc, LeadPattern::FollowFeel) == Tuples{{0, 3840, 71, 100}});
+    CHECK(leadOf(doc, LeadPattern::HeldTone) == Tuples{{0, 3840, 71, 100}});
+
+    doc.progressionOctave = 2;
+    REQUIRE_FALSE(compile(doc).feelLimited);
+    const Ints velocities{100, 80, 90, 80, 90, 80, 90, 80};
+    Pins bass;
+    for (int k = 0; k < 8; ++k) {
+        bass.push_back(Pin{480 * k, 432, 35, velocities[static_cast<std::size_t>(k)]});
+    }
+    CHECK(generated(doc, BassPattern::FollowFeel, {1}) == bass);
+    CHECK(leadOf(doc, LeadPattern::FollowFeel) ==
+          Tuples{{0, 432, 117, 100}, {960, 432, 117, 90}, {1920, 432, 117, 90}, {2880, 432, 117, 90}});
+}
+
 // --- Walking ----------------------------------------------------------------------------
 
 TEST_CASE("Walking: C then G in four meters, full-gap lengths, a chromatic approach to G's bass") {

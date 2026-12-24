@@ -34,20 +34,21 @@ enum AlternativesModel {
     snapshot?.events.first { $0.id == eventId }.map { AlternativeChord(root: $0.root, type: $0.type) }
   }
 
-  /// What the menu of block `eventId` captures while it is built (D15): the event, its chord, the project key and the
-  /// document lineage; nil while following, without that event, or with more than one chord selected (T1).
+  /// What the menu of block `eventId` captures while it is built (D15): the event, its chord, the project key, the
+  /// document lineage and the progression octave; nil while following, without that event, or with more than one
+  /// chord selected (T1).
   static func target(eventId: Int, snapshot: Snapshot?, lineage: String, following: Bool) -> AlternativesTarget? {
     guard !following, let snapshot, menuItem(selection: snapshot.selection).enabled,
           let chord = chord(of: eventId, in: snapshot) else { return nil }
-    return AlternativesTarget(eventId: eventId, chord: chord, projectKey: snapshot.projectKey, clipboardToken: lineage)
+    return AlternativesTarget(eventId: eventId, chord: chord, projectKey: snapshot.projectKey, clipboardToken: lineage,
+                              progressionOctave: ProgressionOctaveMenu.value(in: snapshot))
   }
 
-  /// Whether `target` still holds (D15): not following, the same document lineage, the same project key, the event
-  /// there with the chord it was captured with.
+  /// Whether `target` still holds (D15): not following, the same document lineage, the same project key, the same
+  /// progression octave (progression octave design O14), the event there with the chord it was captured with.
   static func isCurrent(_ target: AlternativesTarget, snapshot: Snapshot?, lineage: String, following: Bool) -> Bool {
-    guard !following, lineage == target.clipboardToken, let snapshot, snapshot.projectKey == target.projectKey else {
-      return false
-    }
+    guard !following, lineage == target.clipboardToken, let snapshot, snapshot.projectKey == target.projectKey,
+          ProgressionOctaveMenu.value(in: snapshot) == target.progressionOctave else { return false }
     return chord(of: target.eventId, in: snapshot) == target.chord
   }
 
@@ -102,12 +103,14 @@ enum AlternativesModel {
   }
 
   /// Whether `opening` survives `snapshot` (D17): the event still there, still the one selected chord, the project key
-  /// still the frozen one (the target's before the answer), the document lineage the target's, and not following. A
-  /// changed chord of the event (a swap, an undo, an edit elsewhere) only moves the marker.
+  /// still the frozen one (the target's before the answer), the document lineage and the progression octave the
+  /// target's (at another octave the rows would play where the chords no longer are), and not following. A changed chord of
+  /// the event (a swap, an undo, an edit elsewhere) only moves the marker.
   static func survives(_ opening: AlternativesOpening, snapshot: Snapshot?, lineage: String, following: Bool) -> Bool {
     guard !following, lineage == opening.target.clipboardToken, let snapshot,
           chord(of: opening.target.eventId, in: snapshot) != nil,
-          isSoleSelection(opening.target.eventId, in: snapshot) else { return false }
+          isSoleSelection(opening.target.eventId, in: snapshot),
+          ProgressionOctaveMenu.value(in: snapshot) == opening.target.progressionOctave else { return false }
     return snapshot.projectKey == (opening.answer?.projectKey ?? opening.target.projectKey)
   }
 
@@ -281,12 +284,14 @@ struct AlternativesResult: Equatable {
   let rows: [AlternativeRowJSON]
 }
 
-/// The menu's capture (D15): the event, its chord, the project key and the document lineage.
+/// The menu's capture (D15): the event, its chord, the project key, the document lineage and the progression octave.
 struct AlternativesTarget: Equatable {
   let eventId: Int
   let chord: AlternativeChord
   let projectKey: KeyJSON
   let clipboardToken: String
+  /// The setting the target was taken at, 0 when the snapshot had none (progression octave design O14).
+  var progressionOctave: Int = 0
 }
 
 /// One opening of the list (D15–D17): its own serial, the target, the request waiting for its answer (nil once the

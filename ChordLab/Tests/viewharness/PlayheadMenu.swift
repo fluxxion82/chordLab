@@ -23,6 +23,8 @@ extension Harness {
     let rig = AlternativesRig(self, selection: [4])
     let board = MemoryPasteboard()
     rig.state.pasteboard = board
+    // The chords two octaves down, so Transpose all chords carries every item it can have, its status line included.
+    rig.edit { $0["progressionOctave"] = ["value": -2, "min": -3, "max": 2] }
     let editor = alternativesEditor(rig)
     defer { editor.window.close() }
     guard let events = rig.state.snapshot?.events, events.count >= 2 else {
@@ -67,8 +69,10 @@ extension Harness {
     let playing = editor.blockMenu(4)
     let octaves = submenu(playing, "Octave")?.items.map(\.title) ?? []
     let inversions = submenu(playing, "Inversion")?.items.count ?? 0
-    let transposes = submenu(playing, "Transpose all chords")?.items.map(\.title) ?? []
-    check(octaves.count == 3 && inversions >= 3 && transposes == ["Up a semitone", "Down a semitone"],
+    let transposes = submenu(playing, "Transpose all chords").map { menuTree($0) } ?? []
+    check(octaves.count == 3 && inversions >= 3
+            && transposes == ["Up a semitone", "Down a semitone", "—", "Chords are 2 octaves down  [off]",
+                              "Up an octave", "Down an octave"],
           "playing: Octave, Inversion and Transpose all chords are submenus with their entries (\(octaves), \(inversions), \(transposes))")
 
     // Stopped: the line and the brighter block go.

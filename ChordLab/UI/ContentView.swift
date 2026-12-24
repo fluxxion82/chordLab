@@ -124,7 +124,8 @@ struct ContentView: View {
 
 /// The scheduler's incomplete blocks and the last error (`ChordLabState.lastError`), each only while it has
 /// something to say: the editor's bottom row draws them, and the follower's panel, which replaces that row. The error
-/// reads "Error: " and the engine's text, but for Keep a note's refusal, which is read alone (`StatusText`).
+/// reads "Error: " and the engine's text, but for the refusals of Keep a note and of a progression octave step, which
+/// are read alone (`StatusText.error`).
 struct StatusLines: View {
   @EnvironmentObject var state: ChordLabState
 

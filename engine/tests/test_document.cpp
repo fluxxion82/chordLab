@@ -11,6 +11,7 @@
 #include "chordlab/scale.h"
 #include "chordlab/tracks.h"
 #include "chordlab/voicing.h"
+#include "untouched_store.h"
 
 #include <climits>
 #include <cstddef>
@@ -70,11 +71,11 @@ DocumentStore threeChords() {
     return store;
 }
 
-/// The undoable part of a document: the progression, its sections, the project key and the auto
-/// voice-lead flag.
+/// The undoable part of a document: the progression, its sections, the project key, the voice-leading
+/// mode and the progression octave.
 bool sameUndoableState(const Document& a, const Document& b) {
     return a.events == b.events && a.sections == b.sections && a.projectKey == b.projectKey &&
-           a.voiceLeading == b.voiceLeading;
+           a.voiceLeading == b.voiceLeading && a.progressionOctave == b.progressionOctave;
 }
 
 /// The live (session) part of a document: browsed key, the two transport toggles, the relation mode and
@@ -137,6 +138,7 @@ TEST_CASE("Document: defaults to C Ionian, empty, looping and following the host
     CHECK(doc.progressionLoop == true);
     CHECK(doc.followHost == true);
     CHECK(doc.voiceLeading == VoiceLeading::Off);
+    CHECK(doc.progressionOctave == 0);
     CHECK(doc.sections.empty());
     CHECK(doc.relationMode == RelationMode::Blend);
     CHECK(doc.transposeWithKey == false);
@@ -214,6 +216,9 @@ TEST_CASE("ChordEvent / Document: equality compares every field") {
     CHECK(x != y);
     y = x;
     y.voiceLeading = VoiceLeading::Smooth;
+    CHECK(x != y);
+    y = x;
+    y.progressionOctave = -1;
     CHECK(x != y);
     y = x;
     y.sections.push_back(Section{1, "A", 0, 0});
@@ -881,6 +886,21 @@ TEST_CASE("moveChordNote: a chord voice leading chose keeps its other notes") {
     }
 }
 
+TEST_CASE("moveChordNote: with a progression octave, a chord voice leading chose keeps its other notes") {
+    for (const VoiceLeading mode : {VoiceLeading::Smooth, VoiceLeading::Contrary}) {
+        CAPTURE(std::string(voiceLeadingName(mode)));
+        DocumentStore store = cFG(mode);
+        Document doc = store.doc();
+        doc.progressionOctave = -2;
+        store.replace(doc, store.nextId());
+        const Notes before = heard(store)[2];
+        REQUIRE(before == Notes{35, 38, 43});
+        store.moveChordNote(3, 0, 1);
+        CHECK(heard(store)[2] == Notes{35, 38, 55});  // only the G is an octave higher
+        CHECK(store.doc().events[2] == ChordEvent{3, chord(7, "maj"), 4.0, 100, 1, -1, true, ToneMoves{1}});
+    }
+}
+
 TEST_CASE("moveChordNote: under Contrary the next chord follows the moved notes") {
     DocumentStore store;
     store.appendChord(kC);
@@ -1035,6 +1055,271 @@ TEST_CASE("ChordSpec: moves make the chord manual, are clamped, and end with the
         REQUIRE(store.placeVariation(1, SectionPlace::After, specs, "", VariationKind::Ending, 0, {0}));
         check(store.doc().events, 3, 4);
     }
+}
+
+// --- shiftProgressionOctave ------------------------------------------------------------------
+
+TEST_CASE("shiftProgressionOctave: one step each way, one undo step each, undo and redo restore") {
+    DocumentStore store = threeChords();
+    const Document before = store.doc();
+    CHECK(store.shiftProgressionOctave(-1));
+    CHECK(store.shiftProgressionOctave(-1));
+    CHECK(store.doc().progressionOctave == -2);
+    CHECK(voicings(store.doc())[0] == std::vector<int>{36, 40, 43});
+    Document expected = before;
+    expected.progressionOctave = -2;
+    CHECK(store.doc() == expected);  // nothing else moved: events, key, sections, tracks
+    CHECK(store.undo());
+    CHECK(store.doc().progressionOctave == -1);
+    CHECK(store.undo());
+    CHECK(store.doc() == before);
+    CHECK(store.redo());
+    CHECK(store.doc().progressionOctave == -1);
+    CHECK(store.shiftProgressionOctave(1));
+    CHECK(store.doc() == before);
+}
+
+TEST_CASE("shiftProgressionOctave: refused at the ends of the range, with nothing changed") {
+    DocumentStore store = threeChords();
+    CHECK(store.shiftProgressionOctave(-1));
+    CHECK(store.shiftProgressionOctave(-1));
+    CHECK(store.shiftProgressionOctave(-1));
+    std::string reason;
+    {
+        const testing::Untouched was(store);
+        CHECK_FALSE(store.shiftProgressionOctave(-1, &reason));
+        CHECK(reason == "The chords are already 3 octaves down");
+        was.check(store);
+    }
+    for (int step = 0; step < 5; ++step) {
+        CAPTURE(step);
+        CHECK(store.shiftProgressionOctave(1, &reason));
+        CHECK(reason.empty());  // cleared on entry
+    }
+    CHECK(store.doc().progressionOctave == 2);
+    const testing::Untouched was(store);
+    CHECK_FALSE(store.shiftProgressionOctave(1, &reason));
+    CHECK(reason == "The chords are already 2 octaves up");
+    was.check(store);
+}
+
+TEST_CASE("shiftProgressionOctave: refused when a chord would pass the top of the MIDI range") {
+    DocumentStore store;
+    const int id = store.appendChord(chord(11, "13"), 4.0, 100);
+    store.setOctave(id, 1);                  // 83 87 90 93 104
+    CHECK(store.shiftProgressionOctave(1));  // 95 99 102 105 116
+    std::string reason;
+    const testing::Untouched was(store);
+    CHECK_FALSE(store.shiftProgressionOctave(1, &reason));  // 128 would not fit
+    CHECK(reason == "That would move a chord past the top of the MIDI range");
+    CHECK(store.doc().progressionOctave == 1);
+    was.check(store);
+
+    DocumentStore moved;  // its thirteenth moved up first: 83 87 90 93 116
+    const int other = moved.appendChord(chord(11, "13"), 4.0, 100);
+    moved.setOctave(other, 1);
+    moved.moveChordNote(other, 4, 1);
+    CHECK_FALSE(moved.shiftProgressionOctave(1, &reason));  // even one step up is refused
+    CHECK(reason == "That would move a chord past the top of the MIDI range");
+    CHECK(moved.shiftProgressionOctave(-1));  // down is not
+}
+
+TEST_CASE("shiftProgressionOctave: a chord a later edit pushed past the top plays whole, and never blocks the way down") {
+    DocumentStore store;
+    store.appendChord(kC, 4.0, 100);
+    const int id = store.appendChord(chord(11, "13"), 4.0, 100);  // 71 75 78 81 92
+    CHECK(store.shiftProgressionOctave(1));
+    CHECK(store.shiftProgressionOctave(1));  // 95 99 102 105 116
+    store.setOctave(id, 1);                  // 83 87 90 93 104: takes one octave of the two
+    CHECK(heard(store) == std::vector<Notes>{{84, 88, 91}, {95, 99, 102, 105, 116}});
+    // Undo and redo across that edit. The chord sounds the same on both sides, 71 75 78 81 92 two octaves up and
+    // 83 87 90 93 104 one up, so its stored octave tells them apart.
+    const Document partly = store.doc();
+    CHECK(store.undo());
+    CHECK(store.doc().progressionOctave == 2);
+    CHECK(store.doc().events[1].octave == 0);
+    CHECK(heard(store) == std::vector<Notes>{{84, 88, 91}, {95, 99, 102, 105, 116}});
+    CHECK(store.redo());
+    CHECK(store.doc() == partly);
+    CHECK(store.doc().progressionOctave == 2);
+    CHECK(store.doc().events[1].octave == 1);
+    CHECK(heard(store) == std::vector<Notes>{{84, 88, 91}, {95, 99, 102, 105, 116}});
+    CHECK(store.shiftProgressionOctave(-1));  // toward 0: never refused
+    CHECK(heard(store) == std::vector<Notes>{{72, 76, 79}, {95, 99, 102, 105, 116}});
+    std::string reason;
+    CHECK_FALSE(store.shiftProgressionOctave(1, &reason));  // back up is refused now
+    CHECK(reason == "That would move a chord past the top of the MIDI range");
+    CHECK(store.undo());  // undo lands on the state the rule would refuse
+    CHECK(store.doc().progressionOctave == 2);
+    CHECK(heard(store) == std::vector<Notes>{{84, 88, 91}, {95, 99, 102, 105, 116}});
+    CHECK(store.redo());
+    CHECK(store.doc().progressionOctave == 1);
+}
+
+TEST_CASE("shiftProgressionOctave: three down always fits") {
+    DocumentStore store;
+    const int id = store.appendChord(kC, 4.0, 100);
+    store.setOctave(id, -1);
+    store.moveChordNote(id, 0, -1);  // 36 52 55: the lowest note a chord can have
+    CHECK(store.shiftProgressionOctave(-1));
+    CHECK(store.shiftProgressionOctave(-1));
+    CHECK(store.shiftProgressionOctave(-1));
+    CHECK(voicings(store.doc())[0] == std::vector<int>{0, 16, 19});
+}
+
+TEST_CASE("shiftProgressionOctave: a chord that takes none of the setting still lets the setting come down") {
+    // B13 an octave up, its thirteenth moved up (83 87 90 93 116 before the shift), the setting 2 up, put in place
+    // with replace. No octave fits at 2 up, nor at 1 up: a rule that refused whenever a chord does not take the
+    // whole target would lock the setting here.
+    Document doc;
+    doc.events = {ChordEvent{1, chord(11, "13"), 4.0, 100}};
+    doc.events[0].octave = 1;
+    doc.events[0].manualVoicing = true;
+    doc.events[0].toneMoves[4] = 1;
+    doc.progressionOctave = 2;
+    DocumentStore store;
+    store.replace(doc, 2);
+    CHECK(heard(store) == std::vector<Notes>{{83, 87, 90, 93, 116}});
+    std::string reason;
+    CHECK(store.shiftProgressionOctave(-1));  // 2 -> 1, though the chord takes 0 of the 1
+    CHECK(store.doc().progressionOctave == 1);
+    CHECK_FALSE(store.shiftProgressionOctave(1, &reason));  // back up is refused
+    CHECK(reason == "That would move a chord past the top of the MIDI range");
+    CHECK(store.shiftProgressionOctave(-1));  // 1 -> 0
+    CHECK(store.undo());
+    CHECK(store.doc().progressionOctave == 1);
+    CHECK(store.redo());
+    CHECK(store.doc().progressionOctave == 0);
+    CHECK(heard(store) == std::vector<Notes>{{83, 87, 90, 93, 116}});
+}
+
+TEST_CASE("shiftProgressionOctave: works with no chords; any other direction does nothing and gives no reason") {
+    DocumentStore store;
+    CHECK(store.shiftProgressionOctave(-1));
+    CHECK(store.doc().progressionOctave == -1);
+    CHECK(store.undo());
+    CHECK(store.doc().progressionOctave == 0);
+    CHECK(store.redo());
+    CHECK(store.doc().progressionOctave == -1);
+
+    const testing::Untouched was(store);
+    for (const int direction : {0, 2, -2}) {
+        CAPTURE(direction);
+        std::string reason = "x";
+        CHECK_FALSE(store.shiftProgressionOctave(direction, &reason));
+        CHECK(reason.empty());
+    }
+    was.check(store);
+}
+
+TEST_CASE("shiftProgressionOctave: the setting stays through every other edit") {
+    DocumentStore store = threeChords();
+    CHECK(store.shiftProgressionOctave(-1));
+    CHECK(store.shiftProgressionOctave(-1));
+    // Each edit must change the document (a refused one would pass silently) and keep the setting.
+    const auto keeps = [&store](const char* name, auto edit) {
+        CAPTURE(name);
+        const std::uint64_t revision = store.revision();
+        edit();
+        CHECK(store.revision() == revision + 1);
+        CHECK(store.doc().progressionOctave == -2);
+    };
+    keeps("appendChord", [&] { store.appendChord(kC, 4.0, 100); });
+    keeps("insertChords", [&] { store.insertChords(1, {spec(kF)}); });
+    keeps("removeChord", [&] { store.removeChord(2); });
+    keeps("replaceChord", [&] { store.replaceChord(1, kG); });
+    keeps("moveChord", [&] { store.moveChord(1, 2); });
+    keeps("setLength", [&] { store.setLength(1, 2.0); });
+    keeps("setInversion", [&] { store.setInversion(1, 1); });
+    keeps("setOctave", [&] { store.setOctave(1, 1); });
+    keeps("moveChordNote", [&] { store.moveChordNote(1, 0, 1); });
+    keeps("resetVoicing", [&] { store.resetVoicing(1); });
+    keeps("transposeProgression", [&] { store.transposeProgression(1); });
+    store.setTransposeWithKey(false);
+    keeps("setProjectKey, chords stay", [&] { store.setProjectKey(key('D', 0, Mode::Ionian)); });
+    store.setTransposeWithKey(true);
+    keeps("setProjectKey, chords move", [&] { store.setProjectKey(key('E', 0, Mode::Ionian)); });
+    keeps("transposeFromKey", [&] { store.transposeFromKey(0); });
+    keeps("setVoiceLeading", [&] { store.setVoiceLeading(VoiceLeading::Smooth); });
+    keeps("addSection", [&] { store.addSection(0, "A"); });
+    std::vector<int> ids = idsOf(store);
+    keeps("removeChords", [&] { store.removeChords(ids); });
+    CHECK(store.doc().events.empty());
+    CHECK(store.undo());
+    CHECK_FALSE(store.doc().events.empty());
+    CHECK(store.doc().progressionOctave == -2);
+}
+
+TEST_CASE("shiftProgressionOctave: undo restores the setting across a live setter") {
+    DocumentStore store = threeChords();
+    CHECK(store.shiftProgressionOctave(-1));
+    CHECK(store.shiftProgressionOctave(-1));
+    store.setMidiThru(false);
+    CHECK(store.undo());
+    CHECK(store.doc().progressionOctave == -1);
+    CHECK_FALSE(store.doc().midiThru);
+}
+
+TEST_CASE("moveChordNote: a note cannot be moved past the top of the MIDI range") {
+    DocumentStore store;
+    const int id = store.appendChord(chord(11, "13"), 4.0, 100);
+    store.setOctave(id, 1);
+    CHECK(store.shiftProgressionOctave(1));  // 95 99 102 105 116
+    const testing::Untouched was(store);
+    store.moveChordNote(id, 4, 1);  // 128
+    was.check(store);
+    store.moveChordNote(id, 0, 1);  // 95 -> 107 still works
+    CHECK(heard(store) == std::vector<Notes>{{99, 102, 105, 107, 116}});
+
+    DocumentStore plain;  // at setting 0 the same chord's thirteenth does move up (104 -> 116)
+    const int other = plain.appendChord(chord(11, "13"), 4.0, 100);
+    plain.setOctave(other, 1);
+    plain.moveChordNote(other, 4, 1);
+    CHECK(heard(plain) == std::vector<Notes>{{83, 87, 90, 93, 116}});
+}
+
+TEST_CASE("moveChordNote: the top of the MIDI range counts from the notes voice leading chose") {
+    const Chord b13 = chord(11, "13");
+    DocumentStore store;
+    const int first = store.appendChord(b13, 4.0, 100);
+    const int second = store.appendChord(b13, 4.0, 100);
+    store.setOctave(first, 1);  // 83 87 90 93 104, and Smooth puts the second chord, automatic, there with it
+    store.setVoiceLeading(VoiceLeading::Smooth);
+    REQUIRE(store.shiftProgressionOctave(1));
+    const Notes chosen{95, 99, 102, 105, 116};
+    REQUIRE(heard(store) == std::vector<Notes>{chosen, chosen});
+    // Its stored inversion and octave alone would give an octave less, where the thirteenth has room to move up.
+    const ChordEvent stored = store.doc().events[1];
+    REQUIRE(stored == ChordEvent{second, b13, 4.0, 100});
+    REQUIRE(shiftedVoicing(voicing(b13, stored.inversion, stored.octave), 1) == Notes{83, 87, 90, 93, 104});
+
+    const testing::Untouched was(store);
+    store.moveChordNote(second, 4, 1);  // 116 -> 128
+    was.check(store);
+    store.moveChordNote(second, 0, 1);  // 95 -> 107 still works
+    CHECK(store.doc().events[1] == ChordEvent{second, b13, 4.0, 100, 0, 1, true, ToneMoves{1}});
+    CHECK(heard(store) == std::vector<Notes>{chosen, {99, 102, 105, 107, 116}});
+}
+
+TEST_CASE("moveChordNote: moving down the note that kept a chord from the setting lets the chord take it") {
+    // An accepted corner (design O5), pinned so it is a decision and not an accident.
+    DocumentStore store;
+    const int id = store.appendChord(chord(11, "13"), 4.0, 100);
+    CHECK(store.shiftProgressionOctave(1));
+    CHECK(store.shiftProgressionOctave(1));
+    store.setOctave(id, 1);  // 83 87 90 93 104 takes one octave of the two
+    CHECK(heard(store) == std::vector<Notes>{{95, 99, 102, 105, 116}});
+    store.moveChordNote(id, 4, -1);                                        // 83 87 90 92 93 takes both
+    CHECK(heard(store) == std::vector<Notes>{{107, 111, 114, 116, 117}});  // the moved note is where it was
+    const testing::Untouched was(store);
+    store.moveChordNote(id, 4, 1);   // 128: it cannot go back up by itself...
+    store.moveChordNote(id, 4, -1);  // ...and is already an octave down
+    was.check(store);
+    DocumentStore viaUndo = store;  // the ways out: undo, Auto voicing
+    CHECK(viaUndo.undo());
+    CHECK(heard(viaUndo) == std::vector<Notes>{{95, 99, 102, 105, 116}});
+    store.resetVoicing(id);
+    CHECK(heard(store) == std::vector<Notes>{{95, 99, 102, 105, 116}});  // 71 75 78 81 92, two octaves up
 }
 
 // --- Voice leading (undoable: it changes the compiled progression) ----------------------------
@@ -2751,6 +3036,19 @@ TEST_CASE("insertChords: refused whole past kMaxChords; exactly kMaxChords is al
     CHECK(ids == std::vector<int>{kMaxChords - 2, kMaxChords - 1, kMaxChords});
     CHECK(store.doc().events.size() == static_cast<std::size_t>(kMaxChords));
     CHECK(store.insertChords(0, {spec(kC, 1.0)}).empty());
+}
+
+TEST_CASE("insertChords: a pasted chord takes the octave of the document it lands in") {
+    ChordSpec inverted = spec(kC, 1.0);
+    inverted.inversion = 1;
+    DocumentStore lower;
+    REQUIRE(lower.shiftProgressionOctave(-1));
+    REQUIRE(lower.shiftProgressionOctave(-1));
+    REQUIRE(lower.insertChords(0, {inverted}).size() == 1);
+    CHECK(voicings(lower.doc()) == std::vector<std::vector<int>>{{40, 43, 48}});
+    DocumentStore fresh;
+    REQUIRE(fresh.insertChords(0, {inverted}).size() == 1);
+    CHECK(voicings(fresh.doc()) == std::vector<std::vector<int>>{{64, 67, 72}});
 }
 
 TEST_CASE("insertChords: refused whole when the id counter cannot hand out one id per chord") {

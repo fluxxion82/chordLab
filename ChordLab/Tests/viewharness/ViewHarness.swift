@@ -88,8 +88,10 @@ struct Scenario {
   /// Every mode: the state modes below, then the plug-in-hosted ones (PluginHost.swift), then presets that follow
   /// (Suggestions.swift), then Try another chord (AlternativesScenarios.swift), then Keep a note (KeepHintScenarios.swift),
   /// then the voicing popover's note rows (VoicingScenarios.swift), then the menus while the playhead moves
-  /// (PlayheadMenu.swift).
-  static var every: [Scenario] { all + hosted + suggestions + alternatives + keepHints + voicingRows + playheadMenu }
+  /// (PlayheadMenu.swift), then Transpose all chords (TransposeMenu.swift).
+  static var every: [Scenario] {
+    all + hosted + suggestions + alternatives + keepHints + voicingRows + playheadMenu + transposeMenu
+  }
 
   /// A mode that does its own rendering and checking at each size.
   static func custom(name: String, sizes: [CGSize]? = nil, run: @escaping @MainActor (Harness, CGSize) -> Void) -> Scenario {

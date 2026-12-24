@@ -134,7 +134,8 @@ import SwiftUI
     push(movesRevision: selectionMovesRevision)
   }
 
-  /// The shell's answer to a command: a selection or a replacement applied, answered with the snapshot.
+  /// The shell's answer to a command: a selection, a replacement or a progression octave step inside its range
+  /// applied, answered with the snapshot.
   private func command(_ message: ShellStub.Message) {
     guard let command = message.json, let name = command["cmd"] as? String else { return }
     switch name {
@@ -145,6 +146,13 @@ import SwiftUI
     case "replaceChord":
       if let id = command["id"] as? Int, let root = command["root"] as? Int, let type = command["type"] as? String {
         setChord(id, root: root, type: type)
+      }
+    case "shiftProgressionOctave":
+      if let direction = command["direction"] as? Int, var octave = document["progressionOctave"] as? [String: Int],
+         let value = octave["value"], let min = octave["min"], let max = octave["max"],
+         (min...max).contains(value + direction) {
+        octave["value"] = value + direction
+        edit { $0["progressionOctave"] = octave }
       }
     default:
       break

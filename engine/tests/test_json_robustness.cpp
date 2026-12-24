@@ -208,6 +208,9 @@ std::string invariantProblem(const DocumentStore& store, bool snapshot = true) {
     if (d.events.size() > static_cast<std::size_t>(kMaxChords)) {
         return "more than kMaxChords events";
     }
+    if (d.progressionOctave < kMinProgressionOctave || d.progressionOctave > kMaxProgressionOctave) {
+        return "progression octave outside its range";
+    }
     const int sel = store.selectedEventId();
     const std::vector<int>& selection = store.selectedEventIds();
     int previousIndex = -1;
@@ -317,6 +320,9 @@ std::string invariantProblem(const DocumentStore& store, bool snapshot = true) {
         if (j.at("meter") != json({{"num", d.meter.num}, {"den", d.meter.den}})) {
             return "snapshot meter disagrees with the document";
         }
+        if (j.at("progressionOctave").at("value") != d.progressionOctave) {
+            return "snapshot progression octave disagrees with the document";
+        }
         if (!j.at("feel").is_object() || j.at("feel").size() != 7 || !j.at("feelLimited").is_boolean() ||
             j.at("feelLimited").get<bool>() != compile(d).feelLimited) {
             return "snapshot feel or feelLimited disagrees with the document";
@@ -423,8 +429,9 @@ std::string readFixture(const char* name) {
 }
 
 /// One valid message for every command name of json_api.h (three each for browseKey and loadPresetAtSection, two each
-/// for selectEvent, selectEvents, setNewChordLength, loadPreset, setFeel, setMeter and insertVariation), against ids
-/// 1..4 and section ids 1..3 of `prefilledStore` (section 3 a Different ending of section 2).
+/// for selectEvent, selectEvents, setNewChordLength, loadPreset, setFeel, setMeter, shiftProgressionOctave and
+/// insertVariation), against ids 1..4 and section ids 1..3 of `prefilledStore` (section 3 a Different ending of
+/// section 2).
 std::vector<std::string> commandCorpus() {
     const std::vector<json> bodies = {
         {{"cmd", "setKey"}, {"letter", "D"}, {"alter", -1}, {"mode", "Dorian"}},
@@ -450,6 +457,8 @@ std::vector<std::string> commandCorpus() {
         {{"cmd", "setMidiThru"}, {"on", false}},
         {{"cmd", "transposeFromKey"}, {"fromTonicPc", 7}},
         {{"cmd", "transposeProgression"}, {"semitones", -3}},
+        {{"cmd", "shiftProgressionOctave"}, {"direction", -1}},
+        {{"cmd", "shiftProgressionOctave"}, {"direction", 1}},
         {{"cmd", "addSection"}, {"index", 3}, {"name", "Bridge"}},
         {{"cmd", "renameSection"}, {"id", 2}, {"name", "Chorus \xCE\x94"}},
         {{"cmd", "setSectionColour"}, {"id", 1}, {"colourIndex", 5}},
@@ -679,6 +688,7 @@ TEST_CASE("json robustness: seeded mutation fuzz of both readers keeps every inv
     corpus.push_back(readFixture("state-legacy-tracks.json"));
     corpus.push_back(readFixture("state-contrary.json"));
     corpus.push_back(readFixture("state-moved-notes.json"));
+    corpus.push_back(readFixture("state-progression-octave.json"));
     for (std::size_t i = commandCount; i < corpus.size(); ++i) {
         REQUIRE_MESSAGE(!corpus[i].empty(), "state fixture missing");
     }

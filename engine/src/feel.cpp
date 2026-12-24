@@ -379,7 +379,8 @@ void performChord(const Document& doc, std::size_t index, const std::vector<int>
             const int clampedOff = std::min(off, e);
             if (clampedOff - clampedOn < kMinNoteTicks) continue;
             const int pitch = notesList[static_cast<std::size_t>(noteIndex)];
-            if (pitch > 127) continue;  // an arpeggio's upper copy of a note above 115, which only a moved note reaches
+            // An arpeggio's upper copy of a note above 115, which takes a moved note or a progression octave above 0.
+            if (pitch > 127) continue;
             notes.push_back(Note{clampedOn, clampedOff, pitch, velocity, chord, hitIndex});
         }
     }

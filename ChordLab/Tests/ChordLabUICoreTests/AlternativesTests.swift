@@ -40,8 +40,9 @@ final class AlternativesTests: XCTestCase {
   private let em = AlternativeChord(root: 4, type: "min")
 
   private func target(eventId: Int = 7, chord: AlternativeChord? = nil, key: KeyJSON? = nil,
-                      token: String = "doc-1") -> AlternativesTarget {
-    AlternativesTarget(eventId: eventId, chord: chord ?? g, projectKey: key ?? cMajor, clipboardToken: token)
+                      token: String = "doc-1", octave: Int = 0) -> AlternativesTarget {
+    AlternativesTarget(eventId: eventId, chord: chord ?? g, projectKey: key ?? cMajor, clipboardToken: token,
+                       progressionOctave: octave)
   }
 
   private func pending(request: Int = 41, target: AlternativesTarget? = nil) -> AlternativesOpening {
@@ -49,9 +50,9 @@ final class AlternativesTests: XCTestCase {
   }
 
   /// The home progression with event 4 holding `chord` (G, the fixture's start, unless told), `symbol`, alone selected
-  /// unless `selection` says otherwise, in `key` (C major unless told).
+  /// unless `selection` says otherwise, in `key` (C major unless told), at the progression octave `octave`.
   private func snapshot(chord: AlternativeChord? = nil, symbol: String = "G", selection: [Int] = [4],
-                        key: [String: Any]? = nil, removeEvent: Bool = false) throws -> Snapshot {
+                        key: [String: Any]? = nil, removeEvent: Bool = false, octave: Int = 0) throws -> Snapshot {
     let chord = chord ?? g
     let url = try SnapshotTests.fixturesDirectory().appendingPathComponent("snapshot-home-progression.json")
     var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
@@ -66,6 +67,7 @@ final class AlternativesTests: XCTestCase {
     object["selectedEventIds"] = selection
     object["selectedEventId"] = selection.last.map { $0 as Any } ?? NSNull()
     if let key { object["projectKey"] = key }
+    object["progressionOctave"] = ["value": octave, "min": -3, "max": 2]
     return try JSONDecoder().decode(Snapshot.self, from: JSONSerialization.data(withJSONObject: object))
   }
 
@@ -468,6 +470,22 @@ final class AlternativesTests: XCTestCase {
                    "another document")
     XCTAssertFalse(AlternativesModel.survives(opening, snapshot: try snapshot(), lineage: "doc-1", following: true),
                    "following")
+  }
+
+  /// Rows never play at an old octave (progression octave design O14): a target asks only at the setting it was taken
+  /// at, and an open list, answered or not, closes when the setting changes.
+  func testAChangedProgressionOctaveEndsTheTargetAndTheOpening() throws {
+    let same = try snapshot(octave: -2)
+    let changed = try snapshot(octave: -1)
+    let t = try XCTUnwrap(AlternativesModel.target(eventId: 4, snapshot: same, lineage: "doc-1", following: false))
+    XCTAssertEqual(t, target(eventId: 4, octave: -2), "the target records the snapshot's setting")
+    XCTAssertTrue(AlternativesModel.isCurrent(t, snapshot: same, lineage: "doc-1", following: false))
+    XCTAssertFalse(AlternativesModel.isCurrent(t, snapshot: changed, lineage: "doc-1", following: false))
+    let answered = AlternativesOpening(serial: 3, target: t, request: nil, answer: try gResult(eventId: 4), presented: true)
+    for opening in [pending(target: t), answered] {
+      XCTAssertTrue(AlternativesModel.survives(opening, snapshot: same, lineage: "doc-1", following: false))
+      XCTAssertFalse(AlternativesModel.survives(opening, snapshot: changed, lineage: "doc-1", following: false))
+    }
   }
 
   // MARK: The current row (D17)

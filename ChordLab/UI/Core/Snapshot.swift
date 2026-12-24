@@ -10,8 +10,8 @@ import Foundation
 /// `outOfKeyNames`, and the strip editing's `selectedEventIds` and `newChordBeats`, and the tracks' `ticksPerBeat`,
 /// `revision`, `tracks`, `chordsMuted`, `chordsSolo`, `chordsAudible`, `noteSelection` and `trackLimits` with the
 /// events' `playStart`, `playEnd` and `guide`, and the fit list `fit`, and the moved notes' `voicingTones` and
-/// `toneMoves`) are optional so that a UI built against this file still decodes a
-/// snapshot from an older plug-in build.
+/// `toneMoves`, and the progression octave's `progressionOctave`) are optional so that a UI built against this file
+/// still decodes a snapshot from an older plug-in build.
 
 /// `{"letter":"C","alter":0}`: a spelled tonic, `alter` -1 flat, 0 natural, 1 sharp.
 struct TonicJSON: Codable, Equatable {
@@ -473,6 +473,13 @@ struct TrackLimitsJSON: Codable, Equatable {
   static let defaultMinNoteTicks = 30
 }
 
+/// The snapshot's `progressionOctave`: `{"value":-2,"min":-3,"max":2}`, whole octaves, 0 the normal octave.
+struct ProgressionOctaveJSON: Codable, Equatable {
+  let value: Int
+  let min: Int
+  let max: Int
+}
+
 /// The whole document as the UI shows it, plus the palette of the browsed key.
 struct Snapshot: Codable, Equatable {
   let schema: Int
@@ -562,6 +569,10 @@ struct Snapshot: Codable, Equatable {
   /// The fit list while the plug-in holds a fit target (fit design F9); nil (JSON null, or absent from an older
   /// plug-in build) for none.
   var fit: FitJSON? = nil
+  /// The octaves every chord is asked to sound away from its own voicing, with the setting's range; nil (absent) from
+  /// older plug-in builds. The engine fits the setting chord by chord, so a chord near the top of the MIDI range can
+  /// sound fewer octaves away. Read the setting through `ProgressionOctaveMenu.value`.
+  var progressionOctave: ProgressionOctaveJSON? = nil
 
   /// `relationMode` as a case; nil when absent or unknown.
   var relationModeValue: RelationMode? { relationMode.flatMap(RelationMode.init(rawValue:)) }

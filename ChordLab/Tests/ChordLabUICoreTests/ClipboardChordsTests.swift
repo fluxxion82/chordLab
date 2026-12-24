@@ -157,6 +157,23 @@ final class ClipboardChordsTests: XCTestCase {
       Chord110(root: 9, type: "m7", lengthBeats: 4, velocity: 100, inversion: 1, octave: 0, manualVoicing: true)])
   }
 
+  // MARK: - The progression octave (progression octave design O8)
+
+  /// The clipboard carries the stored voicing, never the sounding pitches: the same items two octaves down.
+  func testTheProgressionOctaveIsNotCopied() throws {
+    func events(_ name: String) throws -> [EventJSON] {
+      let url = try SnapshotTests.fixturesDirectory().appendingPathComponent(name)
+      return try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: url)).events
+    }
+    let down = try events("snapshot-progression-octave.json")
+    let home = try events("snapshot-home-progression.json")
+    XCTAssertNotEqual(down.map(\.voicing), home.map(\.voicing), "the chords sound elsewhere")
+    let chords = ClipboardChords.chords(of: down, ids: down.map(\.id))
+    XCTAssertEqual(chords.count, down.count)
+    XCTAssertFalse(chords.isEmpty)
+    XCTAssertEqual(chords, ClipboardChords.chords(of: home, ids: home.map(\.id)))
+  }
+
   // MARK: - A cut that could not be pasted back
 
   /// `count` five-tone chords, every note moved (or none), and as many notes on them as the engine holds: 1,024 on each of

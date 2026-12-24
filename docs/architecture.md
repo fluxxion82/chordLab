@@ -94,12 +94,12 @@ over small value types. The parts below have structure worth knowing.
 
 ### The document and undo
 
-`Document` (`engine/include/chordlab/document.h`) holds the chord events, sections, project key, voice-leading mode, feel, meter
+`Document` (`engine/include/chordlab/document.h`) holds the chord events, sections, project key, voice-leading mode, progression octave (`Document::progressionOctave`), feel, meter
 and tracks. `DocumentStore` wraps it with undo and redo, id counters, selection and the edit operations. It is
 single-threaded, and every mutation gives the strong exception guarantee: a refused edit leaves document, history and counters
 exactly as they were.
 
-State splits two ways. **Undoable content** goes through the history: events, sections, project key, feel, meter, tracks and notes.
+State splits two ways. **Undoable content** goes through the history: events, sections, project key, progression octave, feel, meter, tracks and notes.
 **Live state** has no history and survives undo and redo as it is: browsed key, loop, follow host, Thru, relation mode, mute and
 solo, selections, the fit target. A content `revision` moves on every successful commit, undo, redo and replace; note edits can
 carry the revision they were computed from, and the engine refuses a stale one, so a slow drag cannot overwrite a newer edit.
@@ -122,6 +122,7 @@ the chord before; Contrary weighs that movement against voices, the top one abov
 there is the chord's root in the bass register, or the lowest note of a chord voiced by hand, whether or not a bass track exists.
 Contrary's numbers are in one constant, `kContraryRule`, and its score is computed in whole numbers, so every platform picks the
 same chord.
+After `unshiftedVoicings` chooses all the notes, `voicings` uses `shiftedVoicing` to move each chord as a whole by the progression octave, taking as many octaves as fit in the MIDI range (0..127).
 
 Humanise is a deterministic hash of the chord's event id, so a progression plays and exports identically every time and a chord
 keeps its feel through moves and undo. A safety stage keeps every note inside its own chord, which is what lets a section be sliced
@@ -250,7 +251,7 @@ untouched.
 
 The payload is saved with the host project and holds:
 
-- the document: keys, events with voicing fields, sections, voice-leading mode, feel, meter, tracks and notes;
+- the document: keys, events with voicing fields, sections, voice-leading mode, progression octave (`progressionOctave`, written only when nonzero), feel, meter, tracks and notes;
 - the persisted live state: loop, follow host, relation mode, Thru, new-chord length, mute and solo flags, key-transpose flags;
 - the id counters, so ids are never reused after a reload;
 - the editor window size;

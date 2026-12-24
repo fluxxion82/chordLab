@@ -16,15 +16,22 @@ struct Compiled {
     bool feelLimited = false;
 };
 
-/// The voicing `compile` gives each chord of `doc`, in playback order. Off uses the stored inversion, octave and
-/// moved notes (`movedVoicing`, voicing.h) for every chord. Smooth picks the least movement from the previous
-/// voicing (`smoothVoicing`).
+/// The voicing of each chord of `doc` before the progression octave, in playback order. Off uses the stored
+/// inversion, octave and moved notes (`movedVoicing`, voicing.h) for every chord. Smooth picks the least movement
+/// from the previous voicing (`smoothVoicing`).
 /// Contrary also scores movement with the bass and pull toward the middle register (`contraryVoicing`).
 /// Both pick over every inversion at octaves -1..1, breaking ties by smaller |octave|, then smaller
 /// inversion, then lower octave. The first chord and manual chords always sound as stored.
 /// In Contrary, each chord supplies the bass for the next, including the first and manual chords.
 /// `contraryBass` places the root (or a manual voicing's lowest note) in E1..D#2. The direction is
 /// the sign of the current placed bass minus the previous one.
+/// Same preconditions as `compile`.
+std::vector<std::vector<int>> unshiftedVoicings(const Document& doc);
+
+/// The voicing `compile` gives each chord of `doc`, in playback order: `unshiftedVoicings(doc)` with each chord
+/// moved by `doc.progressionOctave` (`shiftedVoicing`, voicing.h) after the whole progression is voiced. This is
+/// what sounds, and what `compile`, the feels, the generators and the snapshot read. Voice leading
+/// (`smoothVoicing`, `contraryVoicing`, `contraryBass`) works on the notes before the shift.
 /// Same preconditions as `compile`.
 std::vector<std::vector<int>> voicings(const Document& doc);
 
@@ -47,10 +54,10 @@ std::vector<std::vector<int>> voicings(const Document& doc);
 /// is a total order over the generated set, so the output is deterministic.
 ///
 /// `doc` must satisfy the `DocumentStore` invariants: every chord valid, every length finite and within
-/// `kMinLengthBeats`..`kMaxLengthBeats`, every velocity in `kMinVelocity`..`kMaxVelocity`, every
-/// inversion and octave within the ranges `voicing` accepts, every tone move as `validToneMoves` requires and none on
-/// a chord that is not manual. These are preconditions (asserted, not checked): a document that
-/// came from outside the process is validated by the store before it gets here.
+/// `kMinLengthBeats`..`kMaxLengthBeats`, every velocity in `kMinVelocity`..`kMaxVelocity`, every inversion and octave
+/// within the ranges `voicing` accepts, every tone move as `validToneMoves` requires and none on a chord that is not
+/// manual, the progression octave within `kMinProgressionOctave`..`kMaxProgressionOctave`. These are preconditions
+/// (asserted, not checked): a document that came from outside the process is validated by the store before it gets here.
 Compiled compile(const Document& doc);
 
 /// Compiles what the plug-in plays (tracks design D8): the audible lanes of `doc`, the chords and every track,

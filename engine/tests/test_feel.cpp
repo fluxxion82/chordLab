@@ -1468,3 +1468,46 @@ TEST_CASE("arpeggio over two octaves: one note alternates octaves; each new chor
         CHECK(ons[7 + k].pitch == v[1][i] + 12 * octave);
     }
 }
+
+TEST_CASE("feel: a two-octave arpeggio two octaves up leaves out only the copy above 127") {
+    Document doc = docOf({chordEvent(1, chordOf(11, "13"), 5.0)},
+                         arp(ArpPattern::Up, ArpRate::Subdivision, ArpRange::Two));
+    doc.progressionOctave = 2;
+    REQUIRE(rhythmHits(doc.feel, doc.meter, 0, 4800, 5, 100, 1).size() == 10);
+    const Compiled compiled = compile(doc);
+    CHECK_FALSE(compiled.feelLimited);
+    CHECK(compiled.events.size() == 18);
+    Ints ons;
+    std::vector<double> beats;
+    for (const NoteEvent& e : compiled.events) {
+        CHECK(e.pitch <= 127);
+        if (e.on) {
+            ons.push_back(e.pitch);
+            beats.push_back(e.beat);
+        }
+    }
+    // The tenth, 92 an octave up (128), is not there.
+    CHECK(ons == Ints{95, 99, 102, 105, 116, 107, 111, 114, 117});
+    CHECK(beats == std::vector<double>{0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0});
+}
+
+TEST_CASE("feel: at the edge of the event budget an octave change can switch the feel on or off") {
+    // An accepted limit (progression octave design O5): at setting 0 the feel needs 4160 events, over
+    // kMaxChordEvents; two octaves up each upper step loses its 128, and it fits.
+    std::vector<ChordEvent> events;
+    for (int i = 0; i < 52; ++i) events.push_back(chordEvent(i + 1, chordOf(11, "13"), 4.0));
+    Document doc = docOf(events, arp(ArpPattern::Chord, ArpRate::Subdivision, ArpRange::Two));
+    Document block = doc;
+    block.feel = Feel{};
+
+    const Compiled limited = compile(doc);
+    CHECK(limited.feelLimited);
+    CHECK(limited.events.size() == 520);
+    CHECK(limited.events == compile(block).events);
+
+    doc.progressionOctave = 2;
+    const Compiled felt = compile(doc);
+    CHECK_FALSE(felt.feelLimited);
+    CHECK(felt.events.size() == 3744);
+    for (const NoteEvent& e : felt.events) REQUIRE(e.pitch <= 127);
+}
