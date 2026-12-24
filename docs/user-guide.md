@@ -240,19 +240,20 @@ chords' lengths.
   and in a window shorter than 700 points the row is drawn smaller and the Diatonic / Applied switch
   steps aside while the row (or the "Moved" note) shows.
 - Click the small **v** badge for the voicing popover: the chord's notes, inversion, octave (one below, as is,
-  one above), and Auto. Right-click a block for *Copy*, *Cut*, *Paste after*, *Duplicate* and *Remove* (on the whole
-  selection when the block is part of it, else on that block; Paste after goes after that block), then *Try another
-  chord…*, then *Voicing…*, *Inversion*, *Octave*, *Auto voicing*,
+  one above), and Auto. Right-click a block for *Copy*, *Cut*, *Paste after*, *Duplicate* and *Remove chord*, or
+  *Remove N chords* (on the whole selection when the block is part of it, else on that block; Paste after goes after
+  that block), then *Try another chord…*, then *Voicing…*, *Inversion*, *Octave*, *Auto voicing* and
   *Transpose all chords* (*Up a semitone* or *Down a semitone*: every chord in the sequence, one undo
-  step, the key unchanged) and *Remove chord*. A chord with its own voicing is marked "manual". A
+  step, the key unchanged). A chord with its own voicing is marked "manual". A
   transposed chord keeps its place relative to the others, so the voicing popover may show a different
   octave afterwards; *Auto voicing* (or the popover's Auto) puts such a chord back in the default register.
-- **Move a note.** The voicing popover lists the chord's notes one per row, the highest at the top, each with a
-  down and an up arrow that move that one note an octave. A note can go one octave either way from where the
-  inversion and octave put it; the arrow for that direction is then greyed out. A moved note has a small arrow
-  beside its name, and the rows keep their order, so you can click the same button again. Moving a note makes the
-  chord manual, like picking an inversion: its other notes stay where they were sounding, Smooth and Contrary leave
-  it alone, and the chords after it follow its new notes. The inversion and octave steppers keep the moved notes.
+- **Move a note.** The voicing popover lists the chord's notes one per row, in the order they have before any is
+  moved, highest first, each with a down and an up arrow that move that one note an octave. A note can go one octave
+  either way from where the inversion and octave put it; the arrow for that direction is then greyed out. A moved note
+  has a small arrow beside its name, and the rows keep their order, so you can click the same button again. Moving a
+  note makes the chord manual, like picking an inversion: its other notes stay where they were sounding, Smooth and
+  Contrary leave it alone, and with either of them the later chords that are not manual follow its new notes. The
+  inversion and octave steppers keep the moved notes.
   **Auto** puts every note back and returns the chord to automatic voicing. After a move, an inversion or octave
   step or Auto, from the popover or the block's menu, the chord sounds once, so you can hear the change; while the
   song is playing, an edit also strikes again what is sounding. Lines already on your tracks stay as written.

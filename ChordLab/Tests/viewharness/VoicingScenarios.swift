@@ -334,7 +334,7 @@ extension Harness {
       object["selectedEventIds"] = [1]
       object["selectedEventId"] = 1
     }
-    rig.shell.onCommand = { _ in rig.load("doc-2") }
+    rig.shell.onCommand = { [unowned rig] _ in rig.load("doc-2") }
     var opening: VoicingOpening?
     let sent = messages(rig.shell) { opening = VoicingActions.open(eventId: 5, drawn: "doc-1", state: rig.state) }
     check(opening == nil && Self.isOnly(sent, select) && rig.state.clipboardToken == "doc-2",
