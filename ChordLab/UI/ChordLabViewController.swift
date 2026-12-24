@@ -82,8 +82,11 @@ public typealias MIDIVelocity = UInt8
     keyRouter.install()
     state.notePasteboardChange()
     pasteboardWatch?.invalidate()
-    pasteboardWatch = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-      MainActor.assumeIsolated { self?.state.notePasteboardChange() }
+    pasteboardWatch = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] timer in
+      // The run loop keeps a repeating timer until it is invalidated: one whose editor went without disappearing
+      // (a host that releases the controller with its view still in place) ends itself here.
+      guard let self else { return timer.invalidate() }
+      MainActor.assumeIsolated { self.state.notePasteboardChange() }
     }
   }
 

@@ -262,6 +262,7 @@ protocol ChordPasteboard {
 }
 
 extension ChordPasteboard {
-  /// A pasteboard that does not count its changes (the unit tests' fakes): always 0.
+  /// A pasteboard that does not count its changes: always 0. For the unit tests' fakes only, which no
+  /// `ChordLabState` reads: the state remembers what it read per count (`ChordLabState.canPaste`).
   var changeCount: Int { 0 }
 }

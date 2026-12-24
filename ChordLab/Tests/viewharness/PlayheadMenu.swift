@@ -23,7 +23,6 @@ extension Harness {
     let rig = AlternativesRig(self, selection: [4])
     let board = MemoryPasteboard()
     rig.state.pasteboard = board
-    rig.state.notePasteboardChange()   // as the editor does when it comes on screen
     let editor = alternativesEditor(rig)
     defer { editor.window.close() }
     guard let events = rig.state.snapshot?.events, events.count >= 2 else {
@@ -93,6 +92,12 @@ extension Harness {
     editor.settled()
     check(announced == 1 && pasteAfterEnabled() == false,
           "another writer replaced the chords: one change announced, Paste after is disabled (\(announced) announced)")
+
+    // Another app copies something else: still no chords, so nothing to say.
+    board.clear()
+    _ = board.write(ClipboardItem(type: "public.utf8-plain-text", data: Data("more words".utf8), text: "more words"))
+    rig.state.notePasteboardChange()
+    check(announced == 1, "a change that leaves Paste after as it is announces nothing (\(announced) announced)")
 
     // A second ChordLab on the same pasteboard copies a chord: this one's Paste after follows.
     let other = AlternativesRig(self, selection: [4])

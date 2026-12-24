@@ -781,7 +781,7 @@ class ChordLabState: NSObject, ObservableObject {
 
   /// Where the clipboard is written and read (`ChordPasteboard`): the general pasteboard; a harness may put a fake
   /// here.
-  var pasteboard: any ChordPasteboard = NSPasteboard.general { didSet { pasteboardSeen = nil } }
+  var pasteboard: any ChordPasteboard = NSPasteboard.general { didSet { pasteSeen = nil } }
 
   /// The clipboard token of the plug-in instance's document lineage (tracks design D21, `ClipboardToken`): made by
   /// the C++ shell and passed in by the view controller, so it outlives this state (an editor window closed and
@@ -834,26 +834,21 @@ class ChordLabState: NSObject, ObservableObject {
   @MainActor @discardableResult func copyChords(_ ids: [Int]) -> Bool {
     guard let events = snapshot?.events else { return false }
     let copied = ClipboardChords.copy(ids, from: events, tracks: snapshot?.tracks, token: clipboardToken, to: pasteboard)
-    if copied {   // announced whatever the count says: a fake pasteboard may not count
-      pasteboardSeen = pasteboard.changeCount
-      objectWillChange.send()
-    }
+    notePasteboardChange()
     return copied
   }
 
-  /// The pasteboard's `changeCount` the views were last told of.
-  private var pasteboardSeen: Int?
+  /// Whether the pasteboard held chords at the `changeCount` it was last read at (`canPaste`).
+  private var pasteSeen: (count: Int, canPaste: Bool)?
 
-  /// Announces a change of the pasteboard's contents, if there was one since the last call. The pasteboard is not
-  /// published, and the block menu's Paste after is drawn with the strip (`canPaste`), so without this it keeps the
-  /// state it was drawn with: disabled after a copy, here or in another ChordLab, enabled after another app or a
-  /// copy of notes replaced the chords. Called after a copy of chords and by the editor's timer while it is on
-  /// screen (`ChordLabViewController`); one integer read when nothing changed.
+  /// Announces a change of the pasteboard's contents since the last look, if it changed whether chords can be pasted.
+  /// The pasteboard is not published, and the block menu's Paste after is drawn with the strip (`canPaste`), so
+  /// without this it keeps the state it was drawn with: disabled after a copy, here or in another ChordLab, enabled
+  /// after another app or a copy of notes replaced the chords. Called after a copy of chords and by the editor's
+  /// timer while it is on screen (`ChordLabViewController`); one integer read when nothing changed.
   @MainActor func notePasteboardChange() {
-    let now = pasteboard.changeCount
-    guard now != pasteboardSeen else { return }
-    pasteboardSeen = now
-    objectWillChange.send()
+    guard let before = pasteSeen, before.count != pasteboard.changeCount else { return }
+    if canPaste != before.canPaste { objectWillChange.send() }
   }
 
   /// ⌘X and the block menu's Cut: the copy, then `removeChords` (one undo step), sent only once the copy is
@@ -868,8 +863,13 @@ class ChordLabState: NSObject, ObservableObject {
   }
 
   /// Whether the pasteboard holds ChordLab's chords (Paste after is disabled otherwise).
+  /// Read and decoded once per change of the pasteboard (`ChordPasteboard.changeCount`), not once per block drawn.
   @MainActor var canPaste: Bool {
-    ClipboardChords.paste(from: pasteboard) != nil
+    let count = pasteboard.changeCount
+    if let pasteSeen, pasteSeen.count == count { return pasteSeen.canPaste }
+    let now = ClipboardChords.paste(from: pasteboard) != nil
+    pasteSeen = (count, now)
+    return now
   }
 
   /// ⌘V and Paste after: inserts the pasteboard's chords with their notes at `index` (one undo step; they become the
