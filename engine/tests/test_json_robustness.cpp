@@ -267,6 +267,9 @@ std::string invariantProblem(const DocumentStore& store, bool snapshot = true) {
         if (e.octave < kMinVoicingOctave || e.octave > kMaxVoicingOctave) {
             return "octave out of bounds on event " + std::to_string(e.id);
         }
+        if (!validToneMoves(e.chord, e.toneMoves) || (anyToneMove(e.toneMoves) && !e.manualVoicing)) {
+            return "bad moved notes on event " + std::to_string(e.id);
+        }
     }
     for (const Section& s : d.sections) {
         if (s.id >= store.nextSectionId()) {
@@ -438,6 +441,7 @@ std::vector<std::string> commandCorpus() {
         {{"cmd", "setInversion"}, {"id", 1}, {"inversion", 2}},
         {{"cmd", "setOctave"}, {"id", 3}, {"octave", -1}},
         {{"cmd", "replaceChord"}, {"id", 2}, {"root", 2}, {"type", "min"}},
+        {{"cmd", "moveChordNote"}, {"id", 1}, {"tone", 2}, {"direction", -1}},
         {{"cmd", "resetVoicing"}, {"id", 2}},
         {{"cmd", "setAutoVoiceLead"}, {"on", true}},
         {{"cmd", "setVoiceLeading"}, {"mode", "contrary"}},
@@ -469,7 +473,7 @@ std::vector<std::string> commandCorpus() {
         {{"cmd", "insertChords"}, {"index", 2},
          {"chords", json::array({json({{"root", 2}, {"type", "m7"}, {"lengthBeats", 0.75}, {"velocity", 90}, {"inversion", 1},
                                        {"octave", -1}, {"manualVoicing", true}}),
-                                 json({{"root", 7}, {"type", "7"}})})}},
+                                 json({{"root", 7}, {"type", "7"}, {"toneMoves", {0, 1, 0, -1}}})})}},
         {{"cmd", "removeChords"}, {"ids", json::array({4, 2, 99})}},
         {{"cmd", "setLengths"}, {"ids", json::array({1, 3})}, {"lengthBeats", 1.5}},
         {{"cmd", "selectEvents"}, {"ids", json::array({1, 2, 4})}, {"anchor", 2}},
@@ -674,6 +678,7 @@ TEST_CASE("json robustness: seeded mutation fuzz of both readers keeps every inv
     corpus.push_back(readFixture("state-tracks.json"));
     corpus.push_back(readFixture("state-legacy-tracks.json"));
     corpus.push_back(readFixture("state-contrary.json"));
+    corpus.push_back(readFixture("state-moved-notes.json"));
     for (std::size_t i = commandCount; i < corpus.size(); ++i) {
         REQUIRE_MESSAGE(!corpus[i].empty(), "state fixture missing");
     }
