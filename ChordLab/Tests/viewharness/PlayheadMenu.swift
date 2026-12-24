@@ -21,6 +21,7 @@ extension Harness {
 
   func checkMenuWhilePlaying() {
     let rig = AlternativesRig(self, selection: [4])
+    rig.state.pasteboard = MemoryPasteboard()
     let editor = alternativesEditor(rig)
     defer { editor.window.close() }
     guard let events = rig.state.snapshot?.events, events.count >= 2 else {
@@ -30,6 +31,9 @@ extension Harness {
     var announced = 0
     let watch = rig.state.objectWillChange.sink { _ in announced += 1 }
     defer { watch.cancel() }
+    editor.settled()
+    let blocksBuilt = editor.probe.runs["strip.block"] ?? 0
+    check(blocksBuilt >= events.count, "the strip built its blocks (\(blocksBuilt) runs)")
 
     // Seven pushes inside the first chord, a fifteenth of a beat apart.
     for step in 0...6 {
@@ -54,6 +58,17 @@ extension Harness {
     check(editor.probe.frames["strip.sounding.\(first.id)"] == nil && editor.probe.frames["strip.sounding.\(second.id)"] != nil,
           "the second chord is drawn as sounding now, the first no longer")
     check(announced == 0, "the chord change announces nothing either (\(announced) announced)")
+    let blocksNow = editor.probe.runs["strip.block"] ?? 0
+    check(blocksNow == blocksBuilt,
+          "eight pushes built no block of the strip, and so no block's menu, again (\(blocksNow - blocksBuilt) runs)")
+
+    // The chord's menu while it plays: its three submenus with their entries.
+    let playing = editor.blockMenu(4)
+    let octaves = submenu(playing, "Octave")?.items.map(\.title) ?? []
+    let inversions = submenu(playing, "Inversion")?.items.count ?? 0
+    let transposes = submenu(playing, "Transpose all chords")?.items.map(\.title) ?? []
+    check(octaves.count == 3 && inversions >= 3 && transposes == ["Up a semitone", "Down a semitone"],
+          "playing: Octave, Inversion and Transpose all chords are submenus with their entries (\(octaves), \(inversions), \(transposes))")
 
     // Stopped: the line and the brighter block go.
     pushPlayhead(rig.state, ppq: second.startBeat, playing: false)
@@ -61,9 +76,11 @@ extension Harness {
     check(editor.probe.frames["strip.playhead"] == nil && editor.probe.frames["strip.sounding.\(second.id)"] == nil,
           "stopped: no playhead, no sounding chord")
 
-    // The chord's menu is what it was (built from the snapshot alone).
-    let titles = blockMenuTitles(editor.blockMenu(4))
-    check(titles.contains("Octave") && titles.contains("Inversion") && titles.contains("Transpose all chords"),
-          "the chord's menu still has its three submenus (\(titles))")
+    // Paste after follows a copy, though the pasteboard is not published and no push redraws the strip any more.
+    func pasteAfterEnabled() -> Bool? { editor.blockMenu(4)?.items.first { $0.title == "Paste after" }?.isEnabled }
+    check(pasteAfterEnabled() == false, "nothing copied yet: Paste after is disabled")
+    check(rig.state.copyChords([4]), "the chord is copied")
+    editor.settled()
+    check(pasteAfterEnabled() == true, "after the copy, with nothing else changed: Paste after is enabled")
   }
 }

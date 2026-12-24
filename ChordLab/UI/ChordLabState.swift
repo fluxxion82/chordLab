@@ -833,7 +833,11 @@ class ChordLabState: NSObject, ObservableObject {
   /// pasteboard untouched, when none of them is on the strip.
   @MainActor @discardableResult func copyChords(_ ids: [Int]) -> Bool {
     guard let events = snapshot?.events else { return false }
-    return ClipboardChords.copy(ids, from: events, tracks: snapshot?.tracks, token: clipboardToken, to: pasteboard)
+    let copied = ClipboardChords.copy(ids, from: events, tracks: snapshot?.tracks, token: clipboardToken, to: pasteboard)
+    // The pasteboard is not published, and a copy changes nothing else: say so, or the block menu's Paste after,
+    // drawn before the copy, stays disabled until something else redraws the strip.
+    if copied { objectWillChange.send() }
+    return copied
   }
 
   /// ⌘X and the block menu's Cut: the copy, then `removeChords` (one undo step), sent only once the copy is

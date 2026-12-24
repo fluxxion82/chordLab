@@ -66,6 +66,8 @@ import SwiftUI
 /// anew fifteen times a second and its submenus never open.
 struct SequenceBarView: View {
   @EnvironmentObject var state: ChordLabState
+  /// The harness's probe (nil in the plug-in): `block` reports each run to it.
+  @Environment(\.frameProbe) private var probe
   @AppStorage(LabelMode.storageKey) private var labelMode = LabelMode.defaultMode
 
   static let pxPerBeat: CGFloat = 24
@@ -303,6 +305,7 @@ struct SequenceBarView: View {
   /// One block, exactly `frame.width` wide: the hairline between neighbours is inset inside that frame,
   /// never added to it, so the HStack lands every block where the layout says.
   private func block(_ event: EventJSON, frame: SequenceGeometry.BlockFrame) -> some View {
+    probe?.ran("strip.block")
     let color = PaletteCellView.color(family: event.family ?? "Other")
     let filled = (event.outOfKey ?? []).isEmpty
     let selected = selection.contains(event.id)
