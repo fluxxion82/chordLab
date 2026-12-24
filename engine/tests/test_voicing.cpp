@@ -393,6 +393,17 @@ TEST_CASE("chordToneOf: each note of a chord names the interval it sounds, any o
     }
 }
 
+TEST_CASE("chordToneOf: the extreme pitches name the same tone as their pitch class") {
+    for (PitchClass root = 0; root < 12; ++root) {
+        CAPTURE(root);
+        const Chord c{root, &chordType("maj")};
+        for (const int pitch : {INT_MIN, INT_MAX}) {
+            CAPTURE(pitch);
+            CHECK(chordToneOf(c, pitch) == chordToneOf(c, 60 + pitchClassOf(pitch)));
+        }
+    }
+}
+
 TEST_CASE("movedVoicing: no moves leave the voicing as it is") {
     for (const Chord& c : {chord(0, "maj"), chord(9, "min"), chord(11, "9")}) {
         CAPTURE(c.root);

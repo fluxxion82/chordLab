@@ -123,7 +123,7 @@ std::vector<int> voicing(const Chord& chord, int inversion, int octave, int lowe
 int chordToneOf(const Chord& chord, int pitch) {
     assert(chord.type != nullptr);
     const std::vector<int>& intervals = chord.type->intervals;
-    const PitchClass pc = pitchClassOf(pitch - chord.root);
+    const PitchClass pc = pitchClassOf(pitchClassOf(pitch) - chord.root);  // reduced first: no overflow
     for (std::size_t i = 0; i < intervals.size(); ++i) {
         if (pitchClassOf(intervals[i]) == pc) {
             return static_cast<int>(i);

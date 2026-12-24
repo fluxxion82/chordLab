@@ -6717,8 +6717,9 @@ TEST_CASE("insertChords: the note cap counts across entries, so the error names 
 }
 
 TEST_CASE("insertChords: the largest clipboard message the bounds allow is under kMaxJsonBytes and accepted") {
-    // 256 chords of four beats, 16 notes each (4096 in all, four tracks' worth), every note with a lane of a 64-byte
-    // name of slashes and a trackId, compact JSON with the slashes escaped as Swift's JSONEncoder writes them.
+    // 256 five-tone chords of four beats with every voicing field and all five moves, 16 notes each (4096 in all, four
+    // tracks' worth), every note with a lane of a 64-byte name of slashes and a trackId, compact JSON with the slashes
+    // escaped as Swift's JSONEncoder writes them.
     constexpr int chordCount = kMaxChords;
     constexpr int notesPerChord = kMaxTracks * kMaxNotesPerTrack / chordCount;
     static_assert(chordCount * notesPerChord == kMaxTracks * kMaxNotesPerTrack, "the batch is exactly the note cap");
@@ -6736,7 +6737,9 @@ TEST_CASE("insertChords: the largest clipboard message the bounds allow is under
     }
     std::string text = R"({"schema":1,"cmd":"insertChords","index":0,"chords":[)";
     for (int c = 0; c < chordCount; ++c) {
-        text += (c > 0 ? "," : "") + std::string(R"({"root":0,"type":"maj","lengthBeats":4,"notes":[)");
+        text += (c > 0 ? "," : "") +
+                std::string(R"({"root":11,"type":"maj7#11","lengthBeats":4,"velocity":100,"inversion":4,"octave":-1,)"
+                            R"("manualVoicing":true,"toneMoves":[-1,-1,-1,-1,-1],"notes":[)");
         for (int n = 0; n < notesPerChord; ++n) {
             const int track = n % kMaxTracks;
             const int slot = n / kMaxTracks;  // 0..3: one note per beat per track, four tracks sounding together
@@ -6753,7 +6756,10 @@ TEST_CASE("insertChords: the largest clipboard message the bounds allow is under
     bool changed = false;
     REQUIRE_MESSAGE(applyCommandJson(store, text, error, &changed), error);
     CHECK(changed);
-    CHECK(store.doc().events.size() == static_cast<std::size_t>(chordCount));
+    REQUIRE(store.doc().events.size() == static_cast<std::size_t>(chordCount));
+    for (const ChordEvent& e : store.doc().events) {
+        REQUIRE(e.toneMoves == ToneMoves{-1, -1, -1, -1, -1});
+    }
     std::size_t total = 0;
     for (const Track& track : store.doc().tracks) {
         CHECK(track.notes.size() == static_cast<std::size_t>(kMaxNotesPerTrack));

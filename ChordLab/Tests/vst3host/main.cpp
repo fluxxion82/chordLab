@@ -1203,13 +1203,15 @@ void suggestions(const Plug& plug) {
 class DirtyRecorder : public IComponentHandler, public IComponentHandler2 {
 public:
     int dirtyCalls = 0;
+    bool lastDirty = false;   // the argument of the last setDirty
 
     tresult PLUGIN_API beginEdit(ParamID) override { return kResultOk; }
     tresult PLUGIN_API performEdit(ParamID, ParamValue) override { return kResultOk; }
     tresult PLUGIN_API endEdit(ParamID) override { return kResultOk; }
     tresult PLUGIN_API restartComponent(int32) override { return kResultOk; }
-    tresult PLUGIN_API setDirty(TBool) override {
+    tresult PLUGIN_API setDirty(TBool state) override {
         ++dirtyCalls;
+        lastDirty = state != 0;
         return kResultOk;
     }
     tresult PLUGIN_API requestOpenEditor(FIDString) override { return kResultOk; }
@@ -1458,7 +1460,9 @@ void movedNote(const Plug& plug) {
           "the snapshot shows C as " + c["voicing"].dump() + ", tones " + c["voicingTones"].dump() + ", moves " +
               c["toneMoves"].dump() + ", hand-set");
     check(moved["events"] == engineEvents(expected), "the snapshot's chords are the engine's for that document");
-    check(dirty.dirtyCalls >= 1, "the move marks A dirty (" + std::to_string(dirty.dirtyCalls) + " setDirty calls)");
+    check(dirty.dirtyCalls >= 1 && dirty.lastDirty, "the move marks A dirty (" + std::to_string(dirty.dirtyCalls) +
+                                                       " setDirty calls, the last " +
+                                                       (dirty.lastDirty ? "true)" : "false)"));
     dirty.dirtyCalls = 0;
 
     const nlohmann::json again = move("the same move at its limit");
@@ -1490,7 +1494,8 @@ void movedNote(const Plug& plug) {
 /// Any edit makes the scheduler release and strike again what the progression sounds, and a preview joining a pitch
 /// that sounds is silent, so one block with both strikes C5 twice at the same instant: pinned as it is. What must
 /// hold: every note-on has its note-off, the preview's end leaves the chord sounding until it ends, and one second
-/// after the transport stops nothing sounds.
+/// after the transport stops nothing sounds. The last case moves late in the chord, so that the chord ends first: the
+/// preview's pitches then sound on until its own Stop.
 void movedWhilePlaying(const Plug& plug) {
     std::puts("== 12 a note moved while its chord plays");
     const std::string before = stateJson(twoChords());
@@ -1501,6 +1506,7 @@ void movedWhilePlaying(const Plug& plug) {
     const std::size_t at = blockAtBeat(1.0);                // the first message, one beat into C
     const std::size_t previewBlocks = 113;                  // 0.6 s
     const std::size_t chordEnd = blockAtBeat(4.0);
+    const std::size_t late = chordEnd - previewBlocks / 2;  // a preview from here outlasts the chord
     const std::size_t stop = blockAtBeat(9.0);              // one beat into C again, on the second pass
     const std::size_t second = static_cast<std::size_t>(kSampleRate / kBlock) + 1;
     const std::vector<Span> spans = transport(static_cast<int>(stop), static_cast<int>(second) + 20);
@@ -1521,6 +1527,8 @@ void movedWhilePlaying(const Plug& plug) {
         {"move then preview, one block", at, at, false, "on72v100 off60 " + strikeAgain, ""},
         {"preview, the move a block later", at + 1, at, true, "on72v100", "off60 " + strikeAgain},
         {"move, the preview a block later", at, at + 1, false, "off60 off64 off67 on64v100 on67v100 on72v100", ""},
+        {"move, the preview a block later, past the chord's end", late, late + 1, false,
+         "off60 off64 off67 on64v100 on67v100 on72v100", ""},
     };
     for (const Case& c : cases) {
         const std::string name = c.name;
@@ -1544,15 +1552,16 @@ void movedWhilePlaying(const Plug& plug) {
         };
 
         Run got(spans.size());
+        const std::size_t first = std::min(c.moveAt, c.previewAt);
         const std::size_t previewEnd = c.previewAt + previewBlocks;
-        play({&a}, {&got}, spans, 0, at);
-        for (std::size_t i = at; i <= at + 1; ++i) {
+        play({&a}, {&got}, spans, 0, first);
+        for (std::size_t i = first; i <= first + 1; ++i) {
             if (c.previewFirst && c.previewAt == i) sendPreview();
             if (c.moveAt == i) sendMove();
             if (!c.previewFirst && c.previewAt == i) sendPreview();
             play({&a}, {&got}, spans, i, i + 1);
         }
-        play({&a}, {&got}, spans, at + 2, previewEnd);
+        play({&a}, {&got}, spans, first + 2, previewEnd);
         send(editor::kPreview, previewStop(1), "the preview's Stop");
         play({&a}, {&got}, spans, previewEnd, spans.size());
         check(editor::takeErrors().empty(), name + ": no error reaches the editor");
@@ -1560,12 +1569,19 @@ void movedWhilePlaying(const Plug& plug) {
         editor::releaseParent(parent);
 
         check(notes(got[0]) == "on60v100 on64v100 on67v100", name + ": C sounds first [" + notes(got[0]) + "]");
-        check(notes(got[at]) == c.first && notes(got[at + 1]) == c.second,
-              name + ": the two blocks send [" + notes(got[at]) + "] and [" + notes(got[at + 1]) + "]");
-        check(silentBetween(got, at + 2, chordEnd),
-              name + ": nothing more is sent, at the preview's end either, so the moved chord sounds on");
-        check(notes(got[chordEnd]) == "off64 off67 off72 on62v100 on65v100 on69v100",
-              name + ": the chord's end releases it [" + notes(got[chordEnd]) + "]");
+        check(notes(got[first]) == c.first && notes(got[first + 1]) == c.second,
+              name + ": the two blocks send [" + notes(got[first]) + "] and [" + notes(got[first + 1]) + "]");
+        if (previewEnd < chordEnd) {
+            check(silentBetween(got, first + 2, chordEnd),
+                  name + ": nothing more is sent, at the preview's end either, so the moved chord sounds on");
+            check(notes(got[chordEnd]) == "off64 off67 off72 on62v100 on65v100 on69v100",
+                  name + ": the chord's end releases it [" + notes(got[chordEnd]) + "]");
+        } else {
+            check(silentBetween(got, first + 2, chordEnd) && notes(got[chordEnd]) == "on62v100 on65v100 on69v100",
+                  name + ": the preview holds the moved notes past the chord's end [" + notes(got[chordEnd]) + "]");
+            check(silentBetween(got, chordEnd + 1, previewEnd) && notes(got[previewEnd]) == "off64 off67 off72",
+                  name + ": its own Stop releases them [" + notes(got[previewEnd]) + "]");
+        }
         check(notes(got[stop]) == "off64 off67 off72", name + ": the transport's stop releases it on the second pass [" +
                                                            notes(got[stop]) + "]");
         expectClean(got, 0, stop + second, name + ", one second after the stop");

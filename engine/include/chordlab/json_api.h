@@ -472,9 +472,10 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 ///   and marks the event manual. `resetVoicing {id}` restores root position, octave 0, puts moved notes back and
 ///   clears the manual flag (document.h).
 /// - `moveChordNote {id,tone,direction}` (move a note design M3): `moveChordNote`, the note of chord tone `tone` one
-///   octave up (`direction` 1) or down (-1), in one undo step. `tone` is an integer in 0..4 and `direction` -1 or 1, else
-///   rejected naming the field. An unknown id, a tone the chord does not have and a note already an octave from home
-///   that way are valid no-ops.
+///   octave up (`direction` 1) or down (-1), in one undo step. The chord becomes hand-set (manual); when Smooth or
+///   Contrary chose its notes, the inversion and octave that are sounding are stored first. `tone` is an integer in
+///   0..4 and `direction` -1 or 1, else rejected naming the field. An unknown id, a tone the chord does not have and a
+///   note already an octave from home that way are valid no-ops.
 /// - `setVoiceLeading {mode}`: `setVoiceLeading`, with "off", "smooth" or "contrary". A missing or invalid
 ///   mode is rejected with `mode` named in the error. Undoable, with no history entry for the current mode.
 /// - `setAutoVoiceLead {on}`: the legacy command sets Smooth for true or Off for false, even from Contrary.
@@ -515,11 +516,11 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 ///   `index` an integer (clamped to 0..size by the store); `chords` a non-empty array of at most `kMaxChords`
 ///   objects `{root, type, lengthBeats?, velocity?, inversion?, octave?, manualVoicing?, toneMoves?, notes?}`:
 ///   `root` and `type` as for `appendChord`, `lengthBeats` a finite number (the new-chord length when absent),
-///   `velocity` an integer, `inversion` an integer in 0..tones - 1 of the chord, `octave` an integer in -1..1, `manualVoicing` a
-///   boolean (a given inversion or octave makes the chord manual unless it says otherwise), `toneMoves` an array of at
-///   most one integer in -1..1 per tone of the chord, the missing ones 0 (any that is not 0 makes the chord manual
-///   whatever `manualVoicing` says), `notes` the chord's track notes (below, D21). Every entry is
-///   validated before anything changes, and an error names the field with its index ("chords[2].root must be an
+///   `velocity` an integer, `inversion` an integer in 0..tones - 1 of the chord, `octave` an integer in -1..1,
+///   `manualVoicing` a boolean (a given inversion or octave makes the chord manual unless it says otherwise),
+///   `toneMoves` an array of at most one integer in -1..1 per tone of the chord, the missing ones 0 (any that is not 0
+///   makes the chord manual whatever `manualVoicing` says), `notes` the chord's track notes (below, D21). Every entry
+///   is validated before anything changes, and an error names the field with its index ("chords[2].root must be an
 ///   integer in 0..11"). The inserted chords become the selection, the last the anchor. Refused (false, an
 ///   error naming the reason, no change, no id consumed) when the result would hold more than `kMaxChords`
 ///   chords or the id counter cannot hand out one id per chord, and by the track invariant (above).
@@ -780,10 +781,10 @@ bool applyCommandJson(DocumentStore& store, std::string_view json, std::string& 
 /// Older builds ignore and drop any of these optional members that they do not recognize.
 /// Size: the largest state the store can hold (`kMaxChords` chords with every note moved, a section on each, every
 /// section and track name at its byte bound of control characters, which escape to six bytes each, `kMaxTracks` tracks
-/// of `kMaxNotesPerTrack` inactive notes with eight-digit offsets and seven-digit lengths, every id ten digits, and on every track the
-/// largest valid record over all `kMaxChords` chord ids, the highest take of each multi-take pattern, and the
-/// `kMaxRecentTakes` longest distinct recent entries) is pinned by test_json_api.cpp under `kMaxJsonBytes`, so a
-/// saved state always loads.
+/// of `kMaxNotesPerTrack` inactive notes with eight-digit offsets and seven-digit lengths, every id ten digits, and on
+/// every track the largest valid record over all `kMaxChords` chord ids, the highest take of each multi-take pattern,
+/// and the `kMaxRecentTakes` longest distinct recent entries) is pinned by test_json_api.cpp under `kMaxJsonBytes`, so
+/// a saved state always loads.
 ///
 /// The instance block (per-track instruments plan I11). With `instance == nullptr` the text is exactly the above,
 /// byte for byte. With an instance it is that text with one more top-level member appended after everything else
