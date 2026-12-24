@@ -1147,16 +1147,8 @@ class ChordLabState: NSObject, ObservableObject {
     guard let snapshot,
           let command = GenerateOptions.command(for: entry, in: snapshot, refused: rolls.states[trackId].refusedTakes,
                                                 sevenths: generateSevenths, lineage: clipboardToken) else { return }
-    let errors = errorSerial
-    let snapshots = snapshotSerial
-    let revision = snapshot.revision
-    let lineage = clipboardToken
     let anchors = GenerateOptions.revealAnchors(for: entry, before: snapshot)
-    send(command: command)
-    let outcome = GenerateOutcome(errorsBefore: errors, errorsAfter: errorSerial, snapshotsBefore: snapshots,
-                                  snapshotsAfter: snapshotSerial, revisionBefore: revision,
-                                  revisionAfter: self.snapshot?.revision, lineageBefore: lineage,
-                                  lineageAfter: clipboardToken)
+    let outcome = self.outcome { send(command: command) }
     if let take = outcome.refusedTake(for: entry) {
       editRoll(trackId: trackId) { state, _, _ in state.refusedTakes[entry.pattern] = take }
     } else if outcome.forgetsRefusedTake, rolls.states[trackId].refusedTakes[entry.pattern] != nil {
@@ -1167,6 +1159,19 @@ class ChordLabState: NSObject, ObservableObject {
     editRoll(trackId: trackId) { $0.reveal(span, viewport: $1, timing: $2) }
   }
 
+  /// What happened to the command `send` sends (`GenerateOutcome`): the error serial, the snapshot serial, the
+  /// snapshot's content revision and the lineage read before and after it. The engine answers inline, inside the send.
+  @MainActor private func outcome(of send: () -> Void) -> GenerateOutcome {
+    let errors = errorSerial
+    let snapshots = snapshotSerial
+    let revision = snapshot?.revision
+    let lineage = clipboardToken
+    send()
+    return GenerateOutcome(errorsBefore: errors, errorsAfter: errorSerial, snapshotsBefore: snapshots,
+                           snapshotsAfter: snapshotSerial, revisionBefore: revision,
+                           revisionAfter: snapshot?.revision, lineageBefore: lineage, lineageAfter: clipboardToken)
+  }
+
   /// Sends a voicing command (`VoicingActions`: a note moved, an inversion or octave step, Auto) and, when it was
   /// applied, plays event `eventId`'s chord once (move a note design M12): a hold on the chords lane with the notes and
   /// velocity of the snapshot that answered it, released after `VoicingRows.hearSeconds`, as `hearAlternativeRow` does.
@@ -1175,15 +1180,7 @@ class ChordLabState: NSObject, ObservableObject {
   /// (`VoicingRows.heard`). While this instance follows another ChordLab the command does not leave (`LinkGate`) and no
   /// hold starts. A newer hold ends this one; its late end then does nothing.
   @MainActor func sendVoicing(_ command: [String: Any], eventId: Int) {
-    let errors = errorSerial
-    let snapshots = snapshotSerial
-    let revision = snapshot?.revision
-    let lineage = clipboardToken
-    send(command: command)
-    let outcome = GenerateOutcome(errorsBefore: errors, errorsAfter: errorSerial, snapshotsBefore: snapshots,
-                                  snapshotsAfter: snapshotSerial, revisionBefore: revision,
-                                  revisionAfter: snapshot?.revision, lineageBefore: lineage,
-                                  lineageAfter: clipboardToken)
+    let outcome = self.outcome { send(command: command) }
     guard LinkGate.allowsHold(following: LinkKeys.isFollowing(linkState)),
           let heard = VoicingRows.heard(after: outcome, eventId: eventId, in: snapshot) else { return }
     let held = previews.hold(.cell("voicing-\(eventId)"), pitches: heard.pitches, velocity: heard.velocity)
