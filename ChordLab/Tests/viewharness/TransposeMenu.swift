@@ -40,14 +40,19 @@ extension Harness {
             "at \(value): the semitones, a separator, then \(items) (\(tree))")
     }
 
-    // Chosen: one command, one step, and no other message of any kind (a preview would be one).
+    // Chosen: one command, one step, answered inside the send with the moved setting as a new revision, and still no
+    // other message of any kind once that answer is in (a preview after an applied edit would be one).
     for (item, direction) in [("Down an octave", -1), ("Up an octave", 1)] {
       show(0)
       guard let menu = submenu(editor.blockMenu(4), title) else {
         return check(false, "the block menu has \"\(title)\"")
       }
       rig.shell.clear()
+      let revision = rig.state.snapshot?.revision ?? 0
       choose(item, in: menu, "at 0")
+      editor.settled()
+      check(rig.state.snapshot?.progressionOctave?.value == direction && rig.state.snapshot?.revision == revision + 1,
+            "\"\(item)\" is answered: the setting is \(direction), one revision on")
       let sent = rig.shell.sent
       let command = sent.first?.json
       check(sent.count == 1 && sent.first?.tag == kMsgTagCommand
