@@ -1336,9 +1336,10 @@ TEST_CASE("rejection: transpose commands with missing, mistyped or out-of-range 
     CHECK(error.find("in -11..11") != std::string::npos);
 }
 
-TEST_CASE("snapshot: forty top-level keys, with the transpose flags, the feel, midiThru, the selection, the new-chord length, the tracks keys, fit and hint") {
+TEST_CASE("snapshot: forty-one top-level keys, with the progression octave, transpose flags, feel, midiThru, selection, "
+          "new-chord length, tracks keys, fit and hint") {
     DocumentStore store = threeChords();
-    CHECK(snapshot(store).size() == 40);
+    CHECK(snapshot(store).size() == 41);
 }
 
 // --- Feel and meter --------------------------------------------------------------------------
@@ -2830,6 +2831,45 @@ TEST_CASE("state: moved notes are written only on a chord that has some, and rou
     CHECK(stateJson(loaded) == text);
 }
 
+TEST_CASE("state: the progression octave is written only when it is not 0, and round-trips") {
+    DocumentStore store = threeChords();
+    const std::string without = stateJson(store);
+    CHECK(without.find("progressionOctave") == std::string::npos);
+
+    REQUIRE(store.shiftProgressionOctave(-1));
+    REQUIRE(store.shiftProgressionOctave(-1));
+    const std::string text = stateJson(store);
+    CHECK(text.find(R"("progressionOctave":-2)") != std::string::npos);
+
+    DocumentStore loaded;
+    std::string error;
+    REQUIRE_MESSAGE(loadStateJson(loaded, text, error), error);
+    const auto expected = voicings(store.doc());
+    const auto actual = voicings(loaded.doc());
+    REQUIRE_FALSE(expected.empty());
+    REQUIRE_FALSE(actual.empty());
+    CHECK(loaded.doc().progressionOctave == -2);
+    CHECK(loaded.doc() == store.doc());
+    CHECK(actual == expected);
+    CHECK(actual.at(0) == std::vector<int>{36, 40, 43});
+    CHECK(stateJson(loaded) == text);
+
+    REQUIRE_MESSAGE(loadStateJson(loaded, without, error), error);
+    CHECK(loaded.doc().progressionOctave == 0);
+}
+
+TEST_CASE("state: a progression octave out of range is clamped on load") {
+    json state = json::parse(stateJson(threeChords()));
+    for (const auto& setting : {std::pair<int, int>{99, 2}, {-99, -3}}) {
+        CAPTURE(setting.first);
+        state["progressionOctave"] = setting.first;
+        DocumentStore loaded;
+        std::string error;
+        REQUIRE_MESSAGE(loadStateJson(loaded, state.dump(), error), error);
+        CHECK(loaded.doc().progressionOctave == setting.second);
+    }
+}
+
 TEST_CASE("state: moves are clamped on load, cut to the chord's tones, and make the chord manual") {
     const auto load = [](const json& moves, bool manual) {
         DocumentStore source;
@@ -3018,6 +3058,11 @@ TEST_CASE("state: a bad state is rejected whole and the store keeps its document
     rejects("event not an object", [](json& s) { s["events"][0] = 1; });
     rejects("events not an array", [](json& s) { s["events"] = 1; });
     rejects("events missing", [](json& s) { s.erase("events"); });
+    rejects("progression octave a fraction", [](json& s) { s["progressionOctave"] = 1.5; });
+    rejects("progression octave a string", [](json& s) { s["progressionOctave"] = "1"; });
+    rejects("progression octave null", [](json& s) { s["progressionOctave"] = nullptr; });
+    rejects("progression octave a bool", [](json& s) { s["progressionOctave"] = true; });
+    rejects("progression octave too wide for int", [](json& s) { s["progressionOctave"] = 99999999999LL; });
     rejects("schema 2", [](json& s) { s["schema"] = 2; });
     rejects("schema missing", [](json& s) { s.erase("schema"); });
     rejects("project key mode unknown", [](json& s) { s["projectKey"]["mode"] = "Major"; });
@@ -3362,6 +3407,7 @@ DocumentStore worstCaseStore() {
     REQUIRE(kWidestLengthBeats >= kMinLengthBeats);
     REQUIRE(json(kMaxNoteTick).dump().size() == 8);  // no nine-digit offset or length
     Document doc;
+    doc.progressionOctave = -3;
     doc.voiceLeading = VoiceLeading::Contrary;
     doc.relationMode = RelationMode::VoiceLeading;
     doc.newChordBeats = 63.75;  // the longest value, five characters
@@ -3456,7 +3502,8 @@ DocumentStore worstCaseStore() {
 /// on every section: `,"variation":{"kind":"secondHalf","source":2147483391,"take":5}` is 63 bytes, 16128 over
 /// 256 sections, giving 594137. Moved notes (move a note design M8) put `,"toneMoves":[-1,-1,-1,-1,-1]`, 29 bytes, on
 /// every chord, whose `manualVoicing` is then true, a byte shorter: 28 x 256 = 7168, giving 601305.
-constexpr std::size_t kWorstCaseStateBytes = 601305;
+/// The 23 bytes of `"progressionOctave":-3,` give 601328.
+constexpr std::size_t kWorstCaseStateBytes = 601328;
 
 }  // namespace
 
@@ -3646,6 +3693,17 @@ Reply send(DocumentStore& store, json cmd) {
     return reply;
 }
 
+/// B13 an octave up and a progression octave up, with its thirteenth sounding at 116.
+DocumentStore highBThirteenth() {
+    DocumentStore store;
+    const int id = store.appendChord(chord(11, "13"), 4.0, 100);
+    REQUIRE(id == 1);
+    store.setOctave(id, 1);
+    REQUIRE(store.shiftProgressionOctave(1));
+    REQUIRE(voicings(store.doc()).at(0) == std::vector<int>{95, 99, 102, 105, 116});
+    return store;
+}
+
 json atSection(const char* presetId, int sectionId, const char* place) {
     return {{"cmd", "loadPresetAtSection"}, {"id", presetId}, {"sectionId", sectionId}, {"place", place}};
 }
@@ -3676,6 +3734,76 @@ DocumentStore twoSectionStore(int n, int tail, int nextId = 0, int nextSectionId
 }
 
 }  // namespace
+
+TEST_CASE("shiftProgressionOctave: applies, and the snapshot and the state follow") {
+    DocumentStore store = threeChords();
+    const Reply shift = send(store, {{"cmd", "shiftProgressionOctave"}, {"direction", -1}});
+    REQUIRE_MESSAGE(shift.ok, shift.error);
+    CHECK(shift.changed);
+    const json snap = snapshot(store);
+    CHECK(snap.at("progressionOctave") == json{{"value", -1}, {"min", -3}, {"max", 2}});
+    CHECK(json::parse(stateJson(store)).at("progressionOctave") == -1);
+    const json& event = snap.at("events").at(0);
+    CHECK(event.at("voicing") == json({48, 52, 55}));
+    CHECK(event.at("voicingNames") == json({"C3", "E3", "G3"}));
+
+    const Reply undo = send(store, {{"cmd", "undo"}});
+    REQUIRE_MESSAGE(undo.ok, undo.error);
+    CHECK(undo.changed);
+    CHECK(store.doc().progressionOctave == 0);
+    CHECK(snapshot(store).at("events").at(0).at("voicing") == json({60, 64, 67}));
+}
+
+TEST_CASE("shiftProgressionOctave: a refusal keeps the store's words and changes nothing") {
+    const auto refused = [](DocumentStore& store, int direction, const char* reason) {
+        const Document before = store.doc();
+        const std::uint64_t revision = store.revision();
+        const auto depth = historyDepth(store);
+        const Reply reply = send(store, {{"cmd", "shiftProgressionOctave"}, {"direction", direction}});
+        CHECK_FALSE(reply.ok);
+        CHECK(reply.error == std::string("\"shiftProgressionOctave\" refused: ") + reason);
+        CHECK_FALSE(reply.changed);
+        CHECK(store.doc() == before);
+        CHECK(store.revision() == revision);
+        CHECK(historyDepth(store) == depth);
+    };
+
+    DocumentStore store = threeChords();
+    for (int step = 0; step < 3; ++step) {
+        const Reply reply = send(store, {{"cmd", "shiftProgressionOctave"}, {"direction", -1}});
+        REQUIRE_MESSAGE(reply.ok, reply.error);
+        REQUIRE(reply.changed);
+    }
+    REQUIRE(store.doc().progressionOctave == -3);
+    refused(store, -1, "The chords are already 3 octaves down");
+
+    DocumentStore high = highBThirteenth();
+    refused(high, 1, "That would move a chord past the top of the MIDI range");
+}
+
+TEST_CASE("shiftProgressionOctave: a direction other than -1 or 1 is rejected") {
+    DocumentStore store = threeChords();
+    const Document before = store.doc();
+    const std::uint64_t revision = store.revision();
+    const auto depth = historyDepth(store);
+    const json missing = {{"cmd", "shiftProgressionOctave"}};
+    const auto reject = [&](const json& cmd, const char* error) {
+        CAPTURE(cmd.dump());
+        const Reply reply = send(store, cmd);
+        CHECK_FALSE(reply.ok);
+        CHECK(reply.error == error);
+        CHECK_FALSE(reply.changed);
+        CHECK(store.doc() == before);
+        CHECK(store.revision() == revision);
+        CHECK(historyDepth(store) == depth);
+    };
+    reject(missing, "missing \"direction\"");
+    for (const json& direction : json::array({0, 2, 1.5, "1"})) {
+        json cmd = missing;
+        cmd["direction"] = direction;
+        reject(cmd, "\"direction\" must be -1 or 1");
+    }
+}
 
 TEST_CASE("loadPresetAtSection replace: a typed name stays; a default or preset name becomes the preset's") {
     struct Case {
@@ -3739,6 +3867,49 @@ TEST_CASE("loadPresetAtSection before / after: a new section named after the pre
         applyOk(store, {{"cmd", "undo"}});
         CHECK(store.doc() == before);
     }
+}
+
+TEST_CASE("the progression octave stays through presets by command, and they write the same chords") {
+    DocumentStore plain = threeChords();
+    REQUIRE(plain.addSection(0, "Intro") == 1);
+    DocumentStore shifted = plain;
+    REQUIRE(shifted.shiftProgressionOctave(-1));
+    REQUIRE(shifted.shiftProgressionOctave(-1));
+
+    const auto check = [&](const json& plainCmd, const json& shiftedCmd) {
+        CAPTURE(plainCmd.dump());
+        const Reply a = send(plain, plainCmd);
+        const Reply b = send(shifted, shiftedCmd);
+        REQUIRE_MESSAGE(a.ok, a.error);
+        REQUIRE_MESSAGE(b.ok, b.error);
+        REQUIRE(a.changed);
+        REQUIRE(b.changed);
+        CHECK(shifted.doc().progressionOctave == -2);
+        CHECK(plain.doc().progressionOctave == 0);
+        const auto& plainEvents = plain.doc().events;
+        const auto& shiftedEvents = shifted.doc().events;
+        REQUIRE_FALSE(plainEvents.empty());
+        REQUIRE(plainEvents.size() == shiftedEvents.size());
+        for (std::size_t i = 0; i < plainEvents.size(); ++i) {
+            CAPTURE(i);
+            const ChordEvent& expected = plainEvents[i];
+            const ChordEvent& actual = shiftedEvents[i];
+            CHECK(actual.chord == expected.chord);
+            CHECK(actual.lengthBeats == expected.lengthBeats);
+            CHECK(actual.inversion == expected.inversion);
+            CHECK(actual.octave == expected.octave);
+            CHECK(actual.manualVoicing == expected.manualVoicing);
+            CHECK(actual.toneMoves == expected.toneMoves);
+        }
+    };
+    const json append = {{"cmd", "loadPreset"}, {"id", "axis"}, {"mode", "append"}};
+    check(append, append);
+    REQUIRE_FALSE(plain.doc().sections.empty());
+    REQUIRE_FALSE(shifted.doc().sections.empty());
+    check(atSection("axis", plain.doc().sections.front().id, "after"),
+          atSection("axis", shifted.doc().sections.front().id, "after"));
+    const json replace = {{"cmd", "loadPreset"}, {"id", "andalusian"}, {"mode", "replace"}};
+    check(replace, replace);
 }
 
 TEST_CASE("loadPresetAtSection: the new chords have no moved notes, the chords beside them keep theirs") {
@@ -7886,7 +8057,8 @@ InstanceState worstCaseInstance() {
 /// `kWorstCaseStateBytes` (578009 - 563624 = 14385), including 4 x 459 = 1836 for `recent` and 112 for Keep a note
 /// takes. This gives 695604 bytes, the 16128 bytes of section variation records give 711732, and the 7168 of the moved
 /// notes give 718900 in all.
-constexpr std::size_t kWorstCaseStateWithInstanceBytes = 718900;
+/// The 23 bytes of `"progressionOctave":-3,` give 718923.
+constexpr std::size_t kWorstCaseStateWithInstanceBytes = 718923;
 
 }  // namespace
 
@@ -8124,6 +8296,20 @@ TEST_CASE("moveChordNote: moves one tone an octave, one undo step, documentChang
     CHECK(store.doc().events[0].toneMoves == ToneMoves{1, 0, 0});
 }
 
+TEST_CASE("moveChordNote: a note that would pass the MIDI range is a valid no-op") {
+    DocumentStore store = highBThirteenth();
+    const Document before = store.doc();
+    const std::uint64_t revision = store.revision();
+    const auto depth = historyDepth(store);
+    const Reply reply = send(store, {{"cmd", "moveChordNote"}, {"id", 1}, {"tone", 4}, {"direction", 1}});
+    CHECK(reply.ok);
+    CHECK_FALSE(reply.changed);
+    CHECK(reply.error.empty());
+    CHECK(store.doc() == before);
+    CHECK(store.revision() == revision);
+    CHECK(historyDepth(store) == depth);
+}
+
 TEST_CASE("moveChordNote: a missing, mistyped or out-of-range field is refused by name") {
     DocumentStore store = threeChords();
     const json good = {{"cmd", "moveChordNote"}, {"id", 1}, {"tone", 0}, {"direction", 1}};
@@ -8280,6 +8466,58 @@ TEST_CASE("snapshot fit: null without a target, the list with one") {
     const json now = nowRow(fit);
     REQUIRE(now.is_object());  // exactly one row has `now`
     CHECK(now.at("symbol") == "Am");
+}
+
+TEST_CASE("snapshot: the previews sound at the progression octave") {
+    DocumentStore store = fitWorkedCheck();
+    applyOk(store, {{"cmd", "browseKey"}, {"steps", 1}});
+    REQUIRE_FALSE(store.doc().browsedKey == store.doc().projectKey);
+    applyOk(store, {{"cmd", "setFitTarget"}, {"trackId", 1}});
+    REQUIRE(store.fitTarget() == FitTarget{1, 2});
+    const json plain = shellSnapshot(store);
+    const json plainAlternatives = json::parse(chordAlternativesJson(store, {41, 2}));
+
+    REQUIRE(store.shiftProgressionOctave(-1));
+    REQUIRE(store.shiftProgressionOctave(-1));
+    REQUIRE(store.doc().progressionOctave == -2);
+    const json shifted = shellSnapshot(store);
+    const json shiftedAlternatives = json::parse(chordAlternativesJson(store, {41, 2}));
+
+    const auto check = [](const char* list, const json& before, const json& after, bool named) {
+        INFO(list);
+        REQUIRE(before.is_array());
+        REQUIRE(after.is_array());
+        REQUIRE_FALSE(before.empty());
+        REQUIRE(before.size() == after.size());
+        for (std::size_t i = 0; i < before.size(); ++i) {
+            CAPTURE(i);
+            const json& cell = before.at(i);
+            const json& lower = after.at(i);
+            CHECK(lower.at("root") == cell.at("root"));
+            CHECK(lower.at("type") == cell.at("type"));
+            auto notes = cell.at("voicing").get<std::vector<int>>();
+            REQUIRE_FALSE(notes.empty());
+            for (int& note : notes) {
+                note -= 24;
+            }
+            CHECK(lower.at("voicing") == json(notes));
+            if (named) {
+                auto names = cell.at("voicingNames").get<std::vector<std::string>>();
+                REQUIRE(names.size() == notes.size());
+                for (std::string& name : names) {
+                    const std::size_t octave = name.find_first_of("-0123456789");
+                    REQUIRE(octave != std::string::npos);
+                    name = name.substr(0, octave) + std::to_string(std::stoi(name.substr(octave)) - 2);
+                }
+                CHECK(lower.at("voicingNames") == json(names));
+            }
+        }
+    };
+    check("palette", plain.at("palette").at("cells"), shifted.at("palette").at("cells"), true);
+    check("homeTriads", plain.at("homeTriads"), shifted.at("homeTriads"), true);
+    check("applied", plain.at("applied"), shifted.at("applied"), true);
+    check("fit", plain.at("fit").at("rows"), shifted.at("fit").at("rows"), false);
+    check("alternatives", plainAlternatives.at("rows"), shiftedAlternatives.at("rows"), false);
 }
 
 TEST_CASE("snapshot fit: follows the document") {

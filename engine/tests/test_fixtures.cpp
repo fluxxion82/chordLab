@@ -59,7 +59,7 @@ Chord chordOf(PitchClass root, const char* typeId) {
     return Chord{root, &chordType(typeId)};
 }
 
-/// Every top-level member of a snapshot, as documented in json_api.h (40 of them). A contract change updates
+/// Every top-level member of a snapshot, as documented in json_api.h (41 of them). A contract change updates
 /// this list and the fixtures together: the snapshot's key set must equal it, so an undocumented key and a
 /// missing documented one both fail.
 const std::set<std::string> kSnapshotKeys = {
@@ -70,7 +70,7 @@ const std::set<std::string> kSnapshotKeys = {
     "applied",        "transposeWithKey", "keyHintSeen",    "feel",           "meter",
     "feelLimited",    "midiThru",       "selectedEventIds", "newChordBeats", "ticksPerBeat",
     "revision",       "tracks",         "chordsMuted",  "chordsSolo",     "chordsAudible",
-    "noteSelection",  "trackLimits",    "fit",          "hint"};
+    "noteSelection",  "trackLimits",    "fit",          "hint",           "progressionOctave"};
 
 void checkSnapshotShape(const std::string& text) {
     const json j = json::parse(text);
@@ -132,6 +132,14 @@ std::string homeEmpty() {
 
 std::string homeProgression() {
     return snapshotOf(progressionStore(nullptr));
+}
+
+/// The home progression two octaves down.
+DocumentStore shiftedProgressionStore() {
+    DocumentStore store = progressionStore(nullptr);
+    REQUIRE(store.shiftProgressionOctave(-1));
+    REQUIRE(store.shiftProgressionOctave(-1));
+    return store;
 }
 
 std::string browsingProgression() {
@@ -327,6 +335,12 @@ TEST_CASE("golden fixtures: snapshot-home-empty.json matches the committed file 
 
 TEST_CASE("golden fixtures: snapshot-home-progression.json matches the committed file byte for byte") {
     checkGolden("snapshot-home-progression.json", homeProgression());
+}
+
+TEST_CASE("golden fixtures: a progression two octaves down") {
+    const DocumentStore store = shiftedProgressionStore();
+    checkGolden("snapshot-progression-octave.json", snapshotOf(store));
+    checkGolden("state-progression-octave.json", stateJson(store, 900, 600));
 }
 
 TEST_CASE("golden fixtures: snapshot-browsing-progression.json matches the committed file byte for byte") {
@@ -542,7 +556,8 @@ TEST_CASE("golden fixtures: the generated fixture's recent lists, newest first, 
 }
 
 TEST_CASE("golden fixtures: generated snapshots carry the documented top-level keys") {
-    for (const std::string& text : {homeEmpty(), homeProgression(), browsingProgression(), snapshotFeel(),
+    for (const std::string& text : {homeEmpty(), homeProgression(), snapshotOf(shiftedProgressionStore()),
+                                    browsingProgression(), snapshotFeel(),
                                     snapshotTracks(), snapshotFit(), snapshotGenerated(), snapshotOf(contraryStore()),
                                     snapshotOf(fillFixtureStore()), snapshotOf(keepANoteFixtureStore()),
                                     snapshotOf(movedNotesStore())}) {
@@ -874,7 +889,8 @@ TEST_CASE("golden fixtures: the legacy Phase 1 snapshot is well formed and a sub
 TEST_CASE("golden fixtures: every state fixture loads as before without an instance block and empties the out-parameter") {
     // Read only: none of these files is rewritten here, whatever CHORDLAB_UPDATE_FIXTURES says.
     for (const char* name : {"state-progression.json", "state-feel.json", "state-tracks.json", "state-generated.json",
-                             "state-contrary.json", "state-moved-notes.json", "state-legacy-phase1.json",
+                             "state-contrary.json", "state-moved-notes.json", "state-progression-octave.json",
+                             "state-legacy-phase1.json",
                              "state-legacy-feel.json", "state-legacy-length.json", "state-legacy-tracks.json"}) {
         CAPTURE(name);
         std::string text;

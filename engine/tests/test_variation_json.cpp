@@ -488,6 +488,39 @@ TEST_CASE("retakeVariation: cycles through the takes and wraps") {
     }
 }
 
+TEST_CASE("variations: the progression octave stays, and the same chords are written") {
+    DocumentStore plain = song();
+    DocumentStore shifted = song();
+    REQUIRE(shifted.shiftProgressionOctave(-1));
+    REQUIRE(shifted.shiftProgressionOctave(-1));
+    for (const json& cmd : {insertVariation(1, "ending"), retakeVariation(3)}) {
+        CAPTURE(cmd.dump());
+        const Reply a = send(plain, cmd);
+        const Reply b = send(shifted, cmd);
+        REQUIRE_MESSAGE(a.ok, a.error);
+        REQUIRE_MESSAGE(b.ok, b.error);
+        REQUIRE(a.changed);
+        REQUIRE(b.changed);
+        CHECK(shifted.doc().progressionOctave == -2);
+        CHECK(plain.doc().progressionOctave == 0);
+        const auto& plainEvents = plain.doc().events;
+        const auto& shiftedEvents = shifted.doc().events;
+        REQUIRE_FALSE(plainEvents.empty());
+        REQUIRE(plainEvents.size() == shiftedEvents.size());
+        for (std::size_t i = 0; i < plainEvents.size(); ++i) {
+            CAPTURE(i);
+            const ChordEvent& expected = plainEvents[i];
+            const ChordEvent& actual = shiftedEvents[i];
+            CHECK(actual.chord == expected.chord);
+            CHECK(actual.lengthBeats == expected.lengthBeats);
+            CHECK(actual.inversion == expected.inversion);
+            CHECK(actual.octave == expected.octave);
+            CHECK(actual.manualVoicing == expected.manualVoicing);
+            CHECK(actual.toneMoves == expected.toneMoves);
+        }
+    }
+}
+
 TEST_CASE("retakeVariation: every refusal, in D17's order") {
     const std::string prefix = "\"retakeVariation\" refused: ";
     DocumentStore store = song();

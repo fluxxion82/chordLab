@@ -88,6 +88,7 @@ struct SnapshotExtras {
 /// {"schema":1,
 ///  "projectKey":<key>, "browsedKey":<key>, "projectKeyName":"C Ionian", "browsedKeyName":"G Ionian",
 ///  "progressionLoop":true, "followHost":true, "autoVoiceLead":false, "voiceLeading":"off",
+///  "progressionOctave":{"value":0,"min":-3,"max":2},
 ///  "transposeWithKey":false, "keyHintSeen":false, "midiThru":true, "endBeat":4.0,
 ///  "feel":{"rhythm":"block","strum":"off","strumSpeed":"medium","humanise":"off",
 ///          "arpPattern":"up","arpRate":"subdivision","arpRange":"one"},
@@ -146,8 +147,8 @@ struct SnapshotExtras {
 /// the Klimper-style symbol spelled in the project key, `roman` the Standard-style numeral relative to the
 /// project key, `family` the type's family ("Major", "Minor" or "Other", the sequence bar's colour;
 /// additive, no schema bump). Palette cells carry the palette's own `symbol` (spelled in the browsed key)
-/// and `roman`, the same `family`, and the default `closeVoicing` as their `voicing`, in the palette's
-/// order.
+/// and `roman`, the same `family`, and `closeVoicing` as the basis for their `voicing`, in the palette's order.
+/// Every `voicing` list is at the progression octave, including the palette, home triads, applied chords and fit rows.
 /// `outOfKey`, on events and cells alike, is the chord's pitch classes that are not in the project key's
 /// scale, ascending and without repeats: what a hover popover lists as borrowed notes. It is empty
 /// exactly when a cell is `filled`. `outOfKeyNames` (additive) spells them as tones of the chord
@@ -207,9 +208,11 @@ struct SnapshotExtras {
 ///   `autoVoiceLead` is true for Smooth and Contrary, false for Off.
 /// - `transposeWithKey`, `keyHintSeen`: `Document::transposeWithKey` (a tonic change transposes the
 ///   sequence) and `Document::keyHintSeen` (the one-time hint has shown); live state, false by default.
+/// - `progressionOctave`: always present as `{value, min, max}`. `value` is `Document::progressionOctave`,
+///   and `min` and `max` are `kMinProgressionOctave` (-3) and `kMaxProgressionOctave` (2).
 /// - `midiThru`: `Document::midiThru` (the plug-in passes the MIDI it hears to its output); live state,
-///   true by default. With it, `selectedEventIds`, `newChordBeats`, the eight tracks keys, `fit` and `hint`,
-///   the snapshot has 40 top-level keys.
+///   true by default. With it, `selectedEventIds`, `newChordBeats`, the eight tracks keys, `fit`, `hint` and
+///   `progressionOctave`, the snapshot has 41 top-level keys.
 /// - `feel`, `meter`: `Document::feel` as seven wire-name strings (`rhythm` block|pulse|subdivided|offbeats|
 ///   lowThenUpper|arpeggio, `strum` off|down|up|downUp, `strumSpeed` tight|medium|loose, `humanise`
 ///   off|light|medium|heavy, `arpPattern` up|down|upDown|downUp|upAndDown|downAndUp|converge|diverge|
@@ -378,8 +381,8 @@ struct SnapshotExtras {
 ///   it), `roman`, `function` `functionShortName(functionOf(chord, projectKey))`, `fit` -100..100, `now` (the
 ///   target's chord), `fromNotes` (the chord the notes spell, when the pool lacks it), `reasonTexts` (at most three
 ///   sentences: the note sentences have ASCII accidentals, the context sentence is the suggestion's own text and may
-///   hold a non-ASCII arrow, "cadence (V7→I)") and `voicing` the default `closeVoicing`, as the palette cells write those two. A row's rank is
-///   not published.
+///   hold a non-ASCII arrow, "cadence (V7→I)") and `voicing` the `closeVoicing` at the progression octave, as on a
+///   palette cell. A row's rank is not published.
 /// Allocates (compiles, ranks): the UI/message thread only.
 std::string snapshotJson(const Document& doc, const Palette& palette, int selectedEventId = -1,
                          const std::vector<int>& selectedEventIds = {}, const SnapshotExtras& extras = {});
@@ -417,7 +420,8 @@ struct AlternativesRequest {
 
 std::optional<AlternativesRequest> parseAlternativesRequest(std::string_view json, std::string& error);
 
-/// Reads the requested event in the project key. A missing event gives a null start and empty rows.
+/// Reads the requested event in the project key, with each row's `voicing` at the progression octave.
+/// A missing event gives a null start and empty rows.
 std::string chordAlternativesJson(const DocumentStore& store, const AlternativesRequest& request);
 
 /// For stale lineage, returns only schema, request, stale:true and an empty row list.
@@ -473,9 +477,10 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 ///   clears the manual flag (document.h).
 /// - `moveChordNote {id,tone,direction}` (move a note design M3): `moveChordNote`, the note of chord tone `tone` one
 ///   octave up (`direction` 1) or down (-1), in one undo step. The chord becomes hand-set (manual); when Smooth or
-///   Contrary chose its notes, the inversion and octave that are sounding are stored first. `tone` is an integer in
-///   0..4 and `direction` -1 or 1, else rejected naming the field. An unknown id, a tone the chord does not have and a
-///   note already an octave from home that way are valid no-ops.
+///   Contrary chose its notes, the inversion and octave before the progression octave are stored first. `tone` is
+///   an integer in 0..4 and `direction` -1 or 1, else rejected naming the field. An unknown id, a tone the chord
+///   does not have, a note already an octave from home that way, or a note that would sound outside 0..127 are
+///   valid no-ops.
 /// - `setVoiceLeading {mode}`: `setVoiceLeading`, with "off", "smooth" or "contrary". A missing or invalid
 ///   mode is rejected with `mode` named in the error. Undoable, with no history entry for the current mode.
 /// - `setAutoVoiceLead {on}`: the legacy command sets Smooth for true or Off for false, even from Contrary.
@@ -496,6 +501,10 @@ std::string heardJson(const Listener& listener, const Key& projectKey);
 ///   that pushes no history and leaves the revision. An out-of-range value is rejected.
 ///   With `transposeWithKey` on, `setKey` also transposes the chords and the notes (document.h), in the
 ///   same undo step.
+/// - `shiftProgressionOctave {direction}`: changes the progression octave by -1 or 1 in one undo step. Track
+///   notes keep their pitches. A missing direction is rejected naming the field, and any other value gives
+///   `"direction" must be -1 or 1`. A store refusal gives `"shiftProgressionOctave" refused: <reason>` with
+///   `documentChanged` false.
 /// - `addSection {index,name?}`: `addSection(index, name)`; `name` defaults to the store's "Section <n>"
 ///   and, given, must be at most `kMaxSectionNameBytes` UTF-8 bytes (longer is rejected, not cut: the UI
 ///   limits its field and a longer name is a malformed message). An `index` that is no chord position,
@@ -768,6 +777,7 @@ bool applyCommandJson(DocumentStore& store, std::string_view json, std::string& 
 /// An event's `toneMoves` (move a note design M8) is optional too, still schema 1: one move per tone of the chord,
 /// written only when a move is not 0, so a state without moved notes is what it was before them. An older build ignores
 /// it, plays the chord at its inversion and octave, and drops the moves on its next save.
+/// The top-level `progressionOctave` (schema 1) is written only when `Document::progressionOctave` is non-zero.
 /// Two optional members per track came after those (generate takes design K6, K9), still schema 1: `generated`, the
 /// track's record of the last Generate that changed its notes (`Track::generated`), written whenever the track has
 /// one, current or not, as `{family, pattern, take, chords, notes}`: `family` "bass" or "lead", `pattern` that
@@ -820,11 +830,12 @@ std::string stateJson(const DocumentStore& store, int editorWidth = kDefaultEdit
 /// out-params are untouched. Otherwise it replaces the store's document and its four id counters
 /// (`DocumentStore::replace`, which clears the undo/redo history, both selections and the fit target, and moves the revision), writes the editor
 /// size into the out-params that are non-null, and returns true with `error` cleared.
-/// Lengths, velocities, inversions, octaves and section colours are clamped to the store's ranges
+/// Lengths, velocities, inversions, octaves, the progression octave and section colours are clamped to the store's ranges
 /// rather than rejected (a mistyped value is still rejected). Optional, with their defaults: `editor`
 /// (`kDefaultEditorWidth` x `kDefaultEditorHeight`), the events' `inversion` (0), `octave` (0),
 /// `manualVoicing` (false) and `toneMoves` (none; when given, an array of integers, each clamped to -1..1, those past
 /// the chord's tones dropped and missing ones 0; any left that is not 0 makes the event manual),
+/// `progressionOctave` (0; when given, an integer that fits an `int`, clamped to -3..2),
 /// `feel` (block chords; its `arpPattern`, `arpRate` and `arpRange` optional too, and the legacy `arpUp` /
 /// `arpUpDown` rhythm names accepted) and `meter` (4/4; when given, valid as in `setFeel` /
 /// `setMeter`, else the whole state is rejected), `voiceLeading` (a valid name wins over `autoVoiceLead`;
