@@ -244,9 +244,10 @@ chords' lengths.
   *Remove N chords* (on the whole selection when the block is part of it, else on that block; Paste after goes after
   that block), then *Try another chord…*, then *Voicing…*, *Inversion*, *Octave*, *Auto voicing* and
   *Transpose all chords* (*Up a semitone* or *Down a semitone*: every chord in the sequence, one undo
-  step, the key unchanged). A chord with its own voicing is marked "manual". A
+  step, the key unchanged; *Up an octave* or *Down an octave*: the octave of the whole progression, below). A chord with its own voicing is marked "manual". A
   transposed chord keeps its place relative to the others, so the voicing popover may show a different
   octave afterwards; *Auto voicing* (or the popover's Auto) puts such a chord back in the default register.
+- **The octave of the whole progression.** *Transpose all chords ▸ Down an octave* (or *Up an octave*) moves every chord by an octave, however Voices is set, without touching your instrument: what plays, what you drag to Live and what you export all move. Choose it again for a second octave. The range is three octaves down to two up, and the item is greyed at the end. It is a setting of the progression, saved with the set and one undo step per choice: chords you add, replace or load from a preset afterwards, the palette and the previews in the lists sound at the same octave, and while it is not the normal one the menu says so ("Chords are 2 octaves down"). Each chord keeps its own inversion, octave and moved notes, and the voicing popover shows the notes that sound. If a chord would pass the top of the MIDI range, nothing moves and the bottom line says so. A chord that a later change puts past the top moves by as many of the octaves as fit, so it can sound lower than the rest; and a single note cannot be moved past the range. The Bass and Lead lanes do not move (an octave keeps every note's name, so they stay in tune): to move a lane, open its roll, press ⌘A, then ⇧↓ or ⇧↑. When you generate again, the Bass patterns keep their own register, and a Lead written by Follow feel follows the new octave.
 - **Move a note.** The voicing popover lists the chord's notes one per row, in the order they have before any is
   moved, highest first, each with a down and an up arrow that move that one note an octave. A note can go one octave
   either way from where the inversion and octave put it; the arrow for that direction is then greyed out. A moved note
@@ -869,7 +870,7 @@ and keeps its distance from that chord's start. So when the progression changes,
 - **Transposing**: with **Transpose with key**, **Move once**, **Move and always transpose**, or the block
   menu's **Transpose all chords**, the notes move by the same interval as the chords, in the same undo step. A
   note that would leave the MIDI range moves an octave less (it keeps its note name). A mode-only change moves
-  nothing.
+  nothing. The menu's *Up an octave* and *Down an octave* are the exception: they move the chords only.
 - Changing a chord's type, inversion or voicing, and any section edit, moves no note.
 
 A chord edit that would push the notes it carries past the track limits is refused, and the bottom line says
@@ -928,7 +929,7 @@ afresh.
 | **Riff** | A short figure restated in every bar: a rhythm of three to six notes per bar and a shape through a few notes of the chord. It is one of 64 takes (see Takes below). The figure moves through the bass note, the fifth above it and the octave above it, and, when the chord has a seventh or sixth of its own or **Add sevenths** is on, that seventh or sixth as well. Every bar, and every chord, starts on the bass note. Each note lasts nine tenths of the gap to the next, however long the gap. |
 | **Follow feel** | The bass note wherever the progression's [feel](#feel) plays a note with the bass note's name, with that hit's timing, length and velocity (strum and humanise left out). With Block chords that is one note per chord at the chord's velocity; under an arpeggio, only the steps that reach that note. A chord where the feel never plays it gets no notes (its old ones still go). When the feel is too dense and the chords fall back to block chords, Follow feel writes Roots. |
 
-**Lead patterns.** They write between C4 and C6 (Follow feel may go higher), use the same pulse and subdivision
+**Lead patterns.** They write between C4 and C6 (Follow feel may go higher, and lower when the chords are moved down by octaves), use the same pulse and subdivision
 grid and the same velocities (100 on a chord's start or a bar line, 90 on another pulse, 80 between), and the same
 notes every time for the same chords: nothing is random. The line starts near C5 (Keep a note sits higher,
 between C♯5 and C6), and in Held tone, Colour tone, Guide tones, the four arpeggios and Stepwise each chord carries on from the last note of the chord before, also when
@@ -947,7 +948,7 @@ you generate for a selection only. Loop makes no difference to a lead line.
 | **Arpeggio → Up and down** | On the subdivisions, from the chord note nearest the note before, up through the chord's notes to the same note an octave higher, back down to the first note, and round again. When the octave above would pass the top of the range, it goes down an octave and back up instead. |
 | **Arpeggio → Broken** | On the subdivisions, a four-note figure over the chord's notes, starting from the chord note nearest the note before: first, third, second and last of the notes from there upward, which is 1-5-3-5 on a triad started on its root and 1-5-3-7 on a seventh chord. When the chord's notes do not all fit above the start note inside the range, the same figure runs downward from it. |
 | **Stepwise** | On the subdivisions, a scale run: chord notes on the pulses, moving in one direction until the range ends, and scale notes passing between them. A note that clashes with the chord is used only as a quick passing note between two that fit. |
-| **Follow feel** | The chord's top note, one octave higher, wherever the progression's [feel](#feel) plays that note, with that hit's timing, length and velocity. With Block chords that is one note per chord. A chord where the feel never plays its top note gets no notes. If a moved note is so high that an octave above it is past the end of the MIDI range, Follow feel plays the highest note that still fits an octave up, or the top note an octave lower. When the feel is too dense and the chords fall back to block chords, Follow feel writes Held tone. |
+| **Follow feel** | The chord's top note, one octave higher, at the octave the chords sound, wherever the progression's [feel](#feel) plays that note, with that hit's timing, length and velocity. With Block chords that is one note per chord. A chord where the feel never plays its top note gets no notes. If a moved note is so high that an octave above it is past the end of the MIDI range, Follow feel plays the highest note that still fits an octave up, or the top note an octave lower. When the feel is too dense and the chords fall back to block chords, Follow feel writes Held tone. |
 
 **Keep a note** chooses its note once for each section, from all of the section's chords, also when you generate for
 only a few of them. Generate, and "Write … again", always choose afresh from the chords as they are now. If every
@@ -1418,7 +1419,7 @@ plug-in window; if they do not move notes in the roll, use the triangle buttons 
 
 ## What is saved
 
-Saved with the Live set, per instance: the progression (chords, lengths, velocities, voicings and moved notes),
+Saved with the Live set, per instance: the progression (chords, lengths, velocities, voicings and moved notes), the octave of the whole progression,
 sections, the project key, the browsed key, Follow Live, Loop, Thru, the Voices choice, the Relations mode, the feel
 and the meter, the new-chord length (the **Length** menu with nothing selected), the tracks (their names, roles, order
 and notes) and every lane's **M** and **S**, the Chords lane's included, and the window size. Not saved: the selection
