@@ -1489,7 +1489,8 @@ class ChordLabState: NSObject, ObservableObject {
     guard isCurrent(target), let snapshot, case .swap(let swap)? = KeepHint.value(target.hint) else { return }
     let aim = AlternativesTarget(eventId: swap.eventId,
                                  chord: AlternativeChord(root: swap.from.root, type: swap.from.type),
-                                 projectKey: snapshot.projectKey, clipboardToken: target.clipboardToken)
+                                 projectKey: snapshot.projectKey, clipboardToken: target.clipboardToken,
+                                 progressionOctave: ProgressionOctaveMenu.value(in: snapshot))
     targetChords()
     if !AlternativesModel.isSoleSelection(aim.eventId, in: snapshot) {
       action(lineage: aim.clipboardToken) {

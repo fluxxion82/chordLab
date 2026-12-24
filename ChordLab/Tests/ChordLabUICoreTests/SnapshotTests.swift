@@ -105,6 +105,13 @@ final class SnapshotTests: XCTestCase {
     }
   }
 
+  func testTheProgressionOctaveDecodesAndIsNilWhenAbsent() throws {
+    let json = Self.phase2.replacingOccurrences(
+      of: "\"palette\":", with: "\"progressionOctave\":{\"value\":-2,\"min\":-3,\"max\":2},\"palette\":")
+    XCTAssertEqual(try Self.decode(Snapshot.self, json).progressionOctave, ProgressionOctaveJSON(value: -2, min: -3, max: 2))
+    XCTAssertNil(try Self.decode(Snapshot.self, Self.phase2).progressionOctave)
+  }
+
   // MARK: - Phase 2
 
   func testPhase2SnapshotDecodes() throws {
@@ -533,6 +540,7 @@ final class SnapshotTests: XCTestCase {
     "snapshot-contrary.json",
     "snapshot-keep-a-note.json",
     "snapshot-moved-notes.json",
+    "snapshot-progression-octave.json",
     "state-progression.json",
     "state-contrary.json",
     "state-moved-notes.json",
@@ -771,6 +779,15 @@ final class SnapshotTests: XCTestCase {
         XCTFail("\(name) does not decode: \(error)")
       }
     }
+  }
+
+  /// The home progression two octaves down (progression octave design): the setting, and notes that sound 24 lower.
+  func testTheProgressionOctaveFixtureSoundsTwoOctavesDown() throws {
+    let down = try snapshotFixture("snapshot-progression-octave.json")
+    let home = try snapshotFixture("snapshot-home-progression.json")
+    XCTAssertEqual(down.progressionOctave, ProgressionOctaveJSON(value: -2, min: -3, max: 2))
+    XCTAssertEqual(home.progressionOctave, ProgressionOctaveJSON(value: 0, min: -3, max: 2))
+    XCTAssertEqual(try XCTUnwrap(down.events.first).voicing, try XCTUnwrap(home.events.first).voicing.map { $0 - 24 })
   }
 
   /// The legacy Phase 1 fixture predates presets; the generated ones decode with or without them.

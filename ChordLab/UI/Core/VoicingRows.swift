@@ -15,8 +15,11 @@ struct VoicingRow: Equatable, Identifiable {
   let move: Int
 
   var id: Int { tone }
-  var canMoveUp: Bool { move < 1 }
-  var canMoveDown: Bool { move > -1 }
+  /// Whether the note can go an octave up: it is not moved up already and stays inside the MIDI range (past it the
+  /// engine's `moveChordNote` does nothing).
+  var canMoveUp: Bool { move < 1 && pitch + 12 <= 127 }
+  /// The same an octave down.
+  var canMoveDown: Bool { move > -1 && pitch - 12 >= 0 }
   /// The up button's accessibility label: "Move E flat 5 up an octave".
   var upLabel: String { "Move \(spokenName) up an octave" }
   /// The down button's: "Move E flat 5 down an octave".
