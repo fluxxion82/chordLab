@@ -59,7 +59,7 @@ struct VoicingPopoverView: View {
           }
         }
         if !storedSounds {
-          let explanation = "Voice leading chose these notes; changing a setting below makes the chord manual."
+          let explanation = "Voice leading chose these notes; moving one or changing a setting below makes the chord manual."
           Text(explanation)
             .font(.caption).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
