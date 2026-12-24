@@ -142,6 +142,18 @@ final class VoicingRowsTests: XCTestCase {
     XCTAssertEqual(doubleSharp.downLabel, "Move F double sharp 5 down an octave")
   }
 
+  /// The tooltip is read on screen, so it shows the note as the row draws it; the label speaks it.
+  func testTheTooltipsUseTheDrawnName() throws {
+    let natural = try row("E4")
+    XCTAssertEqual(natural.upTip, "Move E4 up an octave")
+    XCTAssertEqual(natural.downTip, "Move E4 down an octave")
+    XCTAssertEqual(natural.upLabel, "Move E 4 up an octave")
+    let flat = try row("Eb5")
+    XCTAssertEqual(flat.upTip, "Move E♭5 up an octave")
+    XCTAssertEqual(flat.downTip, "Move E♭5 down an octave")
+    XCTAssertEqual(flat.upLabel, "Move E flat 5 up an octave")
+  }
+
   func testTheValueSaysWhereAMovedNoteWent() throws {
     XCTAssertEqual(try row("E4", move: 1).value, "moved up an octave")
     XCTAssertEqual(try row("E4", move: -1).value, "moved down an octave")

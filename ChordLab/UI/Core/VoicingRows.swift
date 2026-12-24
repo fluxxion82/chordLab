@@ -17,10 +17,14 @@ struct VoicingRow: Equatable, Identifiable {
   var id: Int { tone }
   var canMoveUp: Bool { move < 1 }
   var canMoveDown: Bool { move > -1 }
-  /// The up button's tooltip and accessibility label: "Move E flat 5 up an octave".
+  /// The up button's accessibility label: "Move E flat 5 up an octave".
   var upLabel: String { "Move \(spokenName) up an octave" }
   /// The down button's: "Move E flat 5 down an octave".
   var downLabel: String { "Move \(spokenName) down an octave" }
+  /// The up button's tooltip, with the name as drawn: "Move E♭5 up an octave".
+  var upTip: String { "Move \(name) up an octave" }
+  /// The down button's: "Move E♭5 down an octave".
+  var downTip: String { "Move \(name) down an octave" }
   /// Where a moved note went, as spoken; nil at home.
   var value: String? {
     if move > 0 { return "moved up an octave" }

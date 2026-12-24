@@ -114,6 +114,7 @@ struct VoicingPopoverView: View {
   private func moveButton(_ row: VoicingRow, up: Bool) -> some View {
     let enabled = up ? row.canMoveUp : row.canMoveDown
     let label = up ? row.upLabel : row.downLabel
+    let tip = up ? row.upTip : row.downTip
     return Button { VoicingActions.move(row, up: up, eventId: eventId, drawn: openedOn, state: state) } label: {
       Image(systemName: up ? "arrow.up" : "arrow.down")
         .frame(minWidth: 22, minHeight: 18)
@@ -121,7 +122,7 @@ struct VoicingPopoverView: View {
     }
     .buttonStyle(.borderless)
     .disabled(!enabled)
-    .help(label)
+    .help(tip)
     .accessibilityLabel(label)
     .accessibilityValue(row.value ?? "")
     .probeFrame("voicing.note.\(row.tone).\(up ? "up" : "down")", text: enabled ? "on" : "off")
