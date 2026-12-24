@@ -251,9 +251,17 @@ struct ClipboardItem: Equatable {
 /// Where the clipboard lives: the general `NSPasteboard` in the plug-in (UI/SystemPasteboard.swift), a fake in
 /// the tests; one protocol for both ChordLab types (chords and notes). `clear` empties it; `write` publishes one
 /// item in both forms, the payload under the item's `type`, and says whether it did (every representation set and
-/// the item accepted); `data(forType:)` reads the bytes under a type, ChordLab's or another.
+/// the item accepted); `data(forType:)` reads the bytes under a type, ChordLab's or another. `changeCount` goes up
+/// with every change of the contents, whoever made it (`NSPasteboard.changeCount`): the editor compares it to know
+/// when to draw Paste after again (`ChordLabState.notePasteboardChange`).
 protocol ChordPasteboard {
   func clear()
   func write(_ item: ClipboardItem) -> Bool
   func data(forType type: String) -> Data?
+  var changeCount: Int { get }
+}
+
+extension ChordPasteboard {
+  /// A pasteboard that does not count its changes (the unit tests' fakes): always 0.
+  var changeCount: Int { 0 }
 }

@@ -21,7 +21,9 @@ extension Harness {
 
   func checkMenuWhilePlaying() {
     let rig = AlternativesRig(self, selection: [4])
-    rig.state.pasteboard = MemoryPasteboard()
+    let board = MemoryPasteboard()
+    rig.state.pasteboard = board
+    rig.state.notePasteboardChange()   // as the editor does when it comes on screen
     let editor = alternativesEditor(rig)
     defer { editor.window.close() }
     guard let events = rig.state.snapshot?.events, events.count >= 2 else {
@@ -82,5 +84,28 @@ extension Harness {
     check(rig.state.copyChords([4]), "the chord is copied")
     editor.settled()
     check(pasteAfterEnabled() == true, "after the copy, with nothing else changed: Paste after is enabled")
+
+    // Another writer (another app, a copy of notes): the chords are gone, and the editor's timer finds out.
+    board.clear()
+    _ = board.write(ClipboardItem(type: "public.utf8-plain-text", data: Data("words".utf8), text: "words"))
+    announced = 0
+    rig.state.notePasteboardChange()
+    editor.settled()
+    check(announced == 1 && pasteAfterEnabled() == false,
+          "another writer replaced the chords: one change announced, Paste after is disabled (\(announced) announced)")
+
+    // A second ChordLab on the same pasteboard copies a chord: this one's Paste after follows.
+    let other = AlternativesRig(self, selection: [4])
+    other.state.pasteboard = board
+    check(other.state.copyChords([4]), "another ChordLab copies a chord")
+    rig.state.notePasteboardChange()
+    editor.settled()
+    check(pasteAfterEnabled() == true, "after a copy in another ChordLab: Paste after is enabled here")
+
+    // Nothing changed: the timer's call announces nothing.
+    announced = 0
+    rig.state.notePasteboardChange()
+    rig.state.notePasteboardChange()
+    check(announced == 0, "the pasteboard unchanged: the timer's call announces nothing (\(announced) announced)")
   }
 }

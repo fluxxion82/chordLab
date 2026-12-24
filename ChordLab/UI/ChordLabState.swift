@@ -781,7 +781,7 @@ class ChordLabState: NSObject, ObservableObject {
 
   /// Where the clipboard is written and read (`ChordPasteboard`): the general pasteboard; a harness may put a fake
   /// here.
-  var pasteboard: any ChordPasteboard = NSPasteboard.general
+  var pasteboard: any ChordPasteboard = NSPasteboard.general { didSet { pasteboardSeen = nil } }
 
   /// The clipboard token of the plug-in instance's document lineage (tracks design D21, `ClipboardToken`): made by
   /// the C++ shell and passed in by the view controller, so it outlives this state (an editor window closed and
@@ -834,10 +834,26 @@ class ChordLabState: NSObject, ObservableObject {
   @MainActor @discardableResult func copyChords(_ ids: [Int]) -> Bool {
     guard let events = snapshot?.events else { return false }
     let copied = ClipboardChords.copy(ids, from: events, tracks: snapshot?.tracks, token: clipboardToken, to: pasteboard)
-    // The pasteboard is not published, and a copy changes nothing else: say so, or the block menu's Paste after,
-    // drawn before the copy, stays disabled until something else redraws the strip.
-    if copied { objectWillChange.send() }
+    if copied {   // announced whatever the count says: a fake pasteboard may not count
+      pasteboardSeen = pasteboard.changeCount
+      objectWillChange.send()
+    }
     return copied
+  }
+
+  /// The pasteboard's `changeCount` the views were last told of.
+  private var pasteboardSeen: Int?
+
+  /// Announces a change of the pasteboard's contents, if there was one since the last call. The pasteboard is not
+  /// published, and the block menu's Paste after is drawn with the strip (`canPaste`), so without this it keeps the
+  /// state it was drawn with: disabled after a copy, here or in another ChordLab, enabled after another app or a
+  /// copy of notes replaced the chords. Called after a copy of chords and by the editor's timer while it is on
+  /// screen (`ChordLabViewController`); one integer read when nothing changed.
+  @MainActor func notePasteboardChange() {
+    let now = pasteboard.changeCount
+    guard now != pasteboardSeen else { return }
+    pasteboardSeen = now
+    objectWillChange.send()
   }
 
   /// ⌘X and the block menu's Cut: the copy, then `removeChords` (one undo step), sent only once the copy is
