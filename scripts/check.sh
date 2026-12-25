@@ -53,7 +53,7 @@ cd "$ROOT" || exit 2
 
 DEFAULT_TIMEOUT=300
 UBSAN_TIMEOUT=600    # each step of the UBSan and ASan sections
-TSAN_TIMEOUT=1800    # each step of the TSan section: its test run took 1,117 s on the CI runner on 2026-12-22
+TSAN_TIMEOUT=2400    # each step of the TSan section: its test run took 1,461 s on the CI runner on 2026-12-24
 VIEWS_TIMEOUT=600    # the render harness run: about 180 s on a quiet Mac, past 300 s on a busy one
 PLUGIN_TIMEOUT=600   # a cold xcodebuild of the plug-in exceeds the default
 
