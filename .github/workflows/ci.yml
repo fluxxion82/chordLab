@@ -32,7 +32,7 @@ jobs:
   tests:
     name: Engine (Debug, UBSan, ASan, TSan), Swift and bridge tests
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 90 # the job took 47 minutes on 2026-12-24; check.sh's own limits stop a hung step sooner
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
